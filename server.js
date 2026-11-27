@@ -1,0 +1,621 @@
+'use strict';
+/*
+ * Color Blind — room server.
+ * Serves the game, hands out join links + QR codes, and runs the rounds
+ * (roles, timers, tags, scores). Movement is relayed between players.
+ */
+const express = require('express');
+const http = require('http');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const QRCode = require('qrcode');
+const { Server } = require('socket.io');
+
+const PORT = Number(process.env.PORT) || 3000;
+const PUBLIC_URL = (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { maxHttpBufferSize: 1e6, pingInterval: 10000, pingTimeout: 15000 });
+
+app.disable('x-powered-by');
+app.set('trust proxy', 1); // Render and most hosts sit behind one proxy
+app.get('/healthz', (_req, res) => res.json({ ok: true, rooms: rooms.size }));
+app.use(express.static(path.join(__dirname, 'public')));
+app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three')));
+
+// ---------------------------------------------------------------------------
+// Join links
+// ---------------------------------------------------------------------------
+function lanAddresses() {
+  const virtual = /vethernet|virtualbox|vmware|wsl|hyper-v|docker|loopback|bluetooth|tailscale|zerotier|vpn|default switch|utun|tap|tun\d/i;
+  const out = [];
+  for (const [name, infos] of Object.entries(os.networkInterfaces())) {
+    for (const info of infos || []) {
+      const v4 = info.family === 'IPv4' || info.family === 4;
+      if (!v4 || info.internal || info.address.startsWith('169.254.')) continue;
+      let score = 0;
+      if (virtual.test(name)) score -= 10;
+      if (/wi-?fi|wlan|wireless|^en\d|^eth|ethernet/i.test(name)) score += 3;
+      if (info.address.startsWith('192.168.')) score += 2;
+      else if (info.address.startsWith('10.')) score += 1;
+      out.push({ name, address: info.address, score });
+    }
+  }
+  return out.sort((a, b) => b.score - a.score);
+}
+
+function isLocalHost(host) {
+  return /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?$/i.test(host || '');
+}
+
+// A LAN address like 192.168.1.20:3000 (as opposed to a public domain).
+function isPrivateHost(host) {
+  const h = String(host || '').replace(/:\d+$/, '');
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || h.endsWith('.local');
+}
+
+app.get('/api/info', (req, res) => {
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  const proto = req.protocol || 'http';
+  const current = `${proto}://${host}`;
+  let base = current;
+  let options = [];
+  if (PUBLIC_URL) {
+    base = PUBLIC_URL;
+  } else if (isLocalHost(host) || isPrivateHost(host)) {
+    // Running on someone's computer: offer its Wi-Fi/Ethernet addresses.
+    const lan = lanAddresses().map((a) => ({ label: `${a.address} (${a.name})`, url: `http://${a.address}:${PORT}` }));
+    if (isLocalHost(host)) {
+      base = lan.length ? lan[0].url : current;
+      options = lan;
+    } else {
+      options = lan.filter((o) => o.url !== current);
+      if (options.length) options.unshift({ label: `${host} (current)`, url: current });
+    }
+  }
+  // On a public domain (e.g. Render) the current address is the join link.
+  const lanCount = isLocalHost(host) ? options.length : 1;
+  res.json({ base, options, localOnly: !PUBLIC_URL && lanCount === 0 });
+});
+
+app.get('/api/qr', async (req, res) => {
+  const text = String(req.query.text || '');
+  if (!text || text.length > 400) return res.status(400).end();
+  try {
+    const svg = await QRCode.toString(text, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#1b1530', light: '#ffffff' } });
+    res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
+  } catch {
+    res.status(500).end();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Rooms
+// ---------------------------------------------------------------------------
+const rooms = new Map();
+const links = new Map(); // socket.id -> { code, pid }
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const MAX_PLAYERS = 12;
+const HUES = 12;
+const DEFAULT_SETTINGS = { hideTime: 60, seekTime: 150, seekers: 0, rounds: 3, infect: false };
+const LIMITS = { hideTime: [20, 240], seekTime: [30, 600], seekers: [0, 5], rounds: [1, 20] };
+const SHOT_RANGE = 45;
+
+function makeCode() {
+  let code;
+  do {
+    code = Array.from({ length: 4 }, () => CODE_CHARS[crypto.randomInt(CODE_CHARS.length)]).join('');
+  } while (rooms.has(code));
+  return code;
+}
+
+function cleanName(name, room) {
+  let n = String(name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16);
+  if (!n) n = `Blob${100 + crypto.randomInt(900)}`;
+  if (room) {
+    const taken = new Set([...room.players.values()].map((p) => p.name.toLowerCase()));
+    let base = n.slice(0, 13);
+    let i = 2;
+    while (taken.has(n.toLowerCase())) n = `${base}${i++}`;
+  }
+  return n;
+}
+
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function num(v, lo, hi, dflt = 0) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return dflt;
+  return Math.min(hi, Math.max(lo, n));
+}
+
+function createRoom() {
+  const room = {
+    code: makeCode(),
+    hostId: null,
+    phase: 'lobby',
+    phaseEnd: 0,
+    round: 0,
+    settings: { ...DEFAULT_SETTINGS },
+    players: new Map(),
+    result: null,
+    caught: [],
+    lastScoreTick: 0,
+    createdAt: Date.now(),
+  };
+  rooms.set(room.code, room);
+  return room;
+}
+
+function nextHue(room) {
+  const used = new Set([...room.players.values()].map((p) => p.hue));
+  for (let i = 0; i < HUES; i++) if (!used.has(i)) return i;
+  return crypto.randomInt(HUES);
+}
+
+function addPlayer(room, socket, name, clientId) {
+  const p = {
+    id: crypto.randomBytes(4).toString('hex'),
+    clientId: String(clientId || '').slice(0, 64),
+    socketId: socket.id,
+    name: cleanName(name, room),
+    hue: nextHue(room),
+    role: 'none',
+    startRole: 'none',
+    alive: true,
+    score: 0,
+    connected: true,
+    spawn: 0,
+    timesSeeker: 0,
+    pos: [0, 0, 0],
+    yaw: 0,
+    pose: 0,
+    mv: 0,
+    paint: null,
+    nextShot: 0,
+    nextSniff: 0,
+    nextTaunt: 0,
+    lastPaint: 0,
+    dropTimer: null,
+  };
+  if (room.phase === 'hide' || room.phase === 'seek') {
+    p.role = 'spectator';
+    p.alive = false;
+  }
+  room.players.set(p.id, p);
+  return p;
+}
+
+function publicState(room) {
+  return {
+    code: room.code,
+    hostId: room.hostId,
+    phase: room.phase,
+    phaseEnd: room.phaseEnd,
+    now: Date.now(),
+    round: room.round,
+    settings: room.settings,
+    result: room.result,
+    players: [...room.players.values()].map((p) => ({
+      id: p.id,
+      name: p.name,
+      hue: p.hue,
+      role: p.role,
+      alive: p.alive,
+      score: p.score,
+      connected: p.connected,
+      spawn: p.spawn,
+    })),
+  };
+}
+
+function broadcast(room) {
+  io.to(room.code).emit('room:state', publicState(room));
+}
+
+function connectedPlayers(room) {
+  return [...room.players.values()].filter((p) => p.connected);
+}
+
+function ensureHost(room) {
+  const host = room.players.get(room.hostId);
+  if (host && host.connected) return;
+  const next = connectedPlayers(room)[0] || [...room.players.values()][0];
+  room.hostId = next ? next.id : null;
+}
+
+function removePlayer(room, pid) {
+  const p = room.players.get(pid);
+  if (!p) return;
+  clearTimeout(p.dropTimer);
+  room.players.delete(pid);
+  if (p.socketId) links.delete(p.socketId);
+  if (!room.players.size) {
+    rooms.delete(room.code);
+    return;
+  }
+  ensureHost(room);
+  checkRoundEnd(room);
+  io.to(room.code).emit('player:left', { id: pid });
+  broadcast(room);
+}
+
+// ---------------------------------------------------------------------------
+// Round flow
+// ---------------------------------------------------------------------------
+function setPhase(room, phase, seconds) {
+  room.phase = phase;
+  room.phaseEnd = seconds ? Date.now() + seconds * 1000 : 0;
+}
+
+function toLobby(room, notice) {
+  setPhase(room, 'lobby', 0);
+  for (const p of room.players.values()) {
+    p.role = 'none';
+    p.alive = true;
+  }
+  broadcast(room);
+  if (notice) io.to(room.code).emit('notice', notice);
+}
+
+function startGame(room) {
+  for (const p of room.players.values()) {
+    p.score = 0;
+    p.timesSeeker = 0;
+  }
+  room.round = 0;
+  startRound(room);
+}
+
+function startRound(room) {
+  const active = connectedPlayers(room);
+  if (active.length < 2) return toLobby(room, 'Need at least 2 players to play.');
+  room.round += 1;
+  const auto = Math.max(1, Math.round(active.length / 4));
+  const want = room.settings.seekers || auto;
+  const nSeek = Math.min(Math.max(1, want), active.length - 1);
+  shuffle(active).sort((a, b) => a.timesSeeker - b.timesSeeker);
+  const seekers = new Set(active.slice(0, nSeek).map((p) => p.id));
+  const hiderSpawns = shuffle([...Array(16).keys()]);
+  let h = 0;
+  let s = 0;
+  for (const p of room.players.values()) {
+    p.paint = null;
+    p.nextShot = 0;
+    p.nextSniff = 0;
+    p.nextTaunt = 0;
+    if (!p.connected) {
+      p.role = 'spectator';
+      p.alive = false;
+    } else if (seekers.has(p.id)) {
+      p.role = 'seeker';
+      p.alive = true;
+      p.timesSeeker += 1;
+      p.spawn = s++;
+    } else {
+      p.role = 'hider';
+      p.alive = true;
+      p.spawn = hiderSpawns[h++ % hiderSpawns.length];
+    }
+    p.startRole = p.role;
+  }
+  room.result = null;
+  room.caught = [];
+  setPhase(room, 'hide', room.settings.hideTime);
+  broadcast(room);
+}
+
+function aliveHiders(room) {
+  return [...room.players.values()].filter((p) => p.role === 'hider' && p.alive);
+}
+
+function endRound(room, winner) {
+  if (room.phase !== 'hide' && room.phase !== 'seek') return;
+  const survivors = aliveHiders(room).map((p) => p.id);
+  for (const id of survivors) room.players.get(id).score += 100;
+  if (winner === 'seekers') {
+    for (const p of room.players.values()) if (p.startRole === 'seeker') p.score += 50;
+  }
+  room.result = { winner, survivors, caught: room.caught.slice() };
+  setPhase(room, 'results', 12);
+  broadcast(room);
+}
+
+function checkRoundEnd(room) {
+  if (room.phase !== 'hide' && room.phase !== 'seek') return;
+  const hiders = aliveHiders(room);
+  const seekers = [...room.players.values()].filter((p) => p.role === 'seeker' && p.connected);
+  if (!hiders.length) endRound(room, 'seekers');
+  else if (!seekers.length) endRound(room, 'hiders');
+}
+
+function advance(room) {
+  switch (room.phase) {
+    case 'hide':
+      setPhase(room, 'seek', room.settings.seekTime);
+      room.lastScoreTick = Date.now();
+      broadcast(room);
+      break;
+    case 'seek':
+      endRound(room, 'hiders');
+      break;
+    case 'results':
+      if (room.round < room.settings.rounds) startRound(room);
+      else {
+        setPhase(room, 'final', 20);
+        broadcast(room);
+      }
+      break;
+    case 'final':
+      toLobby(room);
+      break;
+    default:
+      room.phaseEnd = 0;
+  }
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const room of rooms.values()) {
+    if (room.phase === 'seek' && now - room.lastScoreTick >= 1000) {
+      const ticks = Math.floor((now - room.lastScoreTick) / 1000);
+      room.lastScoreTick += ticks * 1000;
+      for (const p of aliveHiders(room)) p.score += ticks;
+    }
+    if (room.phaseEnd && now >= room.phaseEnd) advance(room);
+  }
+}, 250);
+
+// Position snapshots, ~15 Hz
+const r2 = (n) => Math.round(n * 100) / 100;
+setInterval(() => {
+  for (const room of rooms.values()) {
+    const ps = {};
+    let any = false;
+    for (const p of room.players.values()) {
+      ps[p.id] = [r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.yaw), p.pose, p.mv];
+      any = true;
+    }
+    if (any) io.to(room.code).volatile.emit('snap', ps);
+  }
+}, 66);
+
+// ---------------------------------------------------------------------------
+// Sockets
+// ---------------------------------------------------------------------------
+function ctxOf(socket) {
+  const link = links.get(socket.id);
+  if (!link) return {};
+  const room = rooms.get(link.code);
+  const p = room && room.players.get(link.pid);
+  return p ? { room, p } : {};
+}
+
+function leave(socket) {
+  const { room, p } = ctxOf(socket);
+  links.delete(socket.id);
+  if (room) {
+    socket.leave(room.code);
+    if (p) removePlayer(room, p.id);
+  }
+}
+
+function attach(socket, room, p) {
+  links.set(socket.id, { code: room.code, pid: p.id });
+  p.socketId = socket.id;
+  socket.join(room.code);
+  for (const q of room.players.values()) {
+    if (q.paint && q.id !== p.id) socket.emit('paint', { id: q.id, img: q.paint });
+  }
+}
+
+io.on('connection', (socket) => {
+  socket.on('room:create', (d, ack) => {
+    if (typeof ack !== 'function') return;
+    leave(socket);
+    const room = createRoom();
+    const p = addPlayer(room, socket, d && d.name, d && d.clientId);
+    room.hostId = p.id;
+    attach(socket, room, p);
+    ack({ ok: true, code: room.code, you: p.id });
+    broadcast(room);
+  });
+
+  socket.on('room:join', (d, ack) => {
+    if (typeof ack !== 'function') return;
+    const code = String((d && d.code) || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+    const room = rooms.get(code);
+    if (!room) return ack({ ok: false, error: `Room ${code || '????'} not found. Check the code or ask the host for a new link.` });
+    const clientId = String((d && d.clientId) || '').slice(0, 64);
+    let p = clientId ? [...room.players.values()].find((q) => q.clientId === clientId) : null;
+    const current = links.get(socket.id);
+    if (current && !(p && current.pid === p.id)) leave(socket);
+    if (p) {
+      if (p.socketId && p.socketId !== socket.id) {
+        const old = io.sockets.sockets.get(p.socketId);
+        links.delete(p.socketId);
+        if (old) {
+          old.emit('kicked', 'You joined this room from another tab.');
+          old.leave(room.code);
+        }
+      }
+      clearTimeout(p.dropTimer);
+      p.connected = true;
+      if (d && d.name && cleanName(d.name) !== p.name) {
+        room.players.delete(p.id);
+        p.name = cleanName(d.name, room);
+        room.players.set(p.id, p);
+      }
+    } else {
+      if (room.players.size >= MAX_PLAYERS) return ack({ ok: false, error: 'That room is full (12 players).' });
+      p = addPlayer(room, socket, d && d.name, clientId);
+    }
+    attach(socket, room, p);
+    ensureHost(room);
+    ack({ ok: true, code: room.code, you: p.id, paint: p.paint });
+    broadcast(room);
+  });
+
+  socket.on('room:leave', () => leave(socket));
+
+  socket.on('room:settings', (d) => {
+    const { room, p } = ctxOf(socket);
+    if (!room || room.hostId !== p.id || room.phase !== 'lobby' || !d) return;
+    const s = room.settings;
+    if (d.hideTime !== undefined) s.hideTime = Math.round(num(d.hideTime, ...LIMITS.hideTime, s.hideTime));
+    if (d.seekTime !== undefined) s.seekTime = Math.round(num(d.seekTime, ...LIMITS.seekTime, s.seekTime));
+    if (d.seekers !== undefined) s.seekers = Math.round(num(d.seekers, ...LIMITS.seekers, s.seekers));
+    if (d.rounds !== undefined) s.rounds = Math.round(num(d.rounds, ...LIMITS.rounds, s.rounds));
+    if (d.infect !== undefined) s.infect = !!d.infect;
+    broadcast(room);
+  });
+
+  socket.on('room:kick', (id) => {
+    const { room, p } = ctxOf(socket);
+    if (!room || room.hostId !== p.id || id === p.id) return;
+    const target = room.players.get(id);
+    if (!target) return;
+    const s = target.socketId && io.sockets.sockets.get(target.socketId);
+    if (s) {
+      s.emit('kicked', 'The host removed you from the room.');
+      s.leave(room.code);
+    }
+    removePlayer(room, id);
+  });
+
+  socket.on('game:start', () => {
+    const { room, p } = ctxOf(socket);
+    if (!room || room.hostId !== p.id) return;
+    if (room.phase !== 'lobby' && room.phase !== 'final') return;
+    if (connectedPlayers(room).length < 2) return socket.emit('notice', 'Need at least 2 players to start.');
+    startGame(room);
+  });
+
+  socket.on('game:lobby', () => {
+    const { room, p } = ctxOf(socket);
+    if (!room || room.hostId !== p.id) return;
+    toLobby(room, 'The host ended the game.');
+  });
+
+  socket.on('state', (d) => {
+    const { p } = ctxOf(socket);
+    if (!p || !d || !Array.isArray(d.p)) return;
+    const x = num(d.p[0], -40, 40, p.pos[0]);
+    const y = num(d.p[1], -5, 30, p.pos[1]);
+    const z = num(d.p[2], -40, 40, p.pos[2]);
+    p.pos = [x, y, z];
+    p.yaw = num(d.r, -100, 100, p.yaw);
+    p.pose = Math.round(num(d.pose, 0, 5, 0));
+    p.mv = d.mv ? 1 : 0;
+  });
+
+  socket.on('paint', (img) => {
+    const { room, p } = ctxOf(socket);
+    if (!room || typeof img !== 'string' || img.length > 700000) return;
+    if (!/^data:image\/(png|webp);base64,[A-Za-z0-9+/=]+$/.test(img)) return;
+    const inRound = room.phase === 'hide' || room.phase === 'seek';
+    if (inRound && (p.role !== 'hider' || room.phase !== 'hide')) return;
+    const now = Date.now();
+    if (now - p.lastPaint < 120) return;
+    p.lastPaint = now;
+    p.paint = img;
+    socket.to(room.code).emit('paint', { id: p.id, img });
+  });
+
+  socket.on('shoot', (d) => {
+    const { room, p } = ctxOf(socket);
+    if (!room || room.phase !== 'seek' || p.role !== 'seeker' || !d) return;
+    const now = Date.now();
+    if (now < p.nextShot) return;
+    const vec = (a) => (Array.isArray(a) && a.length === 3 && a.every(Number.isFinite) ? a.map(r2) : null);
+    const point = vec(d.point);
+    const normal = vec(d.normal) || [0, 1, 0];
+    const target = d.target ? room.players.get(String(d.target)) : null;
+    const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    if (target && target.role === 'hider' && target.alive && dist(p.pos, target.pos) <= SHOT_RANGE) {
+      p.nextShot = now + 500;
+      p.score += 100;
+      room.caught.push({ id: target.id, by: p.id });
+      if (room.settings.infect) {
+        target.role = 'seeker';
+        target.alive = true;
+      } else {
+        target.alive = false;
+      }
+      io.to(room.code).emit('fx', { type: 'tag', by: p.id, target: target.id, point: point || target.pos, hue: p.hue });
+      broadcast(room);
+      checkRoundEnd(room);
+    } else {
+      p.nextShot = now + 1500;
+      if (point) io.to(room.code).emit('fx', { type: 'splat', by: p.id, point, normal, hue: p.hue });
+    }
+  });
+
+  socket.on('sniff', (_d, ack) => {
+    if (typeof ack !== 'function') return;
+    const { room, p } = ctxOf(socket);
+    if (!room || room.phase !== 'seek' || p.role !== 'seeker') return ack({ ok: false });
+    const now = Date.now();
+    if (now < p.nextSniff) return ack({ ok: false, wait: p.nextSniff - now });
+    p.nextSniff = now + 12000;
+    let best = Infinity;
+    for (const h of aliveHiders(room)) {
+      best = Math.min(best, Math.hypot(h.pos[0] - p.pos[0], h.pos[2] - p.pos[2]));
+    }
+    const level = best < 7 ? 'hot' : best < 15 ? 'warm' : 'cold';
+    ack({ ok: true, level, cooldown: 12000 });
+  });
+
+  socket.on('taunt', () => {
+    const { room, p } = ctxOf(socket);
+    if (!room) return;
+    const now = Date.now();
+    if (now < p.nextTaunt) return;
+    const scoring = room.phase === 'seek' && p.role === 'hider' && p.alive;
+    if ((room.phase === 'seek' || room.phase === 'hide') && !scoring) return;
+    p.nextTaunt = now + (scoring ? 8000 : 2500);
+    if (scoring) p.score += 15;
+    io.to(room.code).emit('fx', { type: 'taunt', id: p.id, point: p.pos.map(r2) });
+  });
+
+  socket.on('disconnect', () => {
+    const { room, p } = ctxOf(socket);
+    links.delete(socket.id);
+    if (!room || p.socketId !== socket.id) return;
+    p.connected = false;
+    p.socketId = null;
+    ensureHost(room);
+    const grace = room.phase === 'lobby' ? 30000 : 90000;
+    clearTimeout(p.dropTimer);
+    p.dropTimer = setTimeout(() => removePlayer(room, p.id), grace);
+    checkRoundEnd(room);
+    broadcast(room);
+  });
+});
+
+// Clean up rooms nobody is connected to.
+setInterval(() => {
+  for (const room of rooms.values()) {
+    if (!connectedPlayers(room).length && Date.now() - room.createdAt > 60000) {
+      for (const p of room.players.values()) clearTimeout(p.dropTimer);
+      rooms.delete(room.code);
+    }
+  }
+}, 60000);
+
+server.listen(PORT, () => {
+  const lan = lanAddresses();
+  console.log('\n  Color Blind is running!');
+  console.log(`  On this computer:   http://localhost:${PORT}`);
+  if (PUBLIC_URL) console.log(`  Public link:        ${PUBLIC_URL}`);
+  for (const a of lan) console.log(`  On your network:    http://${a.address}:${PORT}   (${a.name})`);
+  console.log('\n  Open it, press "Host a game", and let friends scan the QR code.\n');
+});

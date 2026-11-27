@@ -1,0 +1,1036 @@
+// Color Blind — client entry point.
+import * as THREE from 'three';
+import { buildWorld } from './world.js';
+import { Avatar, POSES, HUE_COLORS, poseHalfWidth, makeBlaster } from './avatar.js';
+import { Input } from './input.js';
+import { Painter } from './painter.js';
+import { FX } from './fx.js';
+import { Sfx } from './audio.js';
+import { UI } from './ui.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const r2 = (n) => Math.round(n * 100) / 100;
+const normAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const lerpAngle = (a, b, k) => a + normAngle(b - a) * k;
+const safe = (fn, fallback = null) => { try { return fn(); } catch { return fallback; } };
+
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
+const canvas = $('scene');
+const input = new Input(canvas);
+const isTouch = input.isTouch;
+if (isTouch) document.body.classList.add('touch');
+const lowSpec = isTouch;
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !lowSpec, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowSpec ? 1.5 : 2));
+renderer.setSize(innerWidth, innerHeight, false);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 300);
+scene.add(camera);
+const world = buildWorld(scene, { lowSpec });
+const fx = new FX(scene);
+const sfx = new Sfx();
+
+const viewBlaster = makeBlaster('#ffffff');
+viewBlaster.position.set(0.36, -0.34, -0.8);
+viewBlaster.rotation.set(0.06, Math.PI + 0.12, 0);
+viewBlaster.scale.setScalar(0.7);
+viewBlaster.visible = false;
+camera.add(viewBlaster);
+
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+const store = {
+  get: (k) => safe(() => localStorage.getItem(k)),
+  set: (k, v) => safe(() => localStorage.setItem(k, v)),
+  sget: (k) => safe(() => sessionStorage.getItem(k)),
+  sset: (k, v) => safe(() => sessionStorage.setItem(k, v)),
+  sdel: (k) => safe(() => sessionStorage.removeItem(k)),
+};
+
+// Graphics quality: "high" (shadows, sharp) or "low" (no shadows, lower resolution).
+// Slow devices drop to low automatically unless the player picked a setting.
+const gfxChoice = new URLSearchParams(location.search).get('gfx') || store.get('hs:gfx');
+let gfx = gfxChoice === 'low' ? 'low' : 'high';
+const perf = { acc: 0, n: 0, warm: 0, auto: !gfxChoice };
+function applyGfx() {
+  const low = gfx === 'low';
+  world.sun.castShadow = !low;
+  const dpr = window.devicePixelRatio || 1;
+  renderer.setPixelRatio(low ? Math.min(dpr, 1) * 0.8 : Math.min(dpr, lowSpec ? 1.5 : 2));
+  renderer.setSize(innerWidth, innerHeight, false);
+  const b = $('mGfx');
+  if (b) b.textContent = `Graphics: ${low ? 'low (faster)' : 'high'}`;
+}
+function watchPerf(dt) {
+  if (!perf.auto || gfx === 'low') return;
+  perf.warm += dt;
+  if (perf.warm < 3) return; // ignore shader warm-up
+  perf.acc += dt;
+  perf.n++;
+  if (perf.acc < 4) return;
+  if (perf.acc / perf.n > 0.045) {
+    gfx = 'low';
+    applyGfx();
+    toastLater('Switched to low graphics for smoother play (change it in the menu).');
+  }
+  perf.acc = 0;
+  perf.n = 0;
+}
+let toastLater = () => {};
+applyGfx();
+let clientId = store.get('hs:cid');
+if (!clientId) {
+  clientId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+  store.set('hs:cid', clientId);
+}
+
+const POSE_SPEED = [1, 0.7, 0.9, 0.45, 0.75, 0.75];
+
+const S = {
+  me: null,
+  code: null,
+  room: null,
+  invite: null,
+  players: new Map(), // id -> { info, av, tgt, dripT }
+  pendingPaint: new Map(),
+  mode: 'none', // walk | blind | paint | spectate
+  pos: new THREE.Vector3(),
+  vel: new THREE.Vector3(),
+  yaw: 0,
+  pitch: 0.28,
+  fpPitch: 0,
+  facing: 0,
+  camDist: 4.4,
+  pose: 0,
+  onGround: true,
+  moving: false,
+  jumpQueued: false,
+  specPos: new THREE.Vector3(0, 12, 18),
+  nextShot: 0,
+  shotDur: 1,
+  nextSniff: 0,
+  nextTaunt: 0,
+  lastSend: 0,
+  lastBeep: -1,
+  dripT: 0,
+  paintDirty: false,
+  paintTimer: null,
+};
+
+const meInfo = () => (S.room ? S.room.players.find((p) => p.id === S.me) : null);
+const myRole = () => meInfo()?.role || 'none';
+const inRound = () => !!S.room && (S.room.phase === 'hide' || S.room.phase === 'seek');
+const amSeeker = () => inRound() && myRole() === 'seeker' && !!meInfo()?.alive;
+const amHiderAlive = () => inRound() && myRole() === 'hider' && !!meInfo()?.alive;
+const firstPerson = () => amSeeker() && S.mode !== 'spectate' && S.mode !== 'paint';
+const remaining = () => (S.room && S.room.phaseEnd ? Math.max(0, (S.room.phaseEnd - (Date.now() + S.offset)) / 1000) : 0);
+const myAvatar = () => S.players.get(S.me)?.av;
+const nameOf = (id) => S.room?.players.find((p) => p.id === id)?.name || 'Someone';
+
+// ---------------------------------------------------------------------------
+// UI + networking
+// ---------------------------------------------------------------------------
+const socket = io({ transports: ['websocket', 'polling'] });
+
+const ui = new UI({
+  create: (name) => request('room:create', { name, clientId }),
+  join: (code, name) => {
+    code = String(code || '').toUpperCase().replace(/[^A-Z]/g, '');
+    if (code.length !== 4) return ui.error('Enter the 4-letter room code.');
+    request('room:join', { code, name, clientId });
+  },
+  settings: (s) => socket.emit('room:settings', s),
+  start: () => socket.emit('game:start'),
+  toLobby: () => socket.emit('game:lobby'),
+  kick: (id) => socket.emit('room:kick', id),
+  leave: () => leaveRoom(),
+  addr: (base) => setInviteBase(base),
+  mute: () => sfx.toggleMute(),
+  gfx: () => {
+    gfx = gfx === 'low' ? 'high' : 'low';
+    perf.auto = false;
+    store.set('hs:gfx', gfx);
+    applyGfx();
+  },
+  menuOpened: () => input.exitLock(),
+});
+ui.setMuted(sfx.muted);
+toastLater = (m) => ui.toast(m);
+applyGfx();
+
+let requestTimer = null;
+function request(event, data) {
+  sfx.unlock();
+  ui.busy(true);
+  ui.error('');
+  clearTimeout(requestTimer);
+  requestTimer = setTimeout(() => {
+    ui.busy(false);
+    ui.error("Can't reach the game server. Check your connection and try again.");
+  }, 9000);
+  socket.emit(event, data, onJoined);
+}
+
+function onJoined(res) {
+  clearTimeout(requestTimer);
+  ui.busy(false);
+  if (!res || !res.ok) {
+    ui.error((res && res.error) || 'Could not join that room.');
+    return;
+  }
+  const fresh = S.code !== res.code || S.me !== res.you;
+  S.me = res.you;
+  S.code = res.code;
+  store.sset('hs:room', res.code);
+  history.replaceState(null, '', `/?room=${res.code}`);
+  ui.showGame();
+  if (fresh) {
+    ui.setLobbyOpen(true);
+    loadInvite();
+  }
+  if (res.paint) {
+    const av = myAvatar();
+    if (!av) S.pendingPaint.set(S.me, res.paint);
+  }
+}
+
+async function loadInvite() {
+  try {
+    const info = await (await fetch('/api/info')).json();
+    S.invite = info;
+    setInviteBase(info.base);
+  } catch {
+    S.invite = { base: location.origin, options: [] };
+    setInviteBase(location.origin);
+  }
+}
+
+function setInviteBase(base) {
+  if (!S.code) return;
+  ui.setInvite(`${base}/?room=${S.code}`, S.invite?.options || [], S.invite?.localOnly);
+}
+
+function resetLocal() {
+  closePaint(true);
+  input.exitLock();
+  for (const P of S.players.values()) {
+    scene.remove(P.av.root);
+    P.av.dispose();
+  }
+  S.players.clear();
+  S.pendingPaint.clear();
+  S.room = null;
+  S.me = null;
+  S.code = null;
+  S.mode = 'none';
+  fx.clear();
+  viewBlaster.visible = false;
+  ui.setLobbyOpen(false);
+  ui.scoreboard(false);
+  ui.hideResults();
+  ui.blind(false, 0);
+}
+
+function leaveRoom(msg) {
+  socket.emit('room:leave');
+  resetLocal();
+  store.sdel('hs:room');
+  history.replaceState(null, '', '/');
+  ui.showHome(null);
+  if (msg) ui.error(msg);
+}
+
+socket.on('connect', () => {
+  if (S.code) socket.emit('room:join', { code: S.code, name: nameOf(S.me), clientId }, (res) => {
+    if (!res || !res.ok) leaveRoom('That room has closed.');
+    else onJoined(res);
+  });
+});
+socket.on('disconnect', () => {
+  if (S.code) ui.toast('Connection lost. Reconnecting…');
+});
+socket.on('kicked', (msg) => {
+  resetLocal();
+  store.sdel('hs:room');
+  history.replaceState(null, '', '/');
+  ui.showHome(null);
+  ui.error(msg);
+});
+socket.on('notice', (msg) => ui.toast(msg));
+socket.on('room:state', onState);
+socket.on('snap', onSnap);
+socket.on('paint', ({ id, img }) => {
+  const P = S.players.get(id);
+  if (P) {
+    if (P.av.kind !== 'seeker') P.av.loadPaint(img);
+  } else S.pendingPaint.set(id, img);
+});
+socket.on('fx', onFx);
+
+// ---------------------------------------------------------------------------
+// Room state
+// ---------------------------------------------------------------------------
+function kindFor(info, phase) {
+  return info.role === 'seeker' && (phase === 'hide' || phase === 'seek' || phase === 'results') ? 'seeker' : 'hider';
+}
+
+function onState(s) {
+  const prev = S.room;
+  S.room = s;
+  S.offset = s.now - Date.now();
+
+  const ids = new Set(s.players.map((p) => p.id));
+  for (const [id, P] of S.players) {
+    if (!ids.has(id)) {
+      scene.remove(P.av.root);
+      P.av.dispose();
+      S.players.delete(id);
+    }
+  }
+  for (const info of s.players) {
+    let P = S.players.get(info.id);
+    if (!P) {
+      const av = new Avatar(info.id, { name: info.name, hue: info.hue });
+      av.root.visible = false;
+      scene.add(av.root);
+      P = { info, av, tgt: null, dripT: Math.random() * 0.2 };
+      S.players.set(info.id, P);
+      if (S.pendingPaint.has(info.id)) {
+        av.loadPaint(S.pendingPaint.get(info.id));
+        S.pendingPaint.delete(info.id);
+      }
+    }
+    P.info = info;
+    P.av.setName(info.name);
+    const kind = kindFor(info, s.phase);
+    if (P.av.kind !== kind) {
+      P.av.setKind(kind);
+      if (kind === 'hider') P.av.resetPaint();
+    }
+  }
+
+  const changed = !prev || prev.phase !== s.phase || prev.round !== s.round;
+  if (changed) enterPhase(s.phase, prev);
+  else {
+    const before = prev.players.find((p) => p.id === S.me);
+    const now = meInfo();
+    if (before && now && (before.role !== now.role || before.alive !== now.alive)) onMyRoleChange(before, now);
+  }
+  if (S.mode === 'none') spawnLobby();
+
+  const me = meInfo();
+  if (me) viewBlaster.userData.tank.material.color.set(HUE_COLORS[me.hue % HUE_COLORS.length]);
+  refreshVisibility();
+  ui.renderLobby(s, S.me);
+  if (!$('scoreboard').classList.contains('hidden')) ui.scoreboard(true, s, S.me);
+}
+
+function spawnLobby() {
+  const i = Math.floor(Math.random() * world.lobbySpawns.length);
+  const [x, z] = world.lobbySpawns[i];
+  placeMe(x, z, Math.atan2(-x, -z));
+  S.mode = 'walk';
+}
+
+function placeMe(x, z, facing) {
+  const [fx_, , fz] = world.findFree(x, z, 0.5, 1.8);
+  S.pos.set(fx_, 0, fz);
+  S.vel.set(0, 0, 0);
+  S.facing = facing;
+  S.yaw = facing + Math.PI;
+  S.pitch = 0.28;
+  S.fpPitch = 0;
+  S.pose = 0;
+  const av = myAvatar();
+  if (av) {
+    av.root.position.copy(S.pos);
+    av.root.rotation.y = facing;
+    av.setPose(0, true);
+  }
+}
+
+function startSpectating() {
+  S.mode = 'spectate';
+  S.specPos.copy(camera.position);
+  if (S.specPos.y < 4) S.specPos.y = 6;
+  S.fpPitch = -0.35;
+}
+
+function roundSpawn() {
+  const me = meInfo();
+  if (!me) return;
+  if (me.role === 'hider' && me.alive) {
+    const sp = world.hiderSpawns[me.spawn % world.hiderSpawns.length];
+    placeMe(sp[0], sp[1], Math.atan2(-sp[0], -sp[1]));
+    S.mode = 'walk';
+  } else if (me.role === 'seeker' && me.alive) {
+    const sp = world.seekerSpawns[me.spawn % world.seekerSpawns.length];
+    placeMe(sp[0], sp[1], Math.atan2(sp[0], sp[1]));
+    S.mode = S.room.phase === 'hide' ? 'blind' : 'walk';
+  } else {
+    camera.position.set(0, 14, 22);
+    startSpectating();
+    S.yaw = 0;
+  }
+}
+
+function enterPhase(phase, prev) {
+  const me = meInfo();
+  ui.hideResults();
+  for (const P of S.players.values()) P.av.setReveal(false);
+  switch (phase) {
+    case 'lobby':
+      closePaint(true);
+      fx.clear();
+      if (!prev || S.mode !== 'walk' || prev.phase !== 'lobby') spawnLobby();
+      ui.setLobbyOpen(true);
+      break;
+    case 'hide':
+      closePaint(true);
+      fx.clear();
+      // A fresh join mid-round keeps the paint the server just sent us.
+      if (prev) {
+        S.pendingPaint.clear();
+        for (const P of S.players.values()) {
+          if (P.info.role === 'seeker') P.av.setKind('seeker');
+          else {
+            P.av.setKind('hider');
+            P.av.resetPaint();
+          }
+        }
+      }
+      roundSpawn();
+      ui.setLobbyOpen(false);
+      sfx.start();
+      if (me?.role === 'hider') ui.banner(`Round ${S.room.round}: you're hiding!`, 'Find a spot, then press Paint to blend in.', 3800);
+      else if (me?.role === 'spectator') ui.banner('Round in progress', "You'll join next round. Fly around and watch.", 3500);
+      break;
+    case 'seek':
+      if (!prev || prev.phase !== 'hide') roundSpawn();
+      closePaint();
+      if (amSeeker()) {
+        S.mode = 'walk';
+        S.fpPitch = 0;
+        ui.banner('GO!', isTouch ? 'Tap suspicious spots to splat them.' : 'Click to aim, click again to splat.', 2600);
+        sfx.go();
+      } else if (amHiderAlive()) {
+        if (S.mode !== 'walk') S.mode = 'walk';
+        ui.banner('Seekers released!', 'Freeze! Moving leaves paint drips.', 2600);
+        sfx.go();
+      } else if (S.mode !== 'spectate') startSpectating();
+      break;
+    case 'results': {
+      closePaint(true);
+      if (S.mode === 'blind') S.mode = 'walk';
+      input.exitLock();
+      const r = S.room.result;
+      if (r) for (const id of r.survivors) S.players.get(id)?.av.setReveal(true);
+      ui.showResults(S.room, S.me);
+      const won = r && ((r.winner === 'hiders' && r.survivors.includes(S.me)) || (r.winner === 'seekers' && me?.role === 'seeker'));
+      if (won) sfx.win();
+      else sfx.lose();
+      break;
+    }
+    case 'final':
+      closePaint(true);
+      input.exitLock();
+      ui.showFinal(S.room, S.me);
+      sfx.win();
+      break;
+    default:
+  }
+}
+
+function onMyRoleChange(before, now) {
+  if (now.role === 'seeker' && before.role === 'hider') {
+    closePaint(true);
+    S.mode = 'walk';
+    S.fpPitch = 0;
+    S.yaw = S.facing + Math.PI;
+    ui.banner('Splatted!', "You're a seeker now. Help find the rest!", 3000);
+    sfx.caught();
+  } else if (now.role === 'hider' && !now.alive && before.alive) {
+    closePaint(true);
+    ui.banner('Splatted!', `Spectating now. Fly around and watch.`, 3000);
+    startSpectating();
+  }
+}
+
+function refreshVisibility() {
+  if (!S.room) return;
+  const viewerSeeker = amSeeker();
+  const round = inRound();
+  const fp = firstPerson();
+  for (const [id, P] of S.players) {
+    const i = P.info;
+    let vis = true;
+    if (round && (i.role === 'spectator' || (i.role === 'hider' && !i.alive))) vis = false;
+    if (!round && !i.connected) vis = false;
+    if (id !== S.me && !P.tgt) vis = false;
+    if (id === S.me && (fp || S.mode === 'spectate')) vis = false;
+    P.av.root.visible = vis;
+    if (P.av.tag) P.av.tag.visible = id !== S.me && !(round && viewerSeeker && i.role === 'hider');
+  }
+  viewBlaster.visible = fp && S.mode !== 'blind';
+}
+
+function onSnap(ps) {
+  for (const id in ps) {
+    if (id === S.me) continue;
+    const P = S.players.get(id);
+    if (!P) continue;
+    const [x, y, z, yaw, pose, mv] = ps[id];
+    if (!P.tgt) {
+      P.tgt = { x, y, z, yaw, pose, mv };
+      P.av.root.position.set(x, y, z);
+      P.av.root.rotation.y = yaw;
+      P.av.setPose(pose, true);
+      refreshVisibility();
+    } else Object.assign(P.tgt, { x, y, z, yaw, pose, mv });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Effects from the server
+// ---------------------------------------------------------------------------
+const _right = new THREE.Vector3();
+function spatial(p) {
+  const rel = p.clone().sub(camera.position);
+  const d = rel.length();
+  const vol = clamp(1 - d / 45, 0.12, 1);
+  _right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+  const pan = d > 0.5 ? rel.normalize().dot(_right) * 0.8 : 0;
+  return [vol, pan];
+}
+
+function onFx(e) {
+  if (!S.room) return;
+  const color = HUE_COLORS[(e.hue || 0) % HUE_COLORS.length];
+  if (e.type === 'splat') {
+    const p = new THREE.Vector3(...e.point);
+    const n = new THREE.Vector3(...e.normal);
+    const mine = e.by === S.me;
+    if (!mine) {
+      const shooter = S.players.get(e.by);
+      if (shooter) fx.dart(shooter.av.root.position.clone().add(new THREE.Vector3(0, 1.0, 0)), p, color);
+    }
+    setTimeout(() => {
+      fx.splat(p, n, color);
+      const [v, pan] = spatial(p);
+      sfx.splat(v, pan);
+    }, mine ? 0 : 140);
+  } else if (e.type === 'tag') {
+    const P = S.players.get(e.target);
+    const pos = P ? P.av.root.position.clone().add(new THREE.Vector3(0, 0.7, 0)) : new THREE.Vector3(...e.point);
+    fx.burst(pos, color, 30, 5);
+    if (P) fx.burst(pos, P.av.averageColor(), 18, 3);
+    fx.splat(new THREE.Vector3(pos.x, 0.02, pos.z), new THREE.Vector3(0, 1, 0), color, 1.7);
+    sfx.tag();
+    ui.feed(`<b>${esc(nameOf(e.by))}</b> splatted <b>${esc(nameOf(e.target))}</b>!`);
+  } else if (e.type === 'taunt') {
+    const P = S.players.get(e.id);
+    const pos = P ? P.av.root.position.clone() : new THREE.Vector3(...e.point);
+    const top = pos.clone();
+    top.y += (P ? P.av.height : 1.6) + 0.5;
+    fx.note(top);
+    const [v, pan] = spatial(pos);
+    sfx.taunt(v, pan);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+const painter = new Painter({
+  camera,
+  world,
+  input,
+  sfx,
+  others: () => [...S.players.values()].filter((P) => P.info.id !== S.me && P.av.root.visible).map((P) => P.av.body),
+  onChange: schedulePaint,
+  onTurn: (d) => { S.facing = normAngle(S.facing + d); },
+  onClose: () => closePaint(),
+  toast: (m) => ui.toast(m),
+});
+
+function canPaint() {
+  const ph = S.room?.phase;
+  if (!ph || (S.mode !== 'walk' && S.mode !== 'paint')) return false;
+  if (ph === 'lobby') return true;
+  return ph === 'hide' && myRole() === 'hider';
+}
+
+function openPaint() {
+  if (S.mode === 'paint') return closePaint();
+  if (!canPaint()) {
+    ui.toast(S.room?.phase === 'seek' ? 'Too late to paint. Stay still!' : 'Only hiders can paint right now.');
+    return;
+  }
+  input.exitLock();
+  S.mode = 'paint';
+  S.vel.x = S.vel.z = 0;
+  painter.open(myAvatar(), S.facing);
+}
+
+function closePaint(force) {
+  if (S.mode !== 'paint') return;
+  painter.close();
+  S.mode = 'walk';
+  S.yaw = painter.orbit.yaw;
+  S.pitch = clamp(painter.orbit.pitch, -0.25, 1.2);
+  sendPaintNow();
+  if (force) S.mode = 'walk';
+}
+
+function schedulePaint() {
+  S.paintDirty = true;
+  clearTimeout(S.paintTimer);
+  S.paintTimer = setTimeout(sendPaintNow, 350);
+}
+
+function sendPaintNow() {
+  clearTimeout(S.paintTimer);
+  if (!S.paintDirty) return;
+  const av = myAvatar();
+  if (!av) return;
+  S.paintDirty = false;
+  socket.emit('paint', av.toDataURL());
+}
+
+function setPose(i) {
+  if (amSeeker() || S.mode === 'spectate' || S.mode === 'blind' || !S.room) return;
+  if (S.pose === i) return;
+  S.pose = i;
+  sfx.pose();
+}
+
+function taunt() {
+  const ph = S.room?.phase;
+  const ok = (ph === 'seek' && amHiderAlive()) || ph === 'lobby';
+  if (!ok) return;
+  const now = performance.now();
+  if (now < S.nextTaunt) return ui.toast('Taunt is recharging…');
+  S.nextTaunt = now + (ph === 'seek' ? 8000 : 2500);
+  socket.emit('taunt');
+}
+
+function sniff() {
+  if (!(S.room?.phase === 'seek' && amSeeker())) return;
+  const now = performance.now();
+  if (now < S.nextSniff) return ui.toast(`Sniff ready in ${Math.ceil((S.nextSniff - now) / 1000)}s`);
+  S.nextSniff = now + 12000;
+  socket.emit('sniff', null, (res) => {
+    if (res && res.ok) {
+      ui.sniff(res.level);
+      sfx.sniff(res.level);
+    } else if (res && res.wait) S.nextSniff = performance.now() + res.wait;
+  });
+}
+
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+function tryShoot(x, y) {
+  if (!(S.room?.phase === 'seek' && amSeeker() && S.mode === 'walk')) return;
+  const now = performance.now();
+  if (now < S.nextShot) return;
+  if (x == null) ndc.set(0, 0);
+  else {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+  }
+  raycaster.setFromCamera(ndc, camera);
+  raycaster.far = 45;
+  const targets = world.pickables.slice();
+  for (const P of S.players.values()) {
+    if (P.info.id !== S.me && P.info.role === 'hider' && P.info.alive && P.av.root.visible) targets.push(P.av.body);
+  }
+  const hit = raycaster.intersectObjects(targets, false)[0];
+  const from = viewBlaster.localToWorld(new THREE.Vector3(0, 0.02, 0.4));
+  const to = hit ? hit.point.clone() : raycaster.ray.at(45, new THREE.Vector3());
+  const color = HUE_COLORS[(meInfo()?.hue || 0) % HUE_COLORS.length];
+  fx.dart(from, to, color);
+  sfx.shoot();
+  const av = hit && hit.object.userData.avatar;
+  S.shotDur = av ? 500 : 1500;
+  S.nextShot = now + S.shotDur;
+  if (!hit) {
+    socket.emit('shoot', { target: null, point: null });
+    return;
+  }
+  const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
+  socket.emit('shoot', { target: av ? av.id : null, point: hit.point.toArray().map(r2), normal: n.toArray().map(r2) });
+}
+
+input.on('gesture', () => sfx.unlock());
+input.on('tap', ({ x, y, mouse }) => {
+  if (!S.room || S.mode === 'paint' || ui.menuOpen) return;
+  const shooting = S.room.phase === 'seek' && amSeeker();
+  if (mouse && !input.lockUnavailable) {
+    input.requestLock();
+    return;
+  }
+  if (shooting) tryShoot(x, y);
+});
+input.on('fire-locked', () => tryShoot());
+input.on('wheel', (dy) => { S.camDist = clamp(S.camDist * (dy > 0 ? 1.1 : 0.9), 2, 8); });
+input.on('scores', (on) => { if (S.room) ui.scoreboard(on, S.room, S.me); });
+input.on('action', (a) => {
+  if (!S.room) return;
+  if (a.startsWith('pose:')) return setPose(Number(a.slice(5)));
+  switch (a) {
+    case 'jump':
+      S.jumpQueued = true;
+      break;
+    case 'paint':
+      openPaint();
+      break;
+    case 'taunt':
+      taunt();
+      break;
+    case 'sniff':
+      sniff();
+      break;
+    case 'fire':
+      tryShoot();
+      break;
+    case 'turnL':
+    case 'turnR':
+      if (!firstPerson()) S.facing = normAngle(S.facing + (a === 'turnL' ? 1 : -1) * (Math.PI / 8));
+      break;
+    case 'menu':
+      ui.setMenu(!ui.menuOpen);
+      break;
+    case 'escape':
+      if (S.mode === 'paint') closePaint();
+      else if (ui.menuOpen) ui.setMenu(false);
+      break;
+    default:
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Movement + collisions
+// ---------------------------------------------------------------------------
+function overlapsBox(c, x, y, z, hw, h) {
+  return x + hw > c.minX && x - hw < c.maxX && z + hw > c.minZ && z - hw < c.maxZ && y + h > c.minY + 0.001 && y < c.maxY - 0.001;
+}
+
+function resolveAxis(axis, hw, h) {
+  const STEP = 0.42;
+  for (const c of world.colliders) {
+    if (!overlapsBox(c, S.pos.x, S.pos.y, S.pos.z, hw, h)) continue;
+    if (S.onGround && c.maxY - S.pos.y <= STEP && !world.overlaps(S.pos.x, c.maxY + 0.002, S.pos.z, hw, h)) {
+      S.pos.y = c.maxY;
+      continue;
+    }
+    if (axis === 'x') {
+      const v = S.vel.x;
+      if (v > 0 || (v === 0 && S.pos.x < (c.minX + c.maxX) / 2)) S.pos.x = c.minX - hw - 0.001;
+      else S.pos.x = c.maxX + hw + 0.001;
+      S.vel.x = 0;
+    } else {
+      const v = S.vel.z;
+      if (v > 0 || (v === 0 && S.pos.z < (c.minZ + c.maxZ) / 2)) S.pos.z = c.minZ - hw - 0.001;
+      else S.pos.z = c.maxZ + hw + 0.001;
+      S.vel.z = 0;
+    }
+  }
+}
+
+function moveAndCollide(dt) {
+  const hw = poseHalfWidth(S.pose);
+  const h = POSES[S.pose].h;
+  S.pos.x += S.vel.x * dt;
+  resolveAxis('x', hw, h);
+  S.pos.z += S.vel.z * dt;
+  resolveAxis('z', hw, h);
+  S.pos.y += S.vel.y * dt;
+  const wasGround = S.onGround;
+  S.onGround = false;
+  for (const c of world.colliders) {
+    if (!overlapsBox(c, S.pos.x, S.pos.y, S.pos.z, hw, h)) continue;
+    if (S.vel.y <= 0) {
+      S.pos.y = c.maxY;
+      S.onGround = true;
+    } else S.pos.y = c.minY - h;
+    S.vel.y = 0;
+  }
+  if (S.pos.y <= 0) {
+    S.pos.y = 0;
+    S.vel.y = 0;
+    S.onGround = true;
+  }
+  // stay glued when walking off small ledges downward
+  if (!S.onGround && wasGround && S.vel.y <= 0) {
+    for (const c of world.colliders) {
+      if (overlapsBox(c, S.pos.x, S.pos.y - 0.3, S.pos.z, hw, 0.3) && S.pos.y - c.maxY < 0.3) {
+        S.pos.y = c.maxY;
+        S.onGround = true;
+        S.vel.y = 0;
+        break;
+      }
+    }
+  }
+  const b = world.bounds - hw;
+  S.pos.x = clamp(S.pos.x, -b, b);
+  S.pos.z = clamp(S.pos.z, -b, b);
+}
+
+function updateLocal(dt) {
+  const P = S.players.get(S.me);
+  if (!P) return;
+  const look = input.consumeLook();
+  if (S.mode === 'paint') {
+    painter.update(dt, world.pickables);
+    P.av.root.position.copy(S.pos);
+    P.av.root.rotation.y = S.facing;
+    P.av.setPose(S.pose);
+    return;
+  }
+  if (!ui.menuOpen) {
+    S.yaw -= look.x;
+    if (firstPerson() || S.mode === 'spectate') S.fpPitch = clamp(S.fpPitch - look.y, -1.35, 1.35);
+    else S.pitch = clamp(S.pitch + look.y, -0.25, 1.2);
+  }
+  if (S.mode === 'spectate') {
+    flyCam(dt);
+    return;
+  }
+  const frozen = S.mode === 'blind' || ui.menuOpen || S.mode === 'none';
+  let speed = 6;
+  if (inRound()) {
+    if (myRole() === 'seeker') speed = 6.8;
+    else if (S.room.phase === 'seek') speed = 2.3;
+  }
+  speed *= POSE_SPEED[S.pose] || 1;
+  const mv = frozen ? { x: 0, y: 0 } : input.moveVector();
+  const sy = Math.sin(S.yaw);
+  const cy = Math.cos(S.yaw);
+  const wx = -sy * mv.y + cy * mv.x;
+  const wz = -cy * mv.y - sy * mv.x;
+  const k = Math.min(1, (S.onGround ? 12 : 3) * dt);
+  S.vel.x += (wx * speed - S.vel.x) * k;
+  S.vel.z += (wz * speed - S.vel.z) * k;
+  if (S.jumpQueued) {
+    if (S.onGround && !frozen) {
+      S.vel.y = 7.8;
+      S.onGround = false;
+      sfx.jump();
+    }
+    S.jumpQueued = false;
+  }
+  S.vel.y -= 24 * dt;
+  moveAndCollide(dt);
+  S.moving = Math.hypot(S.vel.x, S.vel.z) > 0.6;
+  if (firstPerson()) S.facing = S.yaw + Math.PI;
+  else if (Math.hypot(wx, wz) > 0.1) S.facing = lerpAngle(S.facing, Math.atan2(wx, wz), Math.min(1, dt * 12));
+  P.av.root.position.copy(S.pos);
+  P.av.root.rotation.y = S.facing;
+  P.av.setPose(S.pose);
+  if (S.room.phase === 'seek' && amHiderAlive() && S.moving) {
+    S.dripT -= dt;
+    if (S.dripT <= 0) {
+      fx.drip(S.pos, P.av.averageColor());
+      S.dripT = 0.22;
+    }
+  }
+}
+
+const _f = new THREE.Vector3();
+const _e = new THREE.Euler();
+function flyCam(dt) {
+  const mv = ui.menuOpen ? { x: 0, y: 0 } : input.moveVector();
+  _f.set(0, 0, -1).applyEuler(_e.set(S.fpPitch, S.yaw, 0, 'YXZ'));
+  const rx = Math.cos(S.yaw);
+  const rz = -Math.sin(S.yaw);
+  const sp = 11 * dt;
+  S.specPos.addScaledVector(_f, mv.y * sp);
+  S.specPos.x += rx * mv.x * sp;
+  S.specPos.z += rz * mv.x * sp;
+  if (input.up) S.specPos.y += 8 * dt;
+  if (input.down) S.specPos.y -= 8 * dt;
+  S.specPos.x = clamp(S.specPos.x, -45, 45);
+  S.specPos.z = clamp(S.specPos.z, -45, 45);
+  S.specPos.y = clamp(S.specPos.y, 0.6, 35);
+}
+
+const _t = new THREE.Vector3();
+const _d = new THREE.Vector3();
+function updateCamera() {
+  if (S.mode === 'paint') return;
+  if (S.mode === 'spectate') {
+    camera.position.copy(S.specPos);
+    camera.rotation.set(S.fpPitch, S.yaw, 0, 'YXZ');
+    return;
+  }
+  if (firstPerson()) {
+    camera.position.set(S.pos.x, S.pos.y + 1.5, S.pos.z);
+    camera.rotation.set(S.fpPitch, S.yaw, 0, 'YXZ');
+    return;
+  }
+  const h = POSES[S.pose].h;
+  _t.set(S.pos.x, S.pos.y + Math.min(h, 1.66) * 0.8 + 0.35, S.pos.z);
+  _d.set(Math.sin(S.yaw) * Math.cos(S.pitch), Math.sin(S.pitch), Math.cos(S.yaw) * Math.cos(S.pitch));
+  let dist = S.camDist;
+  raycaster.set(_t, _d);
+  raycaster.far = dist + 0.3;
+  const hit = raycaster.intersectObjects(world.solids, false)[0];
+  if (hit) dist = Math.max(0.5, hit.distance - 0.25);
+  camera.position.copy(_t).addScaledVector(_d, dist);
+  if (camera.position.y < 0.15) camera.position.y = 0.15;
+  camera.lookAt(_t);
+}
+
+function updateRemotes(dt) {
+  const k = 1 - Math.exp(-dt * 14);
+  const phase = S.room.phase;
+  for (const [id, P] of S.players) {
+    if (id === S.me || !P.tgt) continue;
+    const r = P.av.root;
+    const t = P.tgt;
+    if (Math.hypot(r.position.x - t.x, r.position.z - t.z) > 8) r.position.set(t.x, t.y, t.z);
+    else {
+      r.position.x += (t.x - r.position.x) * k;
+      r.position.y += (t.y - r.position.y) * k;
+      r.position.z += (t.z - r.position.z) * k;
+    }
+    r.rotation.y = lerpAngle(r.rotation.y, t.yaw, k);
+    P.av.setPose(t.pose);
+    if (phase === 'seek' && P.info.role === 'hider' && P.info.alive && t.mv && r.visible) {
+      P.dripT -= dt;
+      if (P.dripT <= 0) {
+        fx.drip(r.position, P.av.averageColor());
+        P.dripT = 0.22;
+      }
+    }
+  }
+}
+
+function sendState(now) {
+  if (now - S.lastSend < 66 || S.mode === 'spectate' || !socket.connected || !S.me) return;
+  S.lastSend = now;
+  socket.volatile.emit('state', { p: [r2(S.pos.x), r2(S.pos.y), r2(S.pos.z)], r: r2(normAngle(S.facing)), pose: S.pose, mv: S.moving ? 1 : 0 });
+}
+
+// ---------------------------------------------------------------------------
+// HUD
+// ---------------------------------------------------------------------------
+const PHASE_NAMES = { lobby: 'LOBBY', hide: 'HIDE', seek: 'HUNT', results: 'ROUND OVER', final: 'FINAL' };
+const fmt = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+
+function updateHud(now) {
+  const s = S.room;
+  const me = meInfo();
+  if (!s || !me) return;
+  const rem = remaining();
+  const secs = Math.ceil(rem);
+  const round = inRound();
+  ui.phase(PHASE_NAMES[s.phase] || '', s.phaseEnd ? fmt(secs) : '', round && secs <= 10);
+  if (round && secs <= 5 && secs > 0 && secs !== S.lastBeep) {
+    S.lastBeep = secs;
+    sfx.beep();
+  }
+  if (!round || secs > 5) S.lastBeep = -1;
+  if (s.phase === 'hide' && rem < 1.5 && S.paintDirty) sendPaintNow();
+
+  ui.hiders(round ? s.players.filter((p) => p.role === 'hider').map((p) => p.alive) : []);
+  if (round) {
+    if (me.role === 'seeker') ui.role('🎯 SEEKER', 'seeker');
+    else if (me.role === 'hider') ui.role(me.alive ? '🎨 HIDER' : '💥 SPLATTED', 'hider');
+    else ui.role('👀 SPECTATING', '');
+  } else ui.role('', '');
+  ui.blind(S.mode === 'blind', secs);
+
+  const seekNow = s.phase === 'seek';
+  const shooting = seekNow && amSeeker() && S.mode === 'walk';
+  ui.actions({
+    paint: canPaint(),
+    taunt: (seekNow && amHiderAlive()) || s.phase === 'lobby',
+    sniff: shooting,
+    fire: shooting && isTouch,
+    jump: isTouch && S.mode !== 'blind' && S.mode !== 'paint',
+    pose: !firstPerson() && S.mode === 'walk' && !(round && myRole() === 'spectator'),
+  });
+  ui.pose(S.pose);
+  ui.crosshair(shooting && (input.locked || isTouch), Math.max(0, (S.nextShot - now) / S.shotDur));
+  ui.cooldown('sniffBtn', Math.max(0, S.nextSniff - now));
+  ui.cooldown('tauntBtn', Math.max(0, S.nextTaunt - now));
+  if (isTouch) ui.cooldown('fireBtn', Math.max(0, S.nextShot - now));
+
+  let hint = '';
+  if (S.mode === 'spectate') hint = isTouch ? 'Spectating: move with the stick, drag to look' : 'Spectating: WASD to fly, Space/C for up/down';
+  else if (S.mode === 'paint' || S.mode === 'blind') hint = '';
+  else if (shooting) {
+    if (isTouch) hint = 'Tap anything suspicious to splat it';
+    else if (!input.locked && !input.lockUnavailable) hint = 'Click to aim with the mouse';
+    else if (input.lockUnavailable) hint = 'Click anything suspicious to splat it · drag to look';
+    else hint = 'Click to splat · Q to sniff · Esc frees the mouse';
+  } else if (s.phase === 'hide' && myRole() === 'hider') hint = isTouch ? 'Find a spot, then tap 🎨 Paint' : 'Find a spot, then press E to paint · 1–6 to pose';
+  else if (seekNow && amHiderAlive()) hint = 'Stay still! Moving leaves drips · Taunt for points';
+  else if (s.phase === 'lobby') hint = isTouch ? 'Practise: tap 🎨 Paint to try camouflage' : 'Click to look around · WASD move · E paint · 1–6 poses';
+  ui.hint(hint);
+}
+
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  const t = now / 1000;
+  if (S.room && S.me) {
+    updateLocal(dt);
+    updateRemotes(dt);
+    refreshVisibilityCheap();
+    updateCamera();
+    sendState(now);
+    updateHud(now);
+  } else {
+    const a = t * 0.05;
+    camera.position.set(Math.cos(a) * 24, 10, Math.sin(a) * 24);
+    camera.lookAt(0, 1.5, 0);
+  }
+  fx.update(dt);
+  for (const P of S.players.values()) P.av.update(dt, t);
+  renderer.render(scene, camera);
+  watchPerf(dt);
+  requestAnimationFrame(frame);
+}
+
+let lastVisKey = '';
+function refreshVisibilityCheap() {
+  const key = `${S.mode}|${firstPerson()}`;
+  if (key !== lastVisKey) {
+    lastVisKey = key;
+    refreshVisibility();
+  }
+}
+
+requestAnimationFrame(frame);
+
+// ---------------------------------------------------------------------------
+// Boot: join straight from a shared link
+// ---------------------------------------------------------------------------
+const urlRoom = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+if (urlRoom && store.sget('hs:room') === urlRoom) {
+  ui.showHome(urlRoom);
+  request('room:join', { code: urlRoom, name: ui.name(), clientId });
+} else {
+  ui.showHome(urlRoom.length === 4 ? urlRoom : null);
+}
+
+window.__hs = { S, world, camera, scene };

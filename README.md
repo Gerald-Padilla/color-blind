@@ -1,0 +1,102 @@
+# Color Blind
+
+A 3D paint-to-hide party game that runs in the browser. One person hosts, everyone else scans a QR code or opens a link, and they're in. Works on phones and computers.
+
+**Hiders** get a head start to find a spot, then paint their blob to blend into the scenery and strike a pose.
+**Seekers** are blindfolded until the hide timer runs out, then hunt the hiders by splatting anything suspicious.
+
+## Run it
+
+You need [Node.js](https://nodejs.org) 18 or newer.
+
+```powershell
+npm install
+```
+
+```powershell
+npm start
+```
+
+The server prints the addresses it is reachable on, for example:
+
+```
+  Color Blind is running!
+  On this computer:   http://localhost:3000
+  On your network:    http://192.168.1.23:3000   (Wi-Fi)
+```
+
+1. Open `http://localhost:3000` on the host computer, type a name, and press **Host a game**.
+2. The lobby shows a **room code**, a **QR code**, and a **join link**. Players scan the QR code with their phone camera or open the link, enter a name, and tap **Join game**.
+3. When everyone is in, the host presses **Start game**.
+
+The first time you run it, Windows may ask whether Node.js can use the network. Allow it on **private networks**, or phones won't be able to connect.
+
+### If phones can't connect
+
+- Everyone must be on the **same Wi-Fi** as the host computer.
+- If the computer has several network adapters, open **Phones can't connect?** in the lobby and pick the address that belongs to your Wi-Fi.
+- Guest and office Wi-Fi networks often block devices from talking to each other. Use a phone hotspot or home Wi-Fi instead, or host it online (below).
+
+### Playing over the internet (Render)
+
+1. Push this folder to a GitHub repository.
+2. On [Render](https://render.com), choose **New → Blueprint**, connect the repository, and apply. The included [`render.yaml`](render.yaml) creates a free web service (`npm ci`, then `npm start`, health check at `/healthz`).
+   To set it up by hand instead: **New → Web Service**, runtime **Node**, build command `npm ci`, start command `npm start`.
+3. Open your `https://<name>.onrender.com` address and host a game. The join link and QR code use that public address automatically, so players can join from any network.
+
+Good to know:
+
+- **Free instances sleep** after about 15 minutes without visitors. The first visit after that can take up to a minute while it wakes up. Open the site a minute before you play.
+- **Rooms live in memory.** A redeploy or restart ends any game in progress. Keep it at **one instance**: rooms aren't shared between instances.
+- If the join link ever shows the wrong address, set the `PUBLIC_URL` environment variable (for example `https://color-blind.onrender.com`).
+
+The same steps work on other Node.js hosts that support WebSockets (Railway, Fly.io, a VPS). The port comes from the `PORT` environment variable.
+
+## How to play
+
+| | Hiders | Seekers |
+|---|---|---|
+| Hide phase | Find a spot, press **Paint**, colour your blob, pick a pose | Blindfolded at the fountain |
+| Hunt phase | Move slowly (you leave paint drips!). **Taunt** for bonus points | Splat suspicious spots. Misses cost a 1.5 s reload. **Sniff** says if a hider is hot, warm or cold |
+
+**Painting tools:** Brush, Spray (speckles for grass/gravel), Fill, and **Pick**, which grabs the exact colour of anything you tap in the world. Use ◐− / ◐+ to darken or lighten a colour, and ⟲ ⟳ to turn your blob.
+
+**Poses:** Stand, Squat, Ball, Flat (lie down), Slim (flatten against a wall), Pole.
+
+**Scoring:** Seekers get 100 per splat and +50 each if every hider is found. Hiders get 1 point per second survived during the hunt, +100 for surviving the round, and +15 per taunt.
+
+**Host settings:** hide time, hunt time, number of seekers (auto = 1 per 4 players), rounds, and an option where splatted hiders join the seekers. Seeker duty rotates so everyone gets a turn.
+
+### Controls
+
+| Action | Keyboard / mouse | Touch |
+|---|---|---|
+| Move | WASD / arrows | Left joystick |
+| Look | Click to lock the mouse, then move it (or drag) | Drag the screen |
+| Jump | Space | ⤒ button |
+| Poses | 1–6 | Pose bar |
+| Paint | E | 🎨 button |
+| Turn blob | Z / X | ⟲ ⟳ in the paint panel |
+| Splat (seeker) | Click | Tap the spot, or 💥 for the crosshair |
+| Sniff (seeker) | Q | 👃 button |
+| Taunt (hider) | T | ♪ button |
+| Scores | Hold Tab | Menu |
+
+Slow device? Open the menu (☰) and set **Graphics** to low. The game also switches automatically when the frame rate drops.
+
+## Project layout
+
+```
+server.js            rooms, round flow, scoring, join links and QR codes (Express + Socket.IO)
+public/index.html    page layout: home, lobby, HUD, paint panel, overlays
+public/style.css     styling (desktop + phone)
+public/js/main.js    game loop, networking, movement, camera, splatting
+public/js/world.js   the map, built from code with colour-pickable textures
+public/js/avatar.js  the paintable blob character and poses
+public/js/painter.js paint mode: tools, colour picker, undo
+public/js/input.js   keyboard, mouse, joystick and touch look
+public/js/fx.js      splats, drips, bursts, taunt notes
+public/js/audio.js   synthesized sound effects
+```
+
+No image or audio files are needed: every texture and sound is generated in code.

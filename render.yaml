@@ -1,0 +1,14 @@
+# Render Blueprint: Dashboard → New → Blueprint → pick this repo.
+# (Or create a Web Service by hand with the same build/start commands.)
+services:
+  - type: web
+    name: color-blind
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#1b1530">
+  <meta name="description" content="Color Blind — paint yourself to blend in, or hunt the hiders. A 3D party game for phones and computers.">
+  <title>Color Blind</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect x='14' y='6' width='36' height='54' rx='18' fill='%23ffca3a'/><circle cx='26' cy='22' r='4' fill='%231b1530'/><circle cx='38' cy='22' r='4' fill='%231b1530'/><path d='M14 40h36v8a18 18 0 0 1-36 0z' fill='%2306d6a0'/></svg>">
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">{ "imports": { "three": "/vendor/three/build/three.module.js" } }</script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <!-- ===================== HOME ===================== -->
+  <section id="home" class="screen">
+    <div class="card home-card">
+      <h1 class="logo" aria-label="Color Blind"><span class="l1"><i>C</i><i>o</i><i>l</i><i>o</i><i>r</i></span> <span class="l2">Blind</span></h1>
+      <p class="tagline">Paint yourself to blend in. Don't get splatted.</p>
+      <label class="field">Your name
+        <input id="nameInput" maxlength="16" autocomplete="nickname" placeholder="e.g. Sam" enterkeyhint="go">
+      </label>
+      <div id="joinBox" class="hidden">
+        <p class="joining">Joining room <b id="joinCodeLabel"></b></p>
+        <button id="joinLinkBtn" class="btn primary big">Join game</button>
+        <button id="notThisRoom" class="linkish">Host or join a different room</button>
+      </div>
+      <div id="homeActions">
+        <button id="createBtn" class="btn primary big">Host a game</button>
+        <div class="or"><span>or join with a code</span></div>
+        <div class="code-row">
+          <input id="codeInput" maxlength="4" placeholder="ABCD" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="go">
+          <button id="joinBtn" class="btn">Join</button>
+        </div>
+      </div>
+      <p id="homeError" class="error" role="alert"></p>
+      <details class="how">
+        <summary>How to play</summary>
+        <ul>
+          <li><b>Hiders</b> get a head start. Find a spot, open <b>Paint</b>, and colour your blob to match the scenery. Use the <b>Pick</b> tool to grab exact colours from the world.</li>
+          <li>Strike a <b>pose</b>: squash into a ball, lie flat, slim against a wall or stand tall like a pole.</li>
+          <li><b>Seekers</b> are released after the hide timer. Splat anything suspicious. Misses cost you a reload.</li>
+          <li>Moving during the hunt leaves paint drips. <b>Taunt</b> for bonus points, if you dare.</li>
+        </ul>
+      </details>
+    </div>
+  </section>
+
+  <!-- ===================== HUD ===================== -->
+  <div id="hud" class="hidden">
+    <div id="topbar">
+      <div id="phasePill"><span id="phaseName">LOBBY</span><span id="timer"></span></div>
+      <div id="hidersLeft"></div>
+    </div>
+    <div id="roleBadge" class="hidden"></div>
+    <button id="menuBtn" class="icon-btn" aria-label="Menu">☰</button>
+    <button id="inviteBtn" class="icon-btn" aria-label="Invite players">＋</button>
+    <div id="feed"></div>
+    <div id="crosshair" class="hidden">
+      <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+        <circle cx="20" cy="20" r="3" fill="#fff" stroke="#1b1530" stroke-width="1.5"/>
+        <circle id="reloadRing" cx="20" cy="20" r="14" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="0" transform="rotate(-90 20 20)" opacity="0.85"/>
+      </svg>
+    </div>
+    <div id="sniffResult" class="hidden"></div>
+    <div id="hint"></div>
+
+    <div id="poseBar">
+      <button data-action="pose:0" title="Stand (1)"><i>🧍</i><span>Stand</span></button>
+      <button data-action="pose:1" title="Squat (2)"><i>⬬</i><span>Squat</span></button>
+      <button data-action="pose:2" title="Ball (3)"><i>●</i><span>Ball</span></button>
+      <button data-action="pose:3" title="Flat (4)"><i>▬</i><span>Flat</span></button>
+      <button data-action="pose:4" title="Slim (5)"><i>▮</i><span>Slim</span></button>
+      <button data-action="pose:5" title="Pole (6)"><i>┃</i><span>Pole</span></button>
+    </div>
+
+    <div id="actions">
+      <button data-action="paint" id="paintBtn" class="act act-paint">🎨<span>Paint</span></button>
+      <button data-action="taunt" id="tauntBtn" class="act act-taunt">♪<span>Taunt</span></button>
+      <button data-action="sniff" id="sniffBtn" class="act act-sniff">👃<span>Sniff</span></button>
+      <button data-action="fire" id="fireBtn" class="act act-fire touch-only">💥<span>Splat</span></button>
+      <button data-action="jump" id="jumpBtn" class="act act-jump touch-only">⤒<span>Jump</span></button>
+    </div>
+
+    <div id="stick" class="touch-only"><div id="knob"></div></div>
+  </div>
+
+  <!-- seeker blindfold during the hide phase -->
+  <div id="blind" class="hidden">
+    <div class="blind-inner">
+      <div class="blind-eyes">🙈</div>
+      <h2>You're a Seeker</h2>
+      <p>The hiders are painting themselves. No peeking!</p>
+      <div id="blindTimer">0</div>
+      <p class="small">Tip: look for odd shapes, shadows, and paint drips.</p>
+    </div>
+  </div>
+
+  <div id="banner" class="hidden"><h2 id="bannerTitle"></h2><p id="bannerSub"></p></div>
+  <div id="toast"></div>
+
+  <!-- ===================== LOBBY / INVITE PANEL ===================== -->
+  <aside id="lobby" class="panel hidden">
+    <header class="panel-head">
+      <div>
+        <div class="eyebrow">Room code</div>
+        <div id="lobbyCode" class="room-code">----</div>
+      </div>
+      <button id="lobbyClose" class="icon-btn small" aria-label="Hide panel">✕</button>
+    </header>
+    <div class="invite">
+      <img id="qr" alt="QR code for the join link" width="168" height="168">
+      <div class="invite-text">
+        <p>Scan with a phone camera, or share the link:</p>
+        <div class="link-row">
+          <input id="joinLink" readonly aria-label="Join link">
+          <button id="copyLink" class="btn small">Copy</button>
+        </div>
+        <button id="shareLink" class="btn small hidden">Share…</button>
+        <details id="addrPick" class="hidden">
+          <summary>Phones can't connect?</summary>
+          <p class="small">Make sure everyone is on the same Wi-Fi, then pick that network's address:</p>
+          <select id="addrSelect"></select>
+        </details>
+        <p id="localWarn" class="warn hidden">This computer has no network address, so only this device can join. Connect to Wi-Fi or deploy the server to share it.</p>
+      </div>
+    </div>
+
+    <h3 class="section">Players <span id="playerCount"></span></h3>
+    <ul id="playerList"></ul>
+
+    <div id="settingsBox">
+      <h3 class="section">Settings</h3>
+      <div class="settings">
+        <label>Hide time
+          <select id="setHide"><option value="30">30s</option><option value="45">45s</option><option value="60">60s</option><option value="90">90s</option><option value="120">2 min</option><option value="180">3 min</option></select>
+        </label>
+        <label>Hunt time
+          <select id="setSeek"><option value="60">1 min</option><option value="90">1.5 min</option><option value="120">2 min</option><option value="150">2.5 min</option><option value="180">3 min</option><option value="240">4 min</option><option value="300">5 min</option></select>
+        </label>
+        <label>Seekers
+          <select id="setSeekers"><option value="0">Auto</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+        </label>
+        <label>Rounds
+          <select id="setRounds"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option><option value="10">10</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="setInfect"> Splatted hiders join the seekers</label>
+      </div>
+    </div>
+    <div class="lobby-foot">
+      <button id="startBtn" class="btn primary big">Start game</button>
+      <p id="waitHost" class="small center">Waiting for the host to start…</p>
+      <p class="small center muted">While you wait, walk around and press <b>Paint</b> to practise.</p>
+    </div>
+  </aside>
+
+  <!-- ===================== PAINT PANEL ===================== -->
+  <div id="paintPanel" class="hidden">
+    <div class="paint-row tools">
+      <button data-tool="brush" title="Brush">🖌️<span>Brush</span></button>
+      <button data-tool="spray" title="Spray">💨<span>Spray</span></button>
+      <button data-tool="fill" title="Fill">🪣<span>Fill</span></button>
+      <button data-tool="pick" class="pick" title="Pick a colour from the world">💧<span>Pick</span></button>
+      <span class="sep"></span>
+      <div class="sizes">
+        <button data-size="0" title="Tiny"><i style="--s:5px"></i></button>
+        <button data-size="1" title="Small"><i style="--s:9px"></i></button>
+        <button data-size="2" title="Medium"><i style="--s:14px"></i></button>
+        <button data-size="3" title="Large"><i style="--s:20px"></i></button>
+      </div>
+    </div>
+    <div class="paint-row colors">
+      <label id="curSwatch" class="cur-swatch" title="Choose any colour"><input type="color" id="colorInput"></label>
+      <button id="darker" class="mini" title="Darker">◐−</button>
+      <button id="lighter" class="mini" title="Lighter">◐+</button>
+      <div id="palette" class="palette"></div>
+    </div>
+    <div class="paint-row recent-row">
+      <span class="small muted">Picked:</span>
+      <div id="recent" class="palette"></div>
+    </div>
+    <div class="paint-row foot">
+      <button id="turnL" class="mini" title="Turn left">⟲</button>
+      <button id="turnR" class="mini" title="Turn right">⟳</button>
+      <button id="undoBtn" class="mini" title="Undo">↶ Undo</button>
+      <button id="clearBtn" class="mini" title="Start over">Reset</button>
+      <span id="paintHint" class="small muted grow"></span>
+      <button id="doneBtn" class="btn primary">Done</button>
+    </div>
+  </div>
+
+  <!-- ===================== OVERLAYS ===================== -->
+  <div id="results" class="overlay hidden">
+    <div class="card results-card">
+      <h2 id="resultTitle"></h2>
+      <p id="resultSub" class="muted"></p>
+      <div id="resultLists"></div>
+      <h3 class="section">Scores</h3>
+      <ol id="resultScores" class="scores"></ol>
+      <p id="resultNext" class="small muted center"></p>
+      <button id="resultHide" class="btn small">Look around</button>
+    </div>
+  </div>
+
+  <div id="final" class="overlay hidden">
+    <div class="card results-card">
+      <h2>🏆 Final scores</h2>
+      <div id="podium"></div>
+      <ol id="finalScores" class="scores"></ol>
+      <div class="row center">
+        <button id="againBtn" class="btn primary">Play again</button>
+        <button id="finalLobbyBtn" class="btn">Back to lobby</button>
+      </div>
+      <p id="finalWait" class="small muted center"></p>
+    </div>
+  </div>
+
+  <div id="scoreboard" class="overlay hidden">
+    <div class="card"><h3>Scores</h3><ol id="scoreList" class="scores"></ol></div>
+  </div>
+
+  <div id="menu" class="overlay hidden">
+    <div class="card menu-card">
+      <h2>Menu</h2>
+      <button id="mResume" class="btn primary">Resume</button>
+      <button id="mInvite" class="btn">Invite players (QR)</button>
+      <button id="mMute" class="btn">Sound: on</button>
+      <button id="mGfx" class="btn">Graphics: high</button>
+      <button id="mLobby" class="btn host-only">End game, back to lobby</button>
+      <button id="mLeave" class="btn danger">Leave room</button>
+      <div class="controls-help">
+        <h3>Controls</h3>
+        <p class="desk-only"><b>WASD</b> move · <b>Mouse</b> look (click to lock) · <b>Space</b> jump · <b>1–6</b> poses · <b>E</b> paint · <b>Z/X</b> turn · <b>T</b> taunt · <b>Click</b> splat · <b>Q</b> sniff · <b>Tab</b> scores</p>
+        <p class="touch-only-block">Left thumb: move. Drag the screen to look. As a seeker, tap a spot to splat it.</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
