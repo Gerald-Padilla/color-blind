@@ -25,15 +25,17 @@ const isTouch = input.isTouch;
 if (isTouch) document.body.classList.add('touch');
 const lowSpec = isTouch;
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !lowSpec, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowSpec ? 1.5 : 2));
+const DPR = window.devicePixelRatio || 1;
+// Antialiasing is skipped on phones and high-DPI screens, where it costs a lot and shows little.
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !lowSpec && DPR < 1.5, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(DPR, 1.5));
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap; // cheaper than soft shadows
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 300);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 400);
 scene.add(camera);
 let world = buildWorld(scene, 'courtyard', { lowSpec });
 const fx = new FX(scene);
@@ -64,30 +66,45 @@ const store = {
 // Slow devices drop to low automatically unless the player picked a setting.
 const gfxChoice = new URLSearchParams(location.search).get('gfx') || store.get('hs:gfx');
 let gfx = gfxChoice === 'low' ? 'low' : 'high';
-const perf = { acc: 0, n: 0, warm: 0, auto: !gfxChoice };
+const perf = { acc: 0, n: 0, warm: 0, auto: !gfxChoice, slow: 0, res: 1 };
+// Resolution ceiling per quality; "perf.res" scales it down automatically when frames are slow.
+const maxRes = () => (gfx === 'low' ? Math.min(DPR, 1) * 0.8 : Math.min(DPR, lowSpec ? 1.25 : 1.5));
+function applyRes() {
+  renderer.setPixelRatio(Math.max(0.5, maxRes() * perf.res));
+  renderer.setSize(innerWidth, innerHeight, false);
+}
 function applyGfx() {
   const low = gfx === 'low';
   world.sun.castShadow = !low;
-  const dpr = window.devicePixelRatio || 1;
-  renderer.setPixelRatio(low ? Math.min(dpr, 1) * 0.8 : Math.min(dpr, lowSpec ? 1.5 : 2));
-  renderer.setSize(innerWidth, innerHeight, false);
+  applyRes();
   const b = $('mGfx');
   if (b) b.textContent = `Graphics: ${low ? 'low (faster)' : 'high'}`;
 }
-function watchPerf(dt) {
-  if (!perf.auto || gfx === 'low') return;
-  perf.warm += dt;
-  if (perf.warm < 3) return; // ignore shader warm-up
-  perf.acc += dt;
+// Dynamic resolution: drop sharpness when frames take longer than ~26 ms,
+// raise it again when there's headroom. If that isn't enough, switch to low.
+function watchPerf(frameSecs) {
+  perf.warm += frameSecs;
+  if (perf.warm < 3 || document.hidden) return; // ignore shader warm-up and background tabs
+  perf.acc += Math.min(frameSecs, 0.25);
   perf.n++;
-  if (perf.acc < 4) return;
-  if (perf.acc / perf.n > 0.045) {
+  if (perf.acc < 1.5) return;
+  const avg = perf.acc / perf.n;
+  perf.acc = 0;
+  perf.n = 0;
+  if (avg > 0.026 && perf.res > 0.6) {
+    perf.res = Math.max(0.6, perf.res - 0.15);
+    applyRes();
+  } else if (avg < 0.017 && perf.res < 1) {
+    perf.res = Math.min(1, perf.res + 0.1);
+    applyRes();
+  }
+  perf.slow = avg > 0.034 && perf.res <= 0.6 ? perf.slow + 1 : 0;
+  if (perf.slow >= 3 && perf.auto && gfx !== 'low') {
     gfx = 'low';
+    perf.res = 1;
     applyGfx();
     toastLater('Switched to low graphics for smoother play (change it in the menu).');
   }
-  perf.acc = 0;
-  perf.n = 0;
 }
 let toastLater = () => {};
 applyGfx();
@@ -674,14 +691,15 @@ function tryShoot(x, y) {
     ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
   }
   raycaster.setFromCamera(ndc, camera);
-  raycaster.far = 45;
+  const RANGE = 70;
+  raycaster.far = RANGE;
   const targets = world.pickables.slice();
   for (const P of S.players.values()) {
     if (P.info.id !== S.me && P.info.role === 'hider' && P.info.alive && P.av.root.visible) targets.push(...P.av.meshes);
   }
   const hit = raycaster.intersectObjects(targets, false)[0];
   const from = viewBlaster.localToWorld(new THREE.Vector3(0, 0.02, 0.4));
-  const to = hit ? hit.point.clone() : raycaster.ray.at(45, new THREE.Vector3());
+  const to = hit ? hit.point.clone() : raycaster.ray.at(RANGE, new THREE.Vector3());
   const color = HUE_COLORS[(meInfo()?.hue || 0) % HUE_COLORS.length];
   fx.dart(from, to, color);
   sfx.shoot();
@@ -751,7 +769,7 @@ function overlapsBox(c, x, y, z, ex, ez, h) {
 }
 
 function resolveAxis(axis, ex, ez, h, vx, vz) {
-  const STEP = 0.42;
+  const STEP = 0.55; // scaled-up stair steps are up to ~0.48 m
   for (const c of world.colliders) {
     if (!overlapsBox(c, S.pos.x, S.pos.y, S.pos.z, ex, ez, h)) continue;
     if (S.onGround && c.maxY - S.pos.y <= STEP && !world.overlaps(S.pos.x, c.maxY + 0.002, S.pos.z, Math.max(ex, ez), h)) {
@@ -802,7 +820,7 @@ function moveAndCollide(dt) {
   // stay glued when walking off small ledges downward
   if (!S.onGround && wasGround && S.vel.y <= 0) {
     for (const c of world.colliders) {
-      if (overlapsBox(c, S.pos.x, S.pos.y - 0.3, S.pos.z, ex, ez, 0.3) && S.pos.y - c.maxY < 0.3) {
+      if (overlapsBox(c, S.pos.x, S.pos.y - 0.55, S.pos.z, ex, ez, 0.55) && S.pos.y - c.maxY < 0.55) {
         S.pos.y = c.maxY;
         S.onGround = true;
         S.vel.y = 0;
@@ -821,7 +839,7 @@ function updateLocal(dt) {
   if (!P) return;
   const look = input.consumeLook();
   if (S.mode === 'paint') {
-    painter.update(dt, world.pickables);
+    painter.update(dt);
     P.av.root.position.copy(S.pos);
     P.av.root.rotation.y = S.facing;
     P.av.setPose(S.pose);
@@ -837,10 +855,11 @@ function updateLocal(dt) {
     return;
   }
   const frozen = S.mode === 'blind' || ui.menuOpen || S.mode === 'none';
-  let speed = 6;
+  // A little faster than before: the maps are bigger now.
+  let speed = 6.6;
   if (inRound()) {
-    if (myRole() === 'seeker') speed = 6.8;
-    else if (S.room.phase === 'seek') speed = 2.3;
+    if (myRole() === 'seeker') speed = 7.6;
+    else if (S.room.phase === 'seek') speed = 2.5;
   }
   speed *= POSE_SPEED[S.pose] || 1;
   const mv = frozen ? { x: 0, y: 0 } : input.moveVector();
@@ -883,15 +902,16 @@ function flyCam(dt) {
   _f.set(0, 0, -1).applyEuler(_e.set(S.fpPitch, S.yaw, 0, 'YXZ'));
   const rx = Math.cos(S.yaw);
   const rz = -Math.sin(S.yaw);
-  const sp = 11 * dt;
+  const sp = 13 * dt;
   S.specPos.addScaledVector(_f, mv.y * sp);
   S.specPos.x += rx * mv.x * sp;
   S.specPos.z += rz * mv.x * sp;
-  if (input.up) S.specPos.y += 8 * dt;
-  if (input.down) S.specPos.y -= 8 * dt;
-  S.specPos.x = clamp(S.specPos.x, -45, 45);
-  S.specPos.z = clamp(S.specPos.z, -45, 45);
-  S.specPos.y = clamp(S.specPos.y, 0.6, 35);
+  if (input.up) S.specPos.y += 9 * dt;
+  if (input.down) S.specPos.y -= 9 * dt;
+  const lim = Math.max(world.bounds, world.boundsZ) + 15;
+  S.specPos.x = clamp(S.specPos.x, -lim, lim);
+  S.specPos.z = clamp(S.specPos.z, -lim, lim);
+  S.specPos.y = clamp(S.specPos.y, 0.6, 60);
 }
 
 const _t = new THREE.Vector3();
@@ -904,7 +924,7 @@ function updateCamera() {
     return;
   }
   if (firstPerson()) {
-    camera.position.set(S.pos.x, S.pos.y + 1.33, S.pos.z);
+    camera.position.set(S.pos.x, S.pos.y + 1.4, S.pos.z); // eye level of the bigger round head
     camera.rotation.set(S.fpPitch, S.yaw, 0, 'YXZ');
     return;
   }
@@ -912,10 +932,8 @@ function updateCamera() {
   _t.set(S.pos.x, S.pos.y + Math.min(h, 1.5) * 0.8 + 0.3, S.pos.z);
   _d.set(Math.sin(S.yaw) * Math.cos(S.pitch), Math.sin(S.pitch), Math.cos(S.yaw) * Math.cos(S.pitch));
   let dist = S.camDist;
-  raycaster.set(_t, _d);
-  raycaster.far = dist + 0.3;
-  const hit = raycaster.intersectObjects(world.solids, false)[0];
-  if (hit) dist = Math.max(0.5, hit.distance - 0.25);
+  const hit = world.rayHit(_t, _d, dist + 0.3); // collider boxes: much cheaper than mesh raycasts
+  if (hit !== null) dist = Math.max(0.5, hit - 0.25);
   camera.position.copy(_t).addScaledVector(_d, dist);
   if (camera.position.y < 0.15) camera.position.y = 0.15;
   camera.lookAt(_t);
@@ -1016,7 +1034,8 @@ function updateHud(now) {
 // ---------------------------------------------------------------------------
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const frameSecs = (now - last) / 1000;
+  const dt = Math.min(0.05, frameSecs);
   last = now;
   const t = now / 1000;
   if (S.room && S.me) {
@@ -1034,7 +1053,7 @@ function frame(now) {
   fx.update(dt);
   for (const [id, P] of S.players) P.av.update(dt, t, id === S.me ? S.moving && S.onGround : !!(P.tgt && P.tgt.mv));
   renderer.render(scene, camera);
-  watchPerf(dt);
+  watchPerf(frameSecs);
   requestAnimationFrame(frame);
 }
 
@@ -1061,4 +1080,4 @@ if (urlRoom && store.sget('hs:room') === urlRoom) {
 }
 
 // Debug handle for the browser console (world is a getter because maps rebuild it).
-window.__hs = { S, camera, scene, get world() { return world; } };
+window.__hs = { S, camera, scene, painter, get world() { return world; } };

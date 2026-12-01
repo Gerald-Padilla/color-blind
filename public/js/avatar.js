@@ -1,6 +1,7 @@
-// Human-shaped, paintable mannequin with poses.
-// Every body part maps into its own rectangle of one shared paint texture,
-// so painting, the colour picker and network sync all work on one canvas.
+// Paintable character: one smooth, seamless body (torso, arms, hands, legs,
+// feet) that bends with a skeleton, plus a separate head.
+// Every region maps into its own rectangle of one shared paint texture, so
+// painting, the colour picker and network sync all work on one canvas.
 import * as THREE from 'three';
 
 export const HUE_COLORS = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#6a4c93', '#ff924c', '#2ec4b6', '#4361ee', '#b5838d', '#f15bb5', '#00bbf9', '#9b5de5'];
@@ -11,97 +12,157 @@ const THIGH = 0.37;
 const SHIN = 0.34;
 const HIP_DROP = 0.04;
 const ANKLE_H = 0.085;
+const REST_HIPS = 0.835; // hips height in the rest (bind) pose
 const BASE = '#f2f2f2';
 
 // ---------------------------------------------------------------------------
-// Geometry: capsules lathed with points spaced by arc length (even texel density)
-function capsule(R, L, radial = 18, n = 22) {
-  const a = (Math.PI * R) / 2;
-  const total = 2 * a + L;
-  const pts = [];
-  for (let i = 0; i <= n; i++) {
-    const s = (i / n) * total;
-    let x;
-    let y;
-    if (s <= a) {
-      const t = -Math.PI / 2 + s / R;
-      x = R * Math.cos(t);
-      y = -L / 2 + R * Math.sin(t);
-    } else if (s <= a + L) {
-      x = R;
-      y = -L / 2 + (s - a);
-    } else {
-      const t = (s - a - L) / R;
-      x = R * Math.cos(t);
-      y = L / 2 + R * Math.sin(t);
-    }
-    pts.push(new THREE.Vector2(Math.max(0, x), y));
-  }
-  const g = new THREE.LatheGeometry(pts, radial);
-  g.rotateY(Math.PI); // texture centre (u = 0.5) faces +z (the front)
-  return g;
-}
-
-// Part specs: radius, straight length, shape scale, atlas size in px
-const SPECS = {
-  torso: { R: 0.15, L: 0.16, s: [1.18, 1, 0.78], px: [224, 144] },
-  pelvis: { R: 0.14, L: 0.06, s: [1.15, 1, 0.85], px: [224, 112] },
-  head: { R: 0.12, L: 0.04, s: [1, 1, 1.05], px: [208, 112] },
-  thigh: { R: 0.07, L: 0.24, px: [112, 112] },
-  shin: { R: 0.055, L: 0.25, px: [96, 104] },
-  upperArm: { R: 0.05, L: 0.17, px: [80, 80] },
-  forearm: { R: 0.045, L: 0.16, px: [72, 72] },
-  foot: { R: 0.045, L: 0.09, s: [1, 0.85, 1], px: [80, 64] },
-  hand: { R: 0.05, L: 0.03, s: [0.8, 1, 0.55], px: [72, 48] },
-};
-const PART_LIST = ['torso', 'pelvis', 'head', 'thighL', 'thighR', 'shinL', 'shinR', 'upperArmL', 'upperArmR', 'forearmL', 'forearmR', 'footL', 'footR', 'handL', 'handR'];
-const specOf = (name) => SPECS[name.replace(/[LR]$/, '')];
-
-// Shelf-pack the parts into the atlas (3px gutter around each rect).
+// Texture atlas: one rectangle per paintable region (3px gutters)
+const REGIONS = { torso: [256, 208], legL: [112, 208], legR: [112, 208], armL: [88, 176], armR: [88, 176], head: [224, 128] };
+const PART_LIST = Object.keys(REGIONS);
 const RECTS = (() => {
   const out = {};
-  const items = PART_LIST.map((n) => ({ n, w: specOf(n).px[0], h: specOf(n).px[1] }));
   let x = 3;
   let y = 3;
   let rowH = 0;
-  for (const it of items) {
-    if (x + it.w + 3 > TEX) {
+  for (const n of PART_LIST) {
+    const [w, h] = REGIONS[n];
+    if (x + w + 3 > TEX) {
       x = 3;
       y += rowH + 6;
       rowH = 0;
     }
-    out[it.n] = { x, y, w: it.w, h: it.h };
-    x += it.w + 6;
-    rowH = Math.max(rowH, it.h);
+    out[n] = { x, y, w, h };
+    x += w + 6;
+    rowH = Math.max(rowH, h);
   }
   return out;
 })();
 
-const GEOS = {};
-function partGeometry(name) {
-  if (GEOS[name]) return GEOS[name];
-  const sp = specOf(name);
-  const g = capsule(sp.R, sp.L);
-  const r = RECTS[name];
+// Smooth lathe from an outline of [radius, height] points (bottom pole first),
+// resampled evenly by arc length so the paint texture isn't stretched.
+function lathe(outline, region, { sx = 1, sz = 1, radial = 18, n = 30 } = {}) {
+  const curve = new THREE.SplineCurve(outline.map(([r, y]) => new THREE.Vector2(r, y)));
+  const pts = curve.getSpacedPoints(n).map((p) => new THREE.Vector2(Math.max(0, p.x), p.y));
+  pts[0].x = 0;
+  pts[pts.length - 1].x = 0;
+  const g = new THREE.LatheGeometry(pts, radial);
+  g.rotateY(Math.PI); // texture centre (u = 0.5) faces +z (the front)
+  const r = RECTS[region];
   const uv = g.attributes.uv;
   for (let i = 0; i < uv.count; i++) {
-    const u = uv.getX(i);
-    const v = uv.getY(i);
-    uv.setXY(i, (r.x + u * r.w) / TEX, 1 - (r.y + (1 - v) * r.h) / TEX);
+    uv.setXY(i, (r.x + uv.getX(i) * r.w) / TEX, 1 - (r.y + (1 - uv.getY(i)) * r.h) / TEX);
   }
-  if (sp.s) g.scale(...sp.s);
-  const total = sp.L + 2 * sp.R;
-  if (/^foot/.test(name)) {
-    g.rotateX(Math.PI / 2); // lie along +z (toes forward)
-    g.translate(0, 0, total / 2 - sp.R);
-  } else if (!/^(torso|pelvis|head)$/.test(name)) {
-    g.translate(0, -total / 2 + sp.R * 0.5, 0); // hang down from the joint
-  }
-  g.computeBoundingSphere();
-  g.computeBoundingBox();
-  GEOS[name] = g;
+  g.scale(sx, 1, sz);
   return g;
 }
+
+// Bone order (indices used by the skin weights)
+const BONES = ['hips', 'spine', 'neck', 'shL', 'elL', 'wrL', 'shR', 'elR', 'wrR', 'hipL', 'knL', 'anL', 'hipR', 'knR', 'anR'];
+const B = Object.fromEntries(BONES.map((n, i) => [n, i]));
+// Rest-pose bone positions relative to their parent
+const BONE_REST = {
+  hips: [null, 0, REST_HIPS, 0], spine: ['hips', 0, 0.08, 0], neck: ['spine', 0, 0.42, 0],
+  shL: ['spine', 0.215, 0.37, 0], elL: ['shL', 0, -0.25, 0], wrL: ['elL', 0, -0.235, 0],
+  shR: ['spine', -0.215, 0.37, 0], elR: ['shR', 0, -0.25, 0], wrR: ['elR', 0, -0.235, 0],
+  hipL: ['hips', 0.095, -HIP_DROP, 0], knL: ['hipL', 0, -THIGH, 0], anL: ['knL', 0, -SHIN, 0],
+  hipR: ['hips', -0.095, -HIP_DROP, 0], knR: ['hipR', 0, -THIGH, 0], anR: ['knR', 0, -SHIN, 0],
+};
+
+// Weights along a vertical chain: bones top→bottom, joints [height, blend].
+function chain(y, bones, joints) {
+  for (let j = 0; j < joints.length; j++) {
+    const [h, b] = joints[j];
+    if (y > h + b) return [bones[j], 1, bones[j], 0];
+    if (y >= h - b) {
+      const t = (h + b - y) / (2 * b);
+      const s = t * t * (3 - 2 * t);
+      return [bones[j], 1 - s, bones[j + 1], s];
+    }
+  }
+  return [bones[bones.length - 1], 1, bones[bones.length - 1], 0];
+}
+
+// Build the seamless body as one skinned geometry (shared by every player).
+const BODY = (() => {
+  const pieces = [];
+  const shoulderY = REST_HIPS + 0.08 + 0.37; // 1.285
+  const elbowY = shoulderY - 0.25;
+  const wristY = elbowY - 0.235;
+  const hipY = REST_HIPS - HIP_DROP; // 0.795
+  const kneeY = hipY - THIGH;
+  const ankleY = kneeY - SHIN; // 0.085
+  // Simple, chunky figure: soft torso, thick limbs that end in rounded stubs
+  // (no separate hands or feet), all one smooth surface.
+  pieces.push({
+    region: 'torso',
+    geo: lathe([[0, 0.62], [0.11, 0.635], [0.155, 0.69], [0.165, 0.78], [0.158, 0.9], [0.155, 1.0], [0.16, 1.1], [0.158, 1.18], [0.13, 1.26], [0.08, 1.31], [0.05, 1.34], [0, 1.355]], 'torso', { sx: 1.15, sz: 0.82, radial: 22 }),
+    w: (p) => chain(p.y, [B.spine, B.hips], [[0.96, 0.07]]),
+  });
+  for (const [S, sx] of [['L', 1], ['R', -1]]) {
+    // arm: an even, thick tube with a rounded end
+    const arm = lathe([[0, 0.7], [0.04, 0.705], [0.058, 0.73], [0.062, 0.8], [0.062, 1.0], [0.064, 1.15], [0.062, 1.25], [0.045, 1.31], [0, 1.33]], `arm${S}`, { sz: 0.92 });
+    arm.translate(0.215 * sx, 0, 0);
+    pieces.push({ region: `arm${S}`, geo: arm, w: (p) => chain(p.y, [B[`sh${S}`], B[`el${S}`], B[`wr${S}`]], [[elbowY, 0.06], [wristY, 0.04]]) });
+    // leg: thick tube down to a rounded stub on the floor
+    const leg = lathe([[0, 0], [0.05, 0.008], [0.075, 0.04], [0.082, 0.12], [0.082, 0.4], [0.086, 0.6], [0.088, 0.75], [0.07, 0.84], [0, 0.87]], `leg${S}`);
+    leg.translate(0.095 * sx, 0, 0);
+    pieces.push({ region: `leg${S}`, geo: leg, w: (p) => chain(p.y, [B[`hip${S}`], B[`kn${S}`], B[`an${S}`]], [[kneeY, 0.07], [ankleY + 0.02, 0.04]]) });
+  }
+  // merge into one indexed geometry with skinning + region attributes
+  let vCount = 0;
+  let iCount = 0;
+  for (const p of pieces) {
+    vCount += p.geo.attributes.position.count;
+    iCount += p.geo.index.count;
+  }
+  const pos = new Float32Array(vCount * 3);
+  const nor = new Float32Array(vCount * 3);
+  const uvs = new Float32Array(vCount * 2);
+  const si = new Uint16Array(vCount * 4);
+  const sw = new Float32Array(vCount * 4);
+  const reg = new Float32Array(vCount);
+  const idx = new Uint32Array(iCount);
+  let vo = 0;
+  let io = 0;
+  const v = new THREE.Vector3();
+  for (const p of pieces) {
+    const g = p.geo;
+    const n = g.attributes.position.count;
+    pos.set(g.attributes.position.array, vo * 3);
+    nor.set(g.attributes.normal.array, vo * 3);
+    uvs.set(g.attributes.uv.array, vo * 2);
+    const ri = PART_LIST.indexOf(p.region);
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(g.attributes.position, i);
+      const [a, wa, b, wb] = p.w(v);
+      si.set([a, b, 0, 0], (vo + i) * 4);
+      sw.set([wa, wb, 0, 0], (vo + i) * 4);
+      reg[vo + i] = ri;
+    }
+    const gi = g.index.array;
+    for (let k = 0; k < gi.length; k++) idx[io + k] = gi[k] + vo;
+    vo += n;
+    io += gi.length;
+    g.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  geo.setAttribute('region', new THREE.BufferAttribute(reg, 1));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.computeBoundingSphere();
+  return geo;
+})();
+
+// Big round head (the only separate piece)
+const HEAD = lathe([[0, -0.155], [0.08, -0.135], [0.14, -0.07], [0.156, 0], [0.14, 0.07], [0.08, 0.135], [0, 0.155]], 'head', { radial: 24, n: 26 });
+
+// A generous fixed bounding volume (covers every pose) so the renderer and
+// raycaster never need to re-measure the bent body.
+const BODY_SPHERE = new THREE.Sphere(new THREE.Vector3(0, 0.75, 0), 1.3);
 
 // ---------------------------------------------------------------------------
 // Poses. Joint angles in radians, given for the left side ([x, y, z]); the
@@ -208,9 +269,35 @@ export class Avatar {
     this.tex.minFilter = THREE.LinearFilter;
     this.material = new THREE.MeshLambertMaterial({ map: this.tex });
 
-    this.meshes = [];
+    // skeleton (built in the rest pose, then bound)
     this.j = {};
-    this.buildSkeleton();
+    for (const n of BONES) {
+      const bone = new THREE.Bone();
+      const [, x, y, z] = BONE_REST[n];
+      bone.position.set(x, y, z);
+      this.j[n] = bone;
+    }
+    for (const n of BONES) {
+      const parent = BONE_REST[n][0];
+      if (parent) this.j[parent].add(this.j[n]);
+    }
+    this.skin = new THREE.SkinnedMesh(BODY, this.material);
+    this.skin.add(this.j.hips);
+    this.body.add(this.skin);
+    this.root.updateMatrixWorld(true);
+    this.skin.bind(new THREE.Skeleton(BONES.map((n) => this.j[n])));
+    this.skin.boundingSphere = BODY_SPHERE.clone();
+    this.skin.frustumCulled = true;
+    this.head = new THREE.Mesh(HEAD, this.material);
+    this.head.position.set(0, 0.165, 0);
+    this.j.neck.add(this.head);
+    this.head.userData.region = 'head';
+    this.meshes = [this.skin, this.head];
+    for (const m of this.meshes) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+      m.userData.avatar = this;
+    }
 
     this.blaster = makeBlaster(HUE_COLORS[hue % HUE_COLORS.length]);
     this.blaster.scale.setScalar(0.75);
@@ -235,48 +322,6 @@ export class Avatar {
     this.setName(name);
     this.resetPaint();
     this.applyPose(0);
-  }
-
-  buildSkeleton() {
-    const J = this.j;
-    const group = (parent, name, x = 0, y = 0, z = 0) => {
-      const g = new THREE.Group();
-      g.position.set(x, y, z);
-      parent.add(g);
-      J[name] = g;
-      return g;
-    };
-    const part = (parent, name, x = 0, y = 0, z = 0) => {
-      const m = new THREE.Mesh(partGeometry(name), this.material);
-      m.position.set(x, y, z);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      m.userData.avatar = this;
-      m.userData.rect = RECTS[name];
-      parent.add(m);
-      this.meshes.push(m);
-      return m;
-    };
-    const hips = group(this.body, 'hips', 0, 0.8, 0);
-    part(hips, 'pelvis');
-    const spine = group(hips, 'spine', 0, 0.08, 0);
-    part(spine, 'torso', 0, 0.22, 0);
-    const neck = group(spine, 'neck', 0, 0.42, 0);
-    part(neck, 'head', 0, 0.13, 0.01);
-    for (const [S, sx] of [['L', 1], ['R', -1]]) {
-      const sh = group(spine, `sh${S}`, 0.215 * sx, 0.37, 0);
-      part(sh, `upperArm${S}`);
-      const el = group(sh, `el${S}`, 0, -0.25, 0);
-      part(el, `forearm${S}`);
-      const wr = group(el, `wr${S}`, 0, -0.235, 0);
-      part(wr, `hand${S}`);
-      const hip = group(hips, `hip${S}`, 0.09 * sx, -HIP_DROP, 0);
-      part(hip, `thigh${S}`);
-      const kn = group(hip, `kn${S}`, 0, -THIGH, 0);
-      part(kn, `shin${S}`);
-      const an = group(kn, `an${S}`, 0, -SHIN, 0);
-      part(an, `foot${S}`, 0, -0.04, 0);
-    }
   }
 
   get height() {
@@ -331,7 +376,7 @@ export class Avatar {
     }
   }
 
-  // Write the current pose vector (plus walk swing) onto the joints.
+  // Write the current pose vector (plus walk swing) onto the bones.
   applyPose(walk) {
     const c = this.cur;
     const J = this.j;
@@ -375,6 +420,14 @@ export class Avatar {
   }
 
   // -------------------------------------------------------------- painting
+  // Which atlas rectangle a raycast hit landed in.
+  rectFor(hit) {
+    const m = hit.object;
+    if (m.userData.region) return RECTS[m.userData.region];
+    const reg = m.geometry.attributes.region;
+    return reg && hit.face ? RECTS[PART_LIST[reg.getX(hit.face.a)]] : null;
+  }
+
   eachRect(fn) {
     for (const n of PART_LIST) fn(RECTS[n], n);
   }
@@ -390,12 +443,12 @@ export class Avatar {
   drawEyes() {
     const g = this.ctx;
     const r = RECTS.head;
-    const y = r.y + (1 - 0.6) * r.h;
-    for (const du of [-0.06, 0.06]) {
+    const y = r.y + (1 - 0.56) * r.h;
+    for (const du of [-0.055, 0.055]) {
       const x = r.x + (0.5 + du) * r.w;
       g.fillStyle = '#1c1c28';
       g.beginPath();
-      g.ellipse(x, y, 4.5, 8, 0, 0, Math.PI * 2);
+      g.ellipse(x, y, 4.5, 8.5, 0, 0, Math.PI * 2);
       g.fill();
       g.fillStyle = '#ffffff';
       g.beginPath();
@@ -408,18 +461,19 @@ export class Avatar {
     this.paintSeq++;
     const g = this.ctx;
     const hue = HUE_COLORS[this.hue % HUE_COLORS.length];
+    const dark = '#22223b';
     g.fillStyle = hue;
     g.fillRect(0, 0, TEX, TEX);
-    const dark = '#22223b';
-    for (const n of ['handL', 'handR', 'footL', 'footR']) {
+    // dark gloves (end of each arm) and boots (end of each leg)
+    for (const [n, f] of [['armL', 0.2], ['armR', 0.2], ['legL', 0.16], ['legR', 0.16]]) {
       const r = RECTS[n];
       g.fillStyle = dark;
-      g.fillRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
+      g.fillRect(r.x - 3, r.y + r.h * (1 - f), r.w + 6, r.h * f + 3);
     }
-    // hazard belt on the pelvis
-    const p = RECTS.pelvis;
-    const by = p.y + p.h * 0.18;
-    const bh = p.h * 0.28;
+    // hazard belt round the waist
+    const p = RECTS.torso;
+    const by = p.y + p.h * 0.62;
+    const bh = p.h * 0.1;
     g.save();
     g.beginPath();
     g.rect(p.x, by, p.w, bh);
@@ -439,7 +493,7 @@ export class Avatar {
     g.restore();
     // goggles
     const h = RECTS.head;
-    const gy = h.y + (1 - 0.6) * h.h;
+    const gy = h.y + (1 - 0.56) * h.h;
     g.fillStyle = dark;
     g.fillRect(h.x, gy - 8, h.w, 16);
     for (const du of [-0.07, 0.07]) {
@@ -457,7 +511,7 @@ export class Avatar {
   }
 
   // Copy each rect's edge pixels into its gutter so texture filtering
-  // never blends in a neighbouring part (u wraps; v clamps).
+  // never blends in a neighbouring region (u wraps; v clamps).
   bleed() {
     const g = this.ctx;
     const cv = this.canvas;
@@ -475,13 +529,13 @@ export class Avatar {
     this.avgDirty = true;
   }
 
-  // Paint a dab where a raycast hit one of this avatar's meshes.
-  dab(mesh, uv, r, color, spray = false) {
-    const rect = mesh.userData.rect;
-    if (!rect) return;
+  // Paint a dab where a raycast hit this avatar.
+  dab(hit, r, color, spray = false) {
+    const rect = this.rectFor(hit);
+    if (!rect || !hit.uv) return;
     const g = this.ctx;
-    const x = uv.x * TEX;
-    const y = (1 - uv.y) * TEX;
+    const x = hit.uv.x * TEX;
+    const y = (1 - hit.uv.y) * TEX;
     g.save();
     g.beginPath();
     g.rect(rect.x, rect.y, rect.w, rect.h);
@@ -571,6 +625,7 @@ export class Avatar {
   dispose() {
     this.tex.dispose();
     this.material.dispose();
+    this.skin.skeleton.dispose();
     if (this.tag) {
       this.tag.material.map.dispose();
       this.tag.material.dispose();
@@ -578,7 +633,7 @@ export class Avatar {
   }
 }
 
-// Measure each pose once (height for cameras/collisions, half-width).
+// Measure each pose once (height for cameras/collisions, half-width/depth).
 {
   const probe = new Avatar('probe', { name: '' });
   probe.j.wrR.remove(probe.blaster);
@@ -586,6 +641,7 @@ export class Avatar {
   for (let i = 0; i < POSES.length; i++) {
     probe.setPose(i, true);
     probe.root.updateMatrixWorld(true);
+    probe.skin.computeBoundingBox();
     box.setFromObject(probe.body);
     const p = POSES[i];
     p.h = Math.max(0.3, box.max.y);

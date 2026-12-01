@@ -54,13 +54,78 @@ const tileOf = (m) => (m && m.userData && m.userData.tile) || 2;
 const FACING_ROT = { '+z': 0, '-z': Math.PI, '+x': Math.PI / 2, '-x': -Math.PI / 2 };
 const FACING_ORDER = ['+z', '+x', '-z', '-x'];
 
+// Maps are built at real-world size, then scaled up so furniture and props
+// feel oversized next to the players (a "big world" look, not realistic).
+const MAP_SCALE = { courtyard: 1.3, gallery: 1.5, mansion: 1.6, market: 1.5 };
+
+// Merge every static mesh into one mesh per material (and shadow setting):
+// hundreds of draw calls become a few dozen. Multi-material boxes are split
+// by face group first. Instanced meshes and anything flagged dynamic stay.
+function mergeStatic(group) {
+  const buckets = new Map();
+  const remove = [];
+  group.updateMatrix();
+  for (const m of group.children) {
+    if (!m.isMesh || m.isInstancedMesh || m.userData.dynamic) continue;
+    m.updateMatrix();
+    const g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(m.matrix);
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    const groups = Array.isArray(m.material) && g.groups.length ? g.groups : [{ start: 0, count: g.attributes.position.count, materialIndex: 0 }];
+    for (const grp of groups) {
+      const mat = mats[grp.materialIndex];
+      if (!mat) continue;
+      const key = `${mat.uuid}|${m.castShadow ? 1 : 0}`;
+      if (!buckets.has(key)) buckets.set(key, { mat, cast: m.castShadow, parts: [] });
+      buckets.get(key).parts.push({ g, start: grp.start, count: grp.count });
+    }
+    remove.push(m);
+  }
+  for (const m of remove) {
+    group.remove(m);
+    m.geometry.dispose();
+  }
+  const merged = [];
+  for (const { mat, cast, parts } of buckets.values()) {
+    let n = 0;
+    for (const p of parts) n += p.count;
+    const pos = new Float32Array(n * 3);
+    const nor = new Float32Array(n * 3);
+    const uv = new Float32Array(n * 2);
+    let o = 0;
+    for (const { g, start, count } of parts) {
+      pos.set(g.attributes.position.array.subarray(start * 3, (start + count) * 3), o * 3);
+      nor.set(g.attributes.normal.array.subarray(start * 3, (start + count) * 3), o * 3);
+      if (g.attributes.uv) uv.set(g.attributes.uv.array.subarray(start * 2, (start + count) * 2), o * 2);
+      o += count;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = cast;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    group.add(mesh);
+    merged.push(mesh);
+  }
+  for (const p of new Set([...buckets.values()].flatMap((b) => b.parts.map((x) => x.g)))) p.dispose();
+  return merged;
+}
+
 // ---------------------------------------------------------------------------
 export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {}) {
   const map = MAPS[mapId] ? mapId : 'courtyard';
-  const root = new THREE.Group();
+  const S = MAP_SCALE[map] || 1;
+  const root = new THREE.Group(); // lights (unscaled)
+  const geo = new THREE.Group(); // map content (scaled up)
+  geo.scale.setScalar(S);
+  root.add(geo);
   scene.add(root);
   const W = {
     id: map,
+    scale: S,
     root,
     colliders: [],
     solids: [],
@@ -78,7 +143,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
   const sun = new THREE.DirectionalLight(0xfff6e8, 1.55);
   sun.position.set(16, 34, 10);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(lowSpec ? 1024 : 2048, lowSpec ? 1024 : 2048);
+  sun.shadow.mapSize.set(lowSpec ? 1024 : 1536, lowSpec ? 1024 : 1536);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.03;
   root.add(sun);
@@ -86,14 +151,15 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
   W.hemi = hemi;
   const sky = ({ bg = '#a7d8f5', fog = [55, 140], hemiSky = 0xffffff, hemiGround = 0xb9b2a6, hemiI = 2.1, sunI = 1.55, sunPos = [16, 34, 10], range = 36 } = {}) => {
     scene.background = new THREE.Color(bg);
-    scene.fog = fog ? new THREE.Fog(bg, fog[0], fog[1]) : null;
+    scene.fog = fog ? new THREE.Fog(bg, fog[0] * S, fog[1] * S) : null;
     hemi.color.set(hemiSky);
     hemi.groundColor.set(hemiGround);
     hemi.intensity = hemiI;
     sun.intensity = sunI;
-    sun.position.set(...sunPos);
+    sun.position.set(...sunPos.map((v) => v * S));
     const sc = sun.shadow.camera;
-    sc.left = -range; sc.right = range; sc.top = range; sc.bottom = -range; sc.near = 1; sc.far = 100;
+    const r = range * S;
+    sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.near = 1; sc.far = 110 * S;
     sc.updateProjectionMatrix();
   };
   sky();
@@ -223,7 +289,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
   const add = (mesh, o = {}) => {
     mesh.castShadow = o.cast === false ? false : !lowSpec || o.cast === true;
     mesh.receiveShadow = true;
-    root.add(mesh);
+    geo.add(mesh);
     if (o.pick !== false) W.pickables.push(mesh);
     return mesh;
   };
@@ -272,7 +338,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
     mesh.position.set(x, y, z);
     mesh.rotation.y = rotY;
     mesh.receiveShadow = true;
-    root.add(mesh);
+    geo.add(mesh);
     W.pickables.push(mesh);
     return mesh;
   }
@@ -285,7 +351,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
     const mesh = new THREE.Mesh(g, mat);
     mesh.position.set(x, y, z);
     mesh.receiveShadow = true;
-    root.add(mesh);
+    geo.add(mesh);
     W.pickables.push(mesh);
     return mesh;
   }
@@ -295,7 +361,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
     mesh.position.set(x, y, z);
     mesh.rotation.y = FACING_ROT[facing];
     mesh.receiveShadow = true;
-    root.add(mesh);
+    geo.add(mesh);
     W.pickables.push(mesh);
     return mesh;
   }
@@ -413,16 +479,56 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
       im.castShadow = !lowSpec && kind !== 'ball';
       im.receiveShadow = true;
       im.computeBoundingSphere();
-      root.add(im);
+      geo.add(im);
       W.pickables.push(im);
     }
   }
 
-  const K = { THREE, W, M, TX, rng, lowSpec, root, sky, texMat, clampMat, col, signMat, add, collide, box, cyl, sphere, plane, disc, panel, at, stairs, railing, wallX, wallZ, ibox, icyl, iball };
+  const K = { THREE, W, M, TX, rng, lowSpec, root: geo, sky, texMat, clampMat, col, signMat, add, collide, box, cyl, sphere, plane, disc, panel, at, stairs, railing, wallX, wallZ, ibox, icyl, iball };
   MAPS[map](K);
   flushInstances();
 
+  // ---- performance: merge static meshes, then apply the map scale ----
+  const merged = mergeStatic(geo);
+  W.pickables = [...merged, ...W.pickables.filter((m) => m.isInstancedMesh)];
+  W.solids = [];
+  for (const c of W.colliders) {
+    c.minX *= S; c.minY *= S; c.minZ *= S;
+    c.maxX *= S; c.maxY *= S; c.maxZ *= S;
+  }
+  const sc = ([x, z, y = 0, a]) => (a === undefined ? [x * S, z * S, y * S] : [x * S, z * S, y * S, a]);
+  W.hiderSpawns = W.hiderSpawns.map(sc);
+  W.seekerSpawns = W.seekerSpawns.map(sc);
+  W.lobbySpawns = W.lobbySpawns.map(sc);
+  W.bounds *= S;
+  W.boundsZ *= S;
+  root.updateMatrixWorld(true);
+
   // ---- queries ----
+  // Distance along a ray to the first collider box (slab test), or null.
+  // Used for camera collision: far cheaper than raycasting the meshes.
+  W.rayHit = (o, d, far) => {
+    let best = far;
+    for (const c of W.colliders) {
+      let t0 = 0;
+      let t1 = best;
+      let hit = true;
+      for (const [oa, da, mn, mx] of [[o.x, d.x, c.minX, c.maxX], [o.y, d.y, c.minY, c.maxY], [o.z, d.z, c.minZ, c.maxZ]]) {
+        if (Math.abs(da) < 1e-9) {
+          if (oa < mn || oa > mx) { hit = false; break; }
+          continue;
+        }
+        let a = (mn - oa) / da;
+        let b = (mx - oa) / da;
+        if (a > b) [a, b] = [b, a];
+        if (a > t0) t0 = a;
+        if (b < t1) t1 = b;
+        if (t0 > t1) { hit = false; break; }
+      }
+      if (hit && t0 > 1e-4 && t0 < best) best = t0; // origin inside a box doesn't count
+    }
+    return best < far ? best : null;
+  };
   W.overlaps = (x, y, z, hw, h) => {
     for (const c of W.colliders) {
       if (x + hw > c.minX && x - hw < c.maxX && z + hw > c.minZ && z - hw < c.maxZ && y + h > c.minY + 0.001 && y < c.maxY - 0.001) return c;

@@ -14,7 +14,7 @@ A 3D paint-to-hide party game that runs in the browser. One person hosts, everyo
 | **Mansion** | 2 | Ten furnished rooms (living room, study, kitchen, dining, bedrooms, bathroom…) around a grand staircase |
 | **Supermarket** | 1 | Aisles of colourful products, fridges, produce, bakery and checkouts |
 
-The host picks the map in the lobby, or **Random each round**.
+The host taps a map card in the lobby (or **Random** for a different map each round); everyone else sees the host's pick. Maps are built "big world" style: furniture and props are oversized next to the players, so you can hide under tables, behind sofas and on top of counters.
 
 ## Run it
 
@@ -70,7 +70,7 @@ The same steps work on other Node.js hosts that support WebSockets (Railway, Fly
 | Hide phase | Find a spot, press **Paint**, colour your mannequin, pick a pose | Blindfolded at the start point |
 | Hunt phase | Move slowly (you leave paint drips!). **Taunt** for bonus points | Splat suspicious spots. Misses cost a 1.5 s reload. **Sniff** says if a hider is hot, warm or cold |
 
-**Painting tools:** Brush, Spray (speckles for grass/gravel), Fill, and **Pick**, which grabs the exact colour of anything you tap in the world. Use ◐− / ◐+ to darken or lighten a colour, and ⟲ ⟳ to turn yourself. Every body part (head, arms, hands, legs, feet) can be painted separately.
+**Painting tools:** Brush, Spray (speckles for grass/gravel), Fill, and **Pick**, which grabs the exact colour of anything you tap in the world. Use ◐− / ◐+ to darken or lighten a colour, and ⟲ ⟳ to turn yourself. Your character is one smooth figure (only the head is a separate piece), and you can paint anywhere on it. With the Brush or Spray selected every drag paints; use **✋ Move**, right-drag or two fingers to turn the camera.
 
 **Poses:** Stand, Crouch, Kneel, Sit, Floor sit, Ball, Lie (on your back), Prone (face down), Star and Reach (arms up).
 
@@ -95,7 +95,7 @@ The same steps work on other Node.js hosts that support WebSockets (Railway, Fly
 | Taunt (hider) | T | ♪ button |
 | Scores | Hold Tab | Menu |
 
-Slow device? Open the menu (☰) and set **Graphics** to low. The game also switches automatically when the frame rate drops.
+Slow device? The game lowers its resolution automatically when frames get slow, and switches to low graphics if that isn't enough. You can also set **Graphics** to low in the menu (☰).
 
 ## Project layout
 

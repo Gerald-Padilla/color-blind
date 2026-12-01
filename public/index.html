@@ -131,21 +131,17 @@
       </div>
     </div>
 
+    <div id="mapBox">
+      <h3 class="section">Map <span id="mapNote" class="map-note"></span></h3>
+      <div id="mapCards" class="map-cards" role="radiogroup" aria-label="Map"></div>
+    </div>
+
     <h3 class="section">Players <span id="playerCount"></span></h3>
     <ul id="playerList"></ul>
 
     <div id="settingsBox">
       <h3 class="section">Settings</h3>
       <div class="settings">
-        <label class="wide">Map
-          <select id="setMap">
-            <option value="courtyard">Courtyard</option>
-            <option value="gallery">Art Gallery (2 floors)</option>
-            <option value="mansion">Mansion (2 floors)</option>
-            <option value="market">Supermarket</option>
-            <option value="random">Random each round</option>
-          </select>
-        </label>
         <label>Hide time
           <select id="setHide"><option value="30">30s</option><option value="45">45s</option><option value="60">60s</option><option value="90">90s</option><option value="120">2 min</option><option value="180">3 min</option></select>
         </label>
@@ -171,7 +167,8 @@
   <!-- ===================== PAINT PANEL ===================== -->
   <div id="paintPanel" class="hidden">
     <div class="paint-row tools">
-      <button data-tool="brush" title="Brush">🖌️<span>Brush</span></button>
+      <button data-tool="move" title="Move the camera (or tap the active brush again)">✋<span>Move</span></button>
+      <button data-tool="brush" title="Brush (tap again to put it down)">🖌️<span>Brush</span></button>
       <button data-tool="spray" title="Spray">💨<span>Spray</span></button>
       <button data-tool="fill" title="Fill">🪣<span>Fill</span></button>
       <button data-tool="pick" class="pick" title="Pick a colour from the world">💧<span>Pick</span></button>

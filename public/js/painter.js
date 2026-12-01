@@ -37,7 +37,7 @@ export class Painter {
       b.addEventListener('click', () => this.setColor(c));
       pal.appendChild(b);
     }
-    document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => this.setTool(b.dataset.tool)));
+    document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => this.clickTool(b.dataset.tool)));
     document.querySelectorAll('[data-size]').forEach((b) => b.addEventListener('click', () => this.setSize(Number(b.dataset.size))));
     $('colorInput').addEventListener('input', (e) => this.setColor(e.target.value));
     $('undoBtn').addEventListener('click', () => this.undo());
@@ -57,14 +57,22 @@ export class Painter {
     this.setSize(1);
   }
 
+  // Tapping the active brush/spray again puts it down and switches to Move.
+  clickTool(t) {
+    if ((t === 'brush' || t === 'spray') && this.tool === t) t = 'move';
+    this.setTool(t);
+  }
+
   setTool(t) {
     this.tool = t;
     if (t === 'brush' || t === 'spray') this.lastPaintTool = t;
     document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
+    const turn = this.input.isTouch ? 'two fingers' : 'right-drag';
     const hints = {
-      brush: 'Drag on your body to paint. Drag around it to turn the camera.',
-      spray: 'Spray speckles. Good for grass, gravel and leaves.',
-      fill: 'Tap your body to paint it all one colour.',
+      move: 'Drag to turn the camera around you. Pick Brush or Spray to paint again.',
+      brush: `Drag to paint: it lands wherever you cross your body. Use ✋ Move or ${turn} to turn the camera.`,
+      spray: `Spray speckles for grass, gravel and leaves. Use ✋ Move or ${turn} to turn the camera.`,
+      fill: 'Tap your body to paint it all one colour. Drag to turn the camera.',
       pick: 'Tap anything in the world to grab its exact colour.',
     };
     $('paintHint').textContent = hints[t];
@@ -151,12 +159,18 @@ export class Painter {
     return this.ray.intersectObjects(this.avatar.meshes, false)[0] || null;
   }
 
-  paintAt(x, y) {
+  // Paint where (x, y) lands on the body. A stroke saves one undo step,
+  // taken just before its first dab actually touches the body.
+  paintAt(x, y, stroke) {
     const hit = this.hitBody(x, y);
     if (!hit || !hit.uv) return false;
+    if (stroke && !stroke.painted) {
+      this.pushUndo();
+      stroke.painted = true;
+    }
     const r = SIZES[this.size];
     const spray = this.tool === 'spray';
-    this.avatar.dab(hit.object, hit.uv, spray ? r * 1.6 : r, this.color, spray);
+    this.avatar.dab(hit, spray ? r * 1.6 : r, this.color, spray);
     return true;
   }
 
@@ -180,23 +194,21 @@ export class Painter {
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try { this.input.canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     if (this.pointers.size === 2) {
+      // Two fingers: pinch to zoom, move together to turn the camera.
       const [a, b] = [...this.pointers.values()];
-      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), dist: this.orbit.dist };
-      if (this.press && this.press.mode === 'paint') this.endStroke();
+      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), dist: this.orbit.dist, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+      if (this.press && this.press.mode === 'paint' && this.press.painted) this.endStroke();
       this.press = null;
       return;
     }
     if (this.pointers.size > 2) return;
-    const p = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, mode: 'orbit' };
-    const orbitOnly = e.pointerType === 'mouse' && e.button !== 0;
+    const p = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, mode: 'orbit', painted: false };
+    const orbitOnly = e.pointerType === 'mouse' && e.button !== 0; // right/middle drag always turns the camera
     if (!orbitOnly) {
       if (this.tool === 'brush' || this.tool === 'spray') {
-        if (this.hitBody(e.clientX, e.clientY)) {
-          this.pushUndo();
-          p.mode = 'paint';
-          this.paintAt(e.clientX, e.clientY);
-          this.avatar.markDirty();
-        }
+        // Every drag paints; it only leaves marks where it crosses the body.
+        p.mode = 'paint';
+        if (this.paintAt(e.clientX, e.clientY, p)) this.avatar.markDirty();
       } else if (this.tool === 'fill') {
         p.mode = 'fill?';
       } else if (this.tool === 'pick') {
@@ -213,6 +225,12 @@ export class Painter {
       const [a, b] = [...this.pointers.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       this.orbit.dist = Math.min(5, Math.max(1.1, (this.pinch.dist * this.pinch.d) / Math.max(20, d)));
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      this.orbit.yaw -= (mx - this.pinch.mx) * 0.009;
+      this.orbit.pitch = Math.min(1.45, Math.max(-0.6, this.orbit.pitch + (my - this.pinch.my) * 0.007));
+      this.pinch.mx = mx;
+      this.pinch.my = my;
       return;
     }
     const p = this.press;
@@ -221,8 +239,9 @@ export class Painter {
     const dy = e.clientY - p.y;
     if (p.mode === 'paint') {
       const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 3));
-      for (let i = 1; i <= steps; i++) this.paintAt(p.x + (dx * i) / steps, p.y + (dy * i) / steps);
-      this.avatar.markDirty();
+      let hit = false;
+      for (let i = 1; i <= steps; i++) hit = this.paintAt(p.x + (dx * i) / steps, p.y + (dy * i) / steps, p) || hit;
+      if (hit) this.avatar.markDirty();
     } else {
       if (p.mode !== 'orbit' && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 8) p.mode = 'orbit';
       if (p.mode === 'orbit') {
@@ -240,7 +259,9 @@ export class Painter {
     const p = this.press;
     if (!p || p.id !== e.pointerId) return;
     this.press = null;
-    if (p.mode === 'paint') this.endStroke();
+    if (p.mode === 'paint') {
+      if (p.painted) this.endStroke();
+    }
     else if (p.mode === 'pick?' && e.type === 'pointerup') this.pick(e.clientX, e.clientY);
     else if (p.mode === 'fill?' && e.type === 'pointerup' && this.hitBody(e.clientX, e.clientY)) {
       this.pushUndo();
@@ -261,7 +282,7 @@ export class Painter {
   }
 
   // ----------------------------------------------------------- camera
-  update(_dt, solids) {
+  update() {
     if (!this.avatar) return;
     const root = this.avatar.root.position;
     const h = this.avatar.height;
@@ -269,10 +290,8 @@ export class Painter {
     const o = this.orbit;
     const dir = new THREE.Vector3(Math.sin(o.yaw) * Math.cos(o.pitch), Math.sin(o.pitch), Math.cos(o.yaw) * Math.cos(o.pitch));
     let dist = o.dist;
-    this.ray.set(center, dir);
-    this.ray.far = dist + 0.2;
-    const hit = this.ray.intersectObjects(solids, false)[0];
-    if (hit) dist = Math.max(0.7, hit.distance - 0.12);
+    const hit = this.world.rayHit(center, dir, dist + 0.2); // collider boxes, not meshes: cheap
+    if (hit !== null) dist = Math.max(0.7, hit - 0.12);
     this.camera.position.copy(center).addScaledVector(dir, dist);
     if (this.camera.position.y < 0.08) this.camera.position.y = 0.08;
     this.camera.lookAt(center);

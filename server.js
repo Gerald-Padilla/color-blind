@@ -102,7 +102,7 @@ const HUES = 12;
 const MAPS = ['courtyard', 'gallery', 'mansion', 'market'];
 const DEFAULT_SETTINGS = { hideTime: 120, seekTime: 150, seekers: 0, rounds: 3, infect: false, map: 'courtyard' };
 const LIMITS = { hideTime: [20, 240], seekTime: [30, 600], seekers: [0, 5], rounds: [1, 20] };
-const SHOT_RANGE = 45;
+const SHOT_RANGE = 72; // maps are scaled up, so seekers can shoot further
 const POSE_COUNT = 10;
 
 // The map a lobby shows / the next round uses.
@@ -528,9 +528,9 @@ io.on('connection', (socket) => {
   socket.on('state', (d) => {
     const { p } = ctxOf(socket);
     if (!p || !d || !Array.isArray(d.p)) return;
-    const x = num(d.p[0], -40, 40, p.pos[0]);
-    const y = num(d.p[1], -5, 30, p.pos[1]);
-    const z = num(d.p[2], -40, 40, p.pos[2]);
+    const x = num(d.p[0], -100, 100, p.pos[0]);
+    const y = num(d.p[1], -5, 60, p.pos[1]);
+    const z = num(d.p[2], -100, 100, p.pos[2]);
     p.pos = [x, y, z];
     p.yaw = num(d.r, -100, 100, p.yaw);
     p.pose = Math.round(num(d.pose, 0, POSE_COUNT - 1, 0));
@@ -590,7 +590,7 @@ io.on('connection', (socket) => {
     for (const h of aliveHiders(room)) {
       best = Math.min(best, Math.hypot(h.pos[0] - p.pos[0], (h.pos[1] - p.pos[1]) * 1.5, h.pos[2] - p.pos[2]));
     }
-    const level = best < 7 ? 'hot' : best < 15 ? 'warm' : 'cold';
+    const level = best < 10 ? 'hot' : best < 22 ? 'warm' : 'cold';
     ack({ ok: true, level, cooldown: 12000 });
   });
 

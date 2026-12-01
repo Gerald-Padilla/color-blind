@@ -8,6 +8,16 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
 };
 
+// Map cards in the lobby (ids match the server's map list).
+const MAP_CARDS = [
+  { id: 'courtyard', name: 'Courtyard', icon: '⛲', meta: 'Outdoor plaza · 5 zones', bg: 'linear-gradient(135deg, #48bfe3, #80b918)' },
+  { id: 'gallery', name: 'Art Gallery', icon: '🖼️', meta: '2 floors · paintings', bg: 'linear-gradient(135deg, #e9c46a, #ae2012)' },
+  { id: 'mansion', name: 'Mansion', icon: '🏰', meta: '2 floors · 10 rooms', bg: 'linear-gradient(135deg, #2f5d50, #b5838d)' },
+  { id: 'market', name: 'Supermarket', icon: '🛒', meta: 'Aisles · fridges · produce', bg: 'linear-gradient(135deg, #ef476f, #ffb703)' },
+  { id: 'random', name: 'Random', icon: '🎲', meta: 'A different map each round', bg: 'linear-gradient(135deg, #6a4c93, #1982c4)' },
+];
+const mapLabel = (id) => (MAP_CARDS.find((m) => m.id === id) || MAP_CARDS[0]).name;
+
 export class UI {
   constructor(h) {
     this.h = h;
@@ -60,9 +70,13 @@ export class UI {
       seekers: Number($('setSeekers').value),
       rounds: Number($('setRounds').value),
       infect: $('setInfect').checked,
-      map: $('setMap').value,
     });
-    for (const id of ['setMap', 'setHide', 'setSeek', 'setSeekers', 'setRounds', 'setInfect']) $(id).addEventListener('change', settings);
+    for (const id of ['setHide', 'setSeek', 'setSeekers', 'setRounds', 'setInfect']) $(id).addEventListener('change', settings);
+    $('mapCards').innerHTML = MAP_CARDS.map((m) => `<button class="map-card" data-map="${m.id}" role="radio" aria-checked="false" style="--bg:${m.bg}"><span class="ic" aria-hidden="true">${m.icon}</span><span class="txt"><b>${m.name}</b><small>${m.meta}</small></span></button>`).join('');
+    $('mapCards').addEventListener('click', (e) => {
+      const card = e.target.closest('[data-map]');
+      if (card && !card.disabled) this.h.settings({ map: card.dataset.map });
+    });
     $('startBtn').addEventListener('click', () => this.h.start());
     $('playerList').addEventListener('click', (e) => {
       const b = e.target.closest('[data-kick]');
@@ -185,8 +199,16 @@ export class UI {
     setSel('setSeek', st.seekTime);
     setSel('setSeekers', st.seekers);
     setSel('setRounds', st.rounds);
-    $('setMap').value = st.map || 'courtyard';
-    $('setMap').disabled = !isHost || !inLobby;
+    const chosen = st.map || 'courtyard';
+    $('mapCards').querySelectorAll('[data-map]').forEach((card) => {
+      const on = card.dataset.map === chosen;
+      card.classList.toggle('on', on);
+      card.setAttribute('aria-checked', String(on));
+      card.disabled = !isHost || !inLobby;
+    });
+    let note = !inLobby ? `Now playing: ${mapLabel(s.mapId)}` : isHost ? 'Tap a card to choose' : 'Chosen by the host';
+    if (inLobby && chosen === 'random') note += ` · exploring ${mapLabel(s.mapId)}`;
+    $('mapNote').textContent = note;
     $('setInfect').checked = !!st.infect;
     $('setInfect').disabled = !isHost || !inLobby;
     $('settingsBox').classList.toggle('hidden', !inLobby);
