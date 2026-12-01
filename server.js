@@ -158,6 +158,7 @@ function createRoom() {
     round: 0,
     settings: { ...DEFAULT_SETTINGS },
     mapId: DEFAULT_SETTINGS.map,
+    mapSeed: crypto.randomInt(1, 2 ** 31 - 1), // decides where the giant toys go
     players: new Map(),
     result: null,
     caught: [],
@@ -217,6 +218,7 @@ function publicState(room) {
     round: room.round,
     settings: room.settings,
     mapId: room.mapId,
+    mapSeed: room.mapSeed,
     result: room.result,
     players: [...room.players.values()].map((p) => ({
       id: p.id,
@@ -295,6 +297,7 @@ function startRound(room) {
   if (active.length < 2) return toLobby(room, 'Need at least 2 players to play.');
   room.round += 1;
   room.mapId = roundMap(room);
+  room.mapSeed = crypto.randomInt(1, 2 ** 31 - 1); // fresh giant-toy layout every round
   const auto = Math.max(1, Math.round(active.length / 4));
   const want = room.settings.seekers || auto;
   const nSeek = Math.min(Math.max(1, want), active.length - 1);

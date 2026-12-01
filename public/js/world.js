@@ -57,6 +57,8 @@ const FACING_ORDER = ['+z', '+x', '-z', '-x'];
 // Maps are built at real-world size, then scaled up so furniture and props
 // feel oversized next to the players (a "big world" look, not realistic).
 const MAP_SCALE = { courtyard: 1.3, gallery: 1.5, mansion: 1.6, market: 1.5 };
+// Extra size for furniture and props on top of the map scale (rooms stay the same).
+const PROP_SCALE = 1.4;
 
 // Merge every static mesh into one mesh per material (and shadow setting):
 // hundreds of draw calls become a few dozen. Multi-material boxes are split
@@ -115,7 +117,7 @@ function mergeStatic(group) {
 }
 
 // ---------------------------------------------------------------------------
-export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {}) {
+export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed = 1 } = {}) {
   const map = MAPS[mapId] ? mapId : 'courtyard';
   const S = MAP_SCALE[map] || 1;
   const root = new THREE.Group(); // lights (unscaled)
@@ -125,6 +127,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
   scene.add(root);
   const W = {
     id: map,
+    seed,
     scale: S,
     root,
     colliders: [],
@@ -271,6 +274,12 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
     sheetPink: () => texMat(TX.dots('#f9dce3', ['#f08aa3'], { r: 5, n: 4, seed: 81 }), 0.8),
     sheetWhite: () => texMat(TX.speckle('#f5f5f0', ['#ebebe5'], { count: 200, seed: 82 }), 1),
     fridgeDoor: () => texMat(TX.fridgeDoor(), 1.9),
+    // giant props
+    beachBall: () => texMat(TX.stripes(['#ef476f', '#ffffff', '#ffd166', '#ffffff', '#118ab2', '#ffffff'], { size: 192 }), 4),
+    mushroomCap: () => texMat(TX.dots('#d62828', ['#fdf6e3'], { r: 14, n: 3, seed: 90 }), 1.6),
+    canRed: () => texMat(TX.stripes(['#d62828', '#d62828', '#ffffff'], { size: 96, angle: Math.PI / 2 }), 1.2),
+    canBlue: () => texMat(TX.stripes(['#1d4ed8', '#1d4ed8', '#e0f2fe'], { size: 96, angle: Math.PI / 2 }), 1.2),
+    canGreen: () => texMat(TX.stripes(['#2d6a4f', '#2d6a4f', '#ffd166'], { size: 96, angle: Math.PI / 2 }), 1.2),
     steel: () => texMat(TX.speckle('#c8ccd0', ['#b9bec3', '#d6d9dc'], { count: 300, seed: 83 }), 1),
   };
   const matCache = new Map();
@@ -365,22 +374,39 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
     W.pickables.push(mesh);
     return mesh;
   }
-  // Local placement frame for props: rot = quarter turns (front = +z when rot = 0).
-  function at(x0, z0, rot = 0, y0 = 0) {
+  // Local placement frame for props: rot = quarter turns (front = +z when rot = 0),
+  // k = size multiplier applied to every offset and dimension.
+  function at(x0, z0, rot = 0, y0 = 0, k = 1) {
     const th = (rot * Math.PI) / 2;
     const c = Math.round(Math.cos(th));
     const s = Math.round(Math.sin(th));
-    const tx = (lx, lz) => [x0 + lx * c + lz * s, z0 - lx * s + lz * c];
+    const tx = (lx, lz) => [x0 + (lx * c + lz * s) * k, z0 + (-lx * s + lz * c) * k];
     const turn = (f) => FACING_ORDER[(FACING_ORDER.indexOf(f) + (((rot % 4) + 4) % 4)) % 4];
     return {
       rot,
       y: y0,
+      k,
       point: tx,
-      box: (lx, lz, w, h, d, mat, o = {}) => { const [x, z] = tx(lx, lz); return box(x, z, w, h, d, mat, { ...o, y: y0 + (o.y || 0), rot: rot + (o.rot || 0) }); },
-      cyl: (lx, lz, rt, rb, h, mat, o = {}) => { const [x, z] = tx(lx, lz); return cyl(x, z, rt, rb, h, mat, { ...o, y: y0 + (o.y || 0) }); },
-      sphere: (lx, ly, lz, r, mat, o) => { const [x, z] = tx(lx, lz); return sphere(x, y0 + ly, z, r, mat, o); },
-      panel: (lx, ly, lz, w, h, mat, facing = '+z') => { const [x, z] = tx(lx, lz); return panel(x, y0 + ly, z, w, h, mat, turn(facing)); },
-      plane: (lx, lz, w, d, mat, y = 0.012) => { const [x, z] = tx(lx, lz); return plane(x, z, w, d, mat, y0 + y, th); },
+      box: (lx, lz, w, h, d, mat, o = {}) => { const [x, z] = tx(lx, lz); return box(x, z, w * k, h * k, d * k, mat, { ...o, y: y0 + (o.y || 0) * k, rot: rot + (o.rot || 0) }); },
+      cyl: (lx, lz, rt, rb, h, mat, o = {}) => { const [x, z] = tx(lx, lz); return cyl(x, z, rt * k, rb * k, h * k, mat, { ...o, y: y0 + (o.y || 0) * k }); },
+      sphere: (lx, ly, lz, r, mat, o) => { const [x, z] = tx(lx, lz); return sphere(x, y0 + ly * k, z, r * k, mat, o); },
+      panel: (lx, ly, lz, w, h, mat, facing = '+z') => { const [x, z] = tx(lx, lz); return panel(x, y0 + ly * k, z, w * k, h * k, mat, turn(facing)); },
+      plane: (lx, lz, w, d, mat, y = 0.012) => { const [x, z] = tx(lx, lz); return plane(x, z, w * k, d * k, mat, y0 + y, th); },
+      // Any geometry (torus, cone…) built at unit size; o.rx/ry/rz rotate it.
+      mesh: (geom, mat, lx, ly, lz, o = {}) => {
+        const [x, z] = tx(lx, lz);
+        const m = new THREE.Mesh(geom, mat);
+        m.position.set(x, y0 + ly * k, z);
+        m.rotation.set(o.rx || 0, th + (o.ry || 0), o.rz || 0);
+        m.scale.setScalar(k);
+        return add(m, o);
+      },
+      // Collider from local corner (ax, ay, az) to (bx, by, bz).
+      collide: (ax, ay, az, bx, by, bz) => {
+        const [x1, z1] = tx(ax, az);
+        const [x2, z2] = tx(bx, bz);
+        collide(Math.min(x1, x2), y0 + ay * k, Math.min(z1, z2), Math.max(x1, x2), y0 + by * k, Math.max(z1, z2));
+      },
     };
   }
   // Staircase: (x, z) is the middle of the bottom edge; dir is the way up.
@@ -484,7 +510,16 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
     }
   }
 
-  const K = { THREE, W, M, TX, rng, lowSpec, root: geo, sky, texMat, clampMat, col, signMat, add, collide, box, cyl, sphere, plane, disc, panel, at, stairs, railing, wallX, wallZ, ibox, icyl, iball };
+  // Box overlap test against colliders (also used while placing random props).
+  W.overlaps = (x, y, z, hw, h) => {
+    for (const c of W.colliders) {
+      if (x + hw > c.minX && x - hw < c.maxX && z + hw > c.minZ && z - hw < c.maxZ && y + h > c.minY + 0.001 && y < c.maxY - 0.001) return c;
+    }
+    return null;
+  };
+
+  // PS: furniture/decor is built bigger than real life so rooms feel full of cover.
+  const K = { THREE, W, M, TX, rng, lowSpec, seed, PS: PROP_SCALE, root: geo, sky, texMat, clampMat, col, signMat, add, collide, box, cyl, sphere, plane, disc, panel, at, stairs, railing, wallX, wallZ, ibox, icyl, iball };
   MAPS[map](K);
   flushInstances();
 
@@ -504,7 +539,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
   W.boundsZ *= S;
   root.updateMatrixWorld(true);
 
-  // ---- queries ----
+  // ---- queries (colliders are now in world units) ----
   // Distance along a ray to the first collider box (slab test), or null.
   // Used for camera collision: far cheaper than raycasting the meshes.
   W.rayHit = (o, d, far) => {
@@ -528,12 +563,6 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {})
       if (hit && t0 > 1e-4 && t0 < best) best = t0; // origin inside a box doesn't count
     }
     return best < far ? best : null;
-  };
-  W.overlaps = (x, y, z, hw, h) => {
-    for (const c of W.colliders) {
-      if (x + hw > c.minX && x - hw < c.maxX && z + hw > c.minZ && z - hw < c.maxZ && y + h > c.minY + 0.001 && y < c.maxY - 0.001) return c;
-    }
-    return null;
   };
   W.findFree = (x, z, y = 0, hw = 0.3, h = 1.5) => {
     if (!W.overlaps(x, y, z, hw, h)) return [x, y, z];

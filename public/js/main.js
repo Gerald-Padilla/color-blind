@@ -341,7 +341,7 @@ function onState(s) {
     }
   }
 
-  const rebuilt = ensureMap(s.mapId);
+  const rebuilt = ensureMap(s.mapId, s.mapSeed);
   const changed = !prev || prev.phase !== s.phase || prev.round !== s.round;
   if (changed) enterPhase(s.phase, prev);
   else {
@@ -364,13 +364,14 @@ function onState(s) {
 }
 
 // Swap the arena when the room's map changes. Returns true if it rebuilt.
-function ensureMap(mapId) {
+function ensureMap(mapId, mapSeed) {
   const id = mapId || 'courtyard';
-  if (world.id === id) return false;
+  const seed = mapSeed || 1;
+  if (world.id === id && world.seed === seed) return false;
   closePaint(true);
   fx.clear();
   world.dispose();
-  world = buildWorld(scene, id, { lowSpec });
+  world = buildWorld(scene, id, { lowSpec, seed });
   painter.world = world;
   applyGfx();
   return true;
