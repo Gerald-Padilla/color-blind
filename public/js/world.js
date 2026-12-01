@@ -1,8 +1,18 @@
-// The arena: a walled courtyard with five themed zones, built from code.
-// Every surface uses world-scaled UVs so textures keep a steady pixel
-// density, which makes colour-matching your body to the scenery fair.
+// World toolkit: lighting, materials, colliders and building helpers that
+// every map uses. Maps themselves live in maps.js.
+// All surfaces use world-scaled UVs so textures keep a steady pixel density,
+// which keeps colour-matching your body to the scenery fair.
 import * as THREE from 'three';
 import { TX, toTexture, sampleTexture, rng } from './textures.js';
+import { MAPS } from './maps.js';
+
+export const MAP_LIST = [
+  { id: 'courtyard', name: 'Courtyard' },
+  { id: 'gallery', name: 'Art Gallery', floors: 2 },
+  { id: 'mansion', name: 'Mansion', floors: 2 },
+  { id: 'market', name: 'Supermarket' },
+];
+export const mapName = (id) => (MAP_LIST.find((m) => m.id === id) || MAP_LIST[0]).name;
 
 const FACE_SPANS = (w, h, d) => [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
 
@@ -40,13 +50,18 @@ function uvSphere(r, tile, ws = 20, hs = 14) {
   return g;
 }
 
-function tileOf(m) {
-  return (m && m.userData && m.userData.tile) || 2;
-}
+const tileOf = (m) => (m && m.userData && m.userData.tile) || 2;
+const FACING_ROT = { '+z': 0, '-z': Math.PI, '+x': Math.PI / 2, '-x': -Math.PI / 2 };
+const FACING_ORDER = ['+z', '+x', '-z', '-x'];
 
 // ---------------------------------------------------------------------------
-export function buildWorld(scene, { lowSpec = false } = {}) {
+export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false } = {}) {
+  const map = MAPS[mapId] ? mapId : 'courtyard';
+  const root = new THREE.Group();
+  scene.add(root);
   const W = {
+    id: map,
+    root,
     colliders: [],
     solids: [],
     pickables: [],
@@ -54,26 +69,36 @@ export function buildWorld(scene, { lowSpec = false } = {}) {
     seekerSpawns: [],
     lobbySpawns: [],
     bounds: 29.55,
-    animated: [],
+    boundsZ: 29.55,
   };
 
   // ---- lighting ----
-  scene.background = new THREE.Color('#a7d8f5');
-  scene.fog = new THREE.Fog('#a7d8f5', 55, 140);
   const hemi = new THREE.HemisphereLight(0xffffff, 0xb9b2a6, 2.1);
-  scene.add(hemi);
+  root.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff6e8, 1.55);
   sun.position.set(16, 34, 10);
   sun.castShadow = true;
   sun.shadow.mapSize.set(lowSpec ? 1024 : 2048, lowSpec ? 1024 : 2048);
-  const sc = sun.shadow.camera;
-  sc.left = -36; sc.right = 36; sc.top = 36; sc.bottom = -36; sc.near = 1; sc.far = 90;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.03;
-  scene.add(sun);
+  root.add(sun);
   W.sun = sun;
+  W.hemi = hemi;
+  const sky = ({ bg = '#a7d8f5', fog = [55, 140], hemiSky = 0xffffff, hemiGround = 0xb9b2a6, hemiI = 2.1, sunI = 1.55, sunPos = [16, 34, 10], range = 36 } = {}) => {
+    scene.background = new THREE.Color(bg);
+    scene.fog = fog ? new THREE.Fog(bg, fog[0], fog[1]) : null;
+    hemi.color.set(hemiSky);
+    hemi.groundColor.set(hemiGround);
+    hemi.intensity = hemiI;
+    sun.intensity = sunI;
+    sun.position.set(...sunPos);
+    const sc = sun.shadow.camera;
+    sc.left = -range; sc.right = range; sc.top = range; sc.bottom = -range; sc.near = 1; sc.far = 100;
+    sc.updateProjectionMatrix();
+  };
+  sky();
 
-  // ---- materials ----
+  // ---- materials (created lazily, so each map only builds what it uses) ----
   const texMat = (cv, tile = 2) => {
     const m = new THREE.MeshLambertMaterial({ map: toTexture(cv, tile) });
     m.userData.tile = tile;
@@ -88,78 +113,136 @@ export function buildWorld(scene, { lowSpec = false } = {}) {
     }
     return colCache.get(hex);
   };
-
-  const M = {
-    pavement: texMat(TX.tiles(['#bdb7ae', '#c7c1b8', '#b2aca3'], '#9d978f', { n: 4, seed: 21 }), 2),
-    cobble: texMat(TX.tiles(['#a9a39a', '#b8b1a6', '#9b958c', '#c3bcb0'], '#7f7a72', { n: 6, seed: 31, gap: 4 }), 2),
-    wood: texMat(TX.planks(['#c8955c', '#b98549', '#d4a46b'], { seed: 22 }), 2),
-    woodDark: texMat(TX.planks(['#7a4b2a', '#6b4024', '#85552f'], { seed: 23, n: 5 }), 1.5),
-    books: texMat(TX.books(24), 2),
-    wallpaper: texMat(TX.dots('#5b3f8c', ['#e2b857'], { r: 7, n: 4 }), 1.5),
-    velvet: texMat(TX.speckle('#a4243b', ['#8a1c30', '#b8344b'], { count: 300, seed: 41 }), 1),
-    rug: texMat(TX.rug(), 3),
-    brickRed: texMat(TX.bricks(['#b0523d', '#a3472f', '#bd5c45', '#9b4430'], '#d9cfc0', { seed: 51 }), 2.5),
-    brickGrey: texMat(TX.bricks(['#8d949c', '#7c838b', '#9aa1a8'], '#c9c9c4', { rows: 6, cols: 3, seed: 52 }), 2.5),
-    swatches: texMat(TX.swatches(25), 3),
-    blueTiles: texMat(TX.tiles(['#3d7cc9', '#4a8ad6', '#3570b8', '#f2f2f2'], '#e8e8e8', { n: 4, seed: 26 }), 1.5),
-    splatFloor: texMat(TX.speckle('#c9c5bd', ['#e74c3c', '#3498db', '#f1c40f', '#2ecc71', '#9b59b6', '#e67e22'], { count: 120, r: [1, 4], seed: 27 }), 2),
-    metal: texMat(TX.speckle('#8f979e', ['#7d858c', '#a2a9af'], { count: 200, seed: 28 }), 1),
-    grass: texMat(TX.speckle('#5fa043', ['#4f8f36', '#6fb04f', '#7cbc5a', '#4a8531'], { count: 900, r: [0.6, 1.6], seed: 29, vary: 0.06 }), 2),
-    hedge: texMat(TX.leaves('#2f7a32', ['#3b8f3c', '#27692b', '#4aa34a', '#1f5a24'], { seed: 30 }), 1.5),
-    fence: texMat(TX.planks(['#e8dcc4', '#ddd0b5', '#f0e6d2'], { seed: 32, vertical: true, n: 8 }), 2),
-    shedGreen: texMat(TX.planks(['#5f8f6e', '#52806a', '#6a9a78'], { seed: 33, vertical: true, n: 6 }), 2),
-    dirt: texMat(TX.speckle('#6b4a2f', ['#5a3d26', '#7d5a3a'], { count: 400, seed: 34 }), 1),
-    flowers: texMat(TX.speckle('#3f8a3a', ['#ff6fa5', '#ffd23f', '#b48ef0', '#ffffff', '#ff8c42'], { count: 260, r: [1.5, 3], seed: 35 }), 1),
-    water: texMat(TX.waves('#3a8fc7', '#7cc3ea'), 2),
-    stone: texMat(TX.speckle('#a8a39b', ['#97928a', '#bab5ad', '#8d887f'], { count: 500, seed: 36 }), 1.5),
-    bark: texMat(TX.bark(), 1.5),
-    foliage: texMat(TX.leaves('#3c8d3a', ['#4fa24a', '#2f7430', '#5cb256', '#2a6a2c'], { seed: 37, count: 300 }), 1.5),
-    rubber: texMat(TX.speckle('#3f72af', ['#e63946', '#f1faee', '#ffd166', '#2a9d8f'], { count: 500, r: [0.8, 1.8], seed: 38 }), 2),
-    polka: texMat(TX.dots('#ffd166', ['#ef476f', '#118ab2', '#06d6a0', '#f78c6b'], { r: 11, n: 4, seed: 39 }), 2),
-    diag: texMat(TX.diagonal(['#ffd166', '#118ab2']), 2),
-    hazard: texMat(TX.diagonal(['#f39c12', '#f7f7f7']), 1),
-    sand: texMat(TX.speckle('#e9d39b', ['#d8bf82', '#f3e2b5', '#c9ad6d'], { count: 700, seed: 40 }), 1.5),
-    padStripe: texMat(TX.stripes(['#e63946', '#f1faee'], { size: 128 }), 1),
-    slideStripe: texMat(TX.stripes(['#06d6a0', '#118ab2', '#ffd166', '#ef476f'], { size: 256, angle: Math.PI / 2 }), 2),
-    rainbow: texMat(TX.stripes(['#e63946', '#f4a261', '#e9c46a', '#2a9d8f', '#457b9d', '#8e5ea2'], { size: 192, angle: Math.PI / 2 }), 3),
-    zigzag: texMat(TX.zigzag(['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#6a4c93']), 2.5),
-    camo: texMat(TX.camo(['#7a8450', '#4f5b32', '#a39b6b', '#2f3a22', '#8c6d46']), 2.5),
-    awningRed: texMat(TX.stripes(['#d62828', '#fdf6e3'], { size: 128 }), 1),
-    awningBlue: texMat(TX.stripes(['#277da1', '#fdf6e3'], { size: 128 }), 1),
-    oranges: texMat(TX.crateFruit(['#f77f00', '#fb8b24', '#e36414']), 0.8),
-    apples: texMat(TX.crateFruit(['#c1121f', '#e63946', '#9d0208'], 128, 14), 0.8),
-    limes: texMat(TX.crateFruit(['#80b918', '#55a630', '#aacc00'], 128, 15), 0.8),
-    vendRed: texMat(TX.vending('#c0392b', 11), 2.2),
-    vendBlue: texMat(TX.vending('#2471a3', 12), 2.2),
-    cardboard: texMat(TX.speckle('#c39b6a', ['#b38a5a', '#d1aa79'], { count: 200, seed: 42 }), 1),
-    crate: texMat(TX.planks(['#b07d4f', '#a0703f', '#bf8c5c'], { seed: 43, n: 4 }), 1),
-    counterStripe: texMat(TX.stripes(['#264653', '#2a9d8f', '#e9c46a', '#f4a261', '#e76f51'], { size: 160 }), 2),
-  };
-  const signMat = (text, bg, fg) => {
-    const m = new THREE.MeshLambertMaterial({ map: toTexture(TX.sign(text, bg, fg), 1) });
+  const clampMat = (cv) => {
+    const m = new THREE.MeshLambertMaterial({ map: toTexture(cv, 1) });
     m.map.wrapS = m.map.wrapT = THREE.ClampToEdgeWrapping;
+    m.userData.tile = 1;
     return m;
   };
+  const signMat = (text, bg, fg) => clampMat(TX.sign(text, bg, fg));
+
+  const LIB = {
+    pavement: () => texMat(TX.tiles(['#bdb7ae', '#c7c1b8', '#b2aca3'], '#9d978f', { n: 4, seed: 21 }), 2),
+    cobble: () => texMat(TX.tiles(['#a9a39a', '#b8b1a6', '#9b958c', '#c3bcb0'], '#7f7a72', { n: 6, seed: 31, gap: 4 }), 2),
+    wood: () => texMat(TX.planks(['#c8955c', '#b98549', '#d4a46b'], { seed: 22 }), 2),
+    woodDark: () => texMat(TX.planks(['#7a4b2a', '#6b4024', '#85552f'], { seed: 23, n: 5 }), 1.5),
+    woodLight: () => texMat(TX.planks(['#e2c79f', '#d8bb8f', '#ead3b0'], { seed: 24, n: 6 }), 2),
+    books: () => texMat(TX.books(24), 2),
+    wallpaper: () => texMat(TX.dots('#5b3f8c', ['#e2b857'], { r: 7, n: 4 }), 1.5),
+    velvet: () => texMat(TX.speckle('#a4243b', ['#8a1c30', '#b8344b'], { count: 300, seed: 41 }), 1),
+    rug: () => texMat(TX.rug(), 3),
+    brickRed: () => texMat(TX.bricks(['#b0523d', '#a3472f', '#bd5c45', '#9b4430'], '#d9cfc0', { seed: 51 }), 2.5),
+    brickGrey: () => texMat(TX.bricks(['#8d949c', '#7c838b', '#9aa1a8'], '#c9c9c4', { rows: 6, cols: 3, seed: 52 }), 2.5),
+    brickFire: () => texMat(TX.bricks(['#8c3b2a', '#7a3122', '#9b4733'], '#3a2a22', { rows: 10, cols: 5, seed: 55 }), 1.2),
+    swatches: () => texMat(TX.swatches(25), 3),
+    blueTiles: () => texMat(TX.tiles(['#3d7cc9', '#4a8ad6', '#3570b8', '#f2f2f2'], '#e8e8e8', { n: 4, seed: 26 }), 1.5),
+    splatFloor: () => texMat(TX.speckle('#c9c5bd', ['#e74c3c', '#3498db', '#f1c40f', '#2ecc71', '#9b59b6', '#e67e22'], { count: 120, r: [1, 4], seed: 27 }), 2),
+    metal: () => texMat(TX.speckle('#8f979e', ['#7d858c', '#a2a9af'], { count: 200, seed: 28 }), 1),
+    grass: () => texMat(TX.speckle('#5fa043', ['#4f8f36', '#6fb04f', '#7cbc5a', '#4a8531'], { count: 900, r: [0.6, 1.6], seed: 29, vary: 0.06 }), 2),
+    hedge: () => texMat(TX.leaves('#2f7a32', ['#3b8f3c', '#27692b', '#4aa34a', '#1f5a24'], { seed: 30 }), 1.5),
+    fence: () => texMat(TX.planks(['#e8dcc4', '#ddd0b5', '#f0e6d2'], { seed: 32, vertical: true, n: 8 }), 2),
+    shedGreen: () => texMat(TX.planks(['#5f8f6e', '#52806a', '#6a9a78'], { seed: 33, vertical: true, n: 6 }), 2),
+    dirt: () => texMat(TX.speckle('#6b4a2f', ['#5a3d26', '#7d5a3a'], { count: 400, seed: 34 }), 1),
+    flowers: () => texMat(TX.speckle('#3f8a3a', ['#ff6fa5', '#ffd23f', '#b48ef0', '#ffffff', '#ff8c42'], { count: 260, r: [1.5, 3], seed: 35 }), 1),
+    water: () => texMat(TX.waves('#3a8fc7', '#7cc3ea'), 2),
+    stone: () => texMat(TX.speckle('#a8a39b', ['#97928a', '#bab5ad', '#8d887f'], { count: 500, seed: 36 }), 1.5),
+    bark: () => texMat(TX.bark(), 1.5),
+    foliage: () => texMat(TX.leaves('#3c8d3a', ['#4fa24a', '#2f7430', '#5cb256', '#2a6a2c'], { seed: 37, count: 300 }), 1.5),
+    rubber: () => texMat(TX.speckle('#3f72af', ['#e63946', '#f1faee', '#ffd166', '#2a9d8f'], { count: 500, r: [0.8, 1.8], seed: 38 }), 2),
+    polka: () => texMat(TX.dots('#ffd166', ['#ef476f', '#118ab2', '#06d6a0', '#f78c6b'], { r: 11, n: 4, seed: 39 }), 2),
+    diag: () => texMat(TX.diagonal(['#ffd166', '#118ab2']), 2),
+    hazard: () => texMat(TX.diagonal(['#f39c12', '#f7f7f7']), 1),
+    sand: () => texMat(TX.speckle('#e9d39b', ['#d8bf82', '#f3e2b5', '#c9ad6d'], { count: 700, seed: 40 }), 1.5),
+    padStripe: () => texMat(TX.stripes(['#e63946', '#f1faee'], { size: 128 }), 1),
+    slideStripe: () => texMat(TX.stripes(['#06d6a0', '#118ab2', '#ffd166', '#ef476f'], { size: 256, angle: Math.PI / 2 }), 2),
+    rainbow: () => texMat(TX.stripes(['#e63946', '#f4a261', '#e9c46a', '#2a9d8f', '#457b9d', '#8e5ea2'], { size: 192, angle: Math.PI / 2 }), 3),
+    zigzag: () => texMat(TX.zigzag(['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#6a4c93']), 2.5),
+    camo: () => texMat(TX.camo(['#7a8450', '#4f5b32', '#a39b6b', '#2f3a22', '#8c6d46']), 2.5),
+    awningRed: () => texMat(TX.stripes(['#d62828', '#fdf6e3'], { size: 128 }), 1),
+    awningBlue: () => texMat(TX.stripes(['#277da1', '#fdf6e3'], { size: 128 }), 1),
+    awningGreen: () => texMat(TX.stripes(['#2d6a4f', '#fdf6e3'], { size: 128 }), 1),
+    oranges: () => texMat(TX.crateFruit(['#f77f00', '#fb8b24', '#e36414']), 0.8),
+    apples: () => texMat(TX.crateFruit(['#c1121f', '#e63946', '#9d0208'], 128, 14), 0.8),
+    limes: () => texMat(TX.crateFruit(['#80b918', '#55a630', '#aacc00'], 128, 15), 0.8),
+    bananas: () => texMat(TX.crateFruit(['#ffd60a', '#ffc300', '#f6e05e'], 128, 16), 0.8),
+    grapes: () => texMat(TX.crateFruit(['#6a4c93', '#7b2cbf', '#5a189a'], 128, 17), 0.8),
+    vendRed: () => texMat(TX.vending('#c0392b', 11), 2.2),
+    vendBlue: () => texMat(TX.vending('#2471a3', 12), 2.2),
+    cardboard: () => texMat(TX.speckle('#c39b6a', ['#b38a5a', '#d1aa79'], { count: 200, seed: 42 }), 1),
+    crate: () => texMat(TX.planks(['#b07d4f', '#a0703f', '#bf8c5c'], { seed: 43, n: 4 }), 1),
+    counterStripe: () => texMat(TX.stripes(['#264653', '#2a9d8f', '#e9c46a', '#f4a261', '#e76f51'], { size: 160 }), 2),
+    // indoor finishes
+    plasterWhite: () => texMat(TX.plaster('#f3efe6', 60), 1.5),
+    plasterWarm: () => texMat(TX.plaster('#e9dcc6', 61), 1.5),
+    plasterRed: () => texMat(TX.plaster('#8e2c3a', 62), 1.5),
+    plasterNavy: () => texMat(TX.plaster('#243b63', 63), 1.5),
+    plasterTeal: () => texMat(TX.plaster('#2a7f7a', 64), 1.5),
+    plasterSage: () => texMat(TX.plaster('#a3b18a', 65), 1.5),
+    plasterPeach: () => texMat(TX.plaster('#f4c7a1', 66), 1.5),
+    plasterSky: () => texMat(TX.plaster('#a9d6e5', 67), 1.5),
+    plasterGrey: () => texMat(TX.plaster('#c9cbcf', 68), 1.5),
+    marble: () => texMat(TX.marble(), 2),
+    marbleDark: () => texMat(TX.marble('#3b3d42', '#8a8d93', 56), 2),
+    marbleChecker: () => texMat(TX.checker('#ece9e2', '#2f3136', 4, 128), 2),
+    herringbone: () => texMat(TX.herringbone(['#b07a45', '#a06a38', '#c08a55']), 1.6),
+    carpetRed: () => texMat(TX.carpet('#8a2432', '#b33a4a', 70), 1),
+    carpetBlue: () => texMat(TX.carpet('#2f4b7c', null, 71), 1),
+    carpetGreen: () => texMat(TX.carpet('#4f7a4a', null, 72), 1),
+    carpetBeige: () => texMat(TX.carpet('#cdbb9c', null, 73), 1),
+    carpetKids: () => texMat(TX.dots('#7ec4cf', ['#ffd166', '#ef476f', '#06d6a0', '#ffffff'], { r: 9, n: 4, seed: 74 }), 1.5),
+    tileWhite: () => texMat(TX.tiles(['#f4f4f2', '#ececea'], '#cfcfcb', { n: 4, seed: 75 }), 1.2),
+    tileKitchen: () => texMat(TX.checker('#f2efe6', '#c94f3d', 4, 128), 1.2),
+    tileBath: () => texMat(TX.tiles(['#9fd3e0', '#b8e0ea', '#8cc7d6'], '#eef6f8', { n: 6, seed: 76 }), 1),
+    tileStore: () => texMat(TX.checker('#eeeeec', '#d9dad7', 2, 128), 2),
+    wallStripes: () => texMat(TX.wallpaperStripes('#e8d8c3', '#cdb79a'), 1.2),
+    damaskGreen: () => texMat(TX.damask('#2f5d50', '#3f7565'), 1),
+    damaskRose: () => texMat(TX.damask('#e8b4b8', '#f3cfd2'), 1),
+    leather: () => texMat(TX.speckle('#5a3825', ['#4a2e1e', '#6b4530'], { count: 300, seed: 77 }), 1),
+    fabricGrey: () => texMat(TX.speckle('#8d8f94', ['#7c7e83', '#9ea0a5'], { count: 500, seed: 78 }), 1),
+    fabricBlue: () => texMat(TX.speckle('#36558f', ['#2e4a7d', '#4163a3'], { count: 500, seed: 79 }), 1),
+    fabricMustard: () => texMat(TX.speckle('#d4a72c', ['#c39622', '#e0b843'], { count: 500, seed: 80 }), 1),
+    sheetBlue: () => texMat(TX.stripes(['#dfe9f5', '#b9cde5'], { size: 128 }), 0.8),
+    sheetPink: () => texMat(TX.dots('#f9dce3', ['#f08aa3'], { r: 5, n: 4, seed: 81 }), 0.8),
+    sheetWhite: () => texMat(TX.speckle('#f5f5f0', ['#ebebe5'], { count: 200, seed: 82 }), 1),
+    fridgeDoor: () => texMat(TX.fridgeDoor(), 1.9),
+    steel: () => texMat(TX.speckle('#c8ccd0', ['#b9bec3', '#d6d9dc'], { count: 300, seed: 83 }), 1),
+  };
+  const matCache = new Map();
+  const M = new Proxy({}, {
+    get(_, k) {
+      if (typeof k !== 'string') return undefined;
+      if (!matCache.has(k)) {
+        if (!LIB[k]) throw new Error(`Unknown material ${k}`);
+        matCache.set(k, LIB[k]());
+      }
+      return matCache.get(k);
+    },
+  });
 
   // ---- builders ----
   const add = (mesh, o = {}) => {
-    mesh.castShadow = o.cast !== false && !lowSpec ? true : o.cast === true;
+    mesh.castShadow = o.cast === false ? false : !lowSpec || o.cast === true;
     mesh.receiveShadow = true;
-    scene.add(mesh);
+    root.add(mesh);
     if (o.pick !== false) W.pickables.push(mesh);
     return mesh;
   };
-  const collide = (minX, minY, minZ, maxX, maxY, maxZ, solid, mesh) => {
+  const collide = (minX, minY, minZ, maxX, maxY, maxZ, solidMesh = null) => {
     W.colliders.push({ minX, minY, minZ, maxX, maxY, maxZ });
-    if (solid && mesh) W.solids.push(mesh);
+    if (solidMesh) W.solids.push(solidMesh);
   };
   function box(x, z, w, h, d, mat, o = {}) {
     const y = o.y || 0;
     const tiles = Array.isArray(mat) ? mat.map(tileOf) : tileOf(mat);
     const mesh = new THREE.Mesh(uvBox(w, h, d, tiles), mat);
     mesh.position.set(x, y + h / 2, z);
+    const rot = o.rot || 0;
+    if (rot) mesh.rotation.y = (rot * Math.PI) / 2;
     add(mesh, o);
-    if (o.collide !== false) collide(x - w / 2, y, z - d / 2, x + w / 2, y + h, z + d / 2, o.solid !== false, mesh);
+    const odd = rot % 2 !== 0;
+    const cw = odd ? d : w;
+    const cd = odd ? w : d;
+    if (o.collide !== false) collide(x - cw / 2, y, z - cd / 2, x + cw / 2, y + h, z + cd / 2, o.solid === false ? null : mesh);
     return mesh;
   }
   function cyl(x, z, rt, rb, h, mat, o = {}) {
@@ -168,7 +251,7 @@ export function buildWorld(scene, { lowSpec = false } = {}) {
     mesh.position.set(x, y + h / 2, z);
     add(mesh, o);
     const r = Math.max(rt, rb) * 0.85;
-    if (o.collide !== false) collide(x - r, y, z - r, x + r, y + h, z + r, o.solid !== false && r > 0.4, mesh);
+    if (o.collide !== false) collide(x - r, y, z - r, x + r, y + h, z + r, o.solid !== false && r > 0.4 ? mesh : null);
     return mesh;
   }
   function sphere(x, y, z, r, mat, o = {}) {
@@ -176,7 +259,7 @@ export function buildWorld(scene, { lowSpec = false } = {}) {
     mesh.position.set(x, y, z);
     if (o.scale) mesh.scale.set(...o.scale);
     add(mesh, o);
-    if (o.collide) collide(x - r * 0.8, y - r, z - r * 0.8, x + r * 0.8, y + r * 0.8, z + r * 0.8, true, mesh);
+    if (o.collide) collide(x - r * 0.8, y - r, z - r * 0.8, x + r * 0.8, y + r * 0.8, z + r * 0.8, mesh);
     return mesh;
   }
   function plane(x, z, w, d, mat, y = 0.01, rotY = 0) {
@@ -189,7 +272,7 @@ export function buildWorld(scene, { lowSpec = false } = {}) {
     mesh.position.set(x, y, z);
     mesh.rotation.y = rotY;
     mesh.receiveShadow = true;
-    scene.add(mesh);
+    root.add(mesh);
     W.pickables.push(mesh);
     return mesh;
   }
@@ -202,365 +285,178 @@ export function buildWorld(scene, { lowSpec = false } = {}) {
     const mesh = new THREE.Mesh(g, mat);
     mesh.position.set(x, y, z);
     mesh.receiveShadow = true;
-    scene.add(mesh);
+    root.add(mesh);
     W.pickables.push(mesh);
     return mesh;
   }
-  // A sign / mural panel stuck on a wall face. facing: direction the sign faces.
-  function wallPanel(x, y, z, w, h, mat, facing) {
+  // A flat panel (sign, mural, painting canvas) facing a direction.
+  function panel(x, y, z, w, h, mat, facing = '+z') {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
     mesh.position.set(x, y, z);
-    mesh.rotation.y = { '+z': 0, '-z': Math.PI, '+x': Math.PI / 2, '-x': -Math.PI / 2 }[facing];
+    mesh.rotation.y = FACING_ROT[facing];
     mesh.receiveShadow = true;
-    scene.add(mesh);
+    root.add(mesh);
     W.pickables.push(mesh);
     return mesh;
   }
-
-  // ---- ground ----
-  const outside = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), new THREE.MeshLambertMaterial({ color: '#7fb069' }));
-  outside.rotation.x = -Math.PI / 2;
-  outside.position.y = -0.03;
-  outside.receiveShadow = true;
-  scene.add(outside);
-  plane(0, 0, 62, 62, M.pavement, 0);
-  plane(-20, -20, 20, 20, M.wood, 0.01);
-  plane(20, -20, 20, 20, M.splatFloor, 0.01);
-  plane(-20, 20, 20, 20, M.grass, 0.01);
-  plane(20, 20, 20, 20, M.rubber, 0.01);
-  disc(0, 0, 9.5, M.cobble, 0.012);
-
-  // distant scenery so the horizon isn't empty
-  const far = rng(99);
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2 + far() * 0.2;
-    const d = 55 + far() * 40;
-    const h = 8 + far() * 14;
-    const m = new THREE.Mesh(new THREE.ConeGeometry(3 + far() * 4, h, 7), new THREE.MeshLambertMaterial({ color: far() > 0.5 ? '#3f7d4e' : '#4f8f5a' }));
-    m.position.set(Math.cos(a) * d, h / 2 - 0.5, Math.sin(a) * d);
-    scene.add(m);
+  // Local placement frame for props: rot = quarter turns (front = +z when rot = 0).
+  function at(x0, z0, rot = 0, y0 = 0) {
+    const th = (rot * Math.PI) / 2;
+    const c = Math.round(Math.cos(th));
+    const s = Math.round(Math.sin(th));
+    const tx = (lx, lz) => [x0 + lx * c + lz * s, z0 - lx * s + lz * c];
+    const turn = (f) => FACING_ORDER[(FACING_ORDER.indexOf(f) + (((rot % 4) + 4) % 4)) % 4];
+    return {
+      rot,
+      y: y0,
+      point: tx,
+      box: (lx, lz, w, h, d, mat, o = {}) => { const [x, z] = tx(lx, lz); return box(x, z, w, h, d, mat, { ...o, y: y0 + (o.y || 0), rot: rot + (o.rot || 0) }); },
+      cyl: (lx, lz, rt, rb, h, mat, o = {}) => { const [x, z] = tx(lx, lz); return cyl(x, z, rt, rb, h, mat, { ...o, y: y0 + (o.y || 0) }); },
+      sphere: (lx, ly, lz, r, mat, o) => { const [x, z] = tx(lx, lz); return sphere(x, y0 + ly, z, r, mat, o); },
+      panel: (lx, ly, lz, w, h, mat, facing = '+z') => { const [x, z] = tx(lx, lz); return panel(x, y0 + ly, z, w, h, mat, turn(facing)); },
+      plane: (lx, lz, w, d, mat, y = 0.012) => { const [x, z] = tx(lx, lz); return plane(x, z, w, d, mat, y0 + y, th); },
+    };
   }
-
-  // ---- outer walls (each side split into three themed sections) ----
-  const WH = 6;
-  const L = 30;
-  const wallSegs = [
-    // north (z = -30)
-    [-20, -L - 0.5, 20.0, 1, M.wallpaper], [0, -L - 0.5, 20, 1, M.brickRed], [20, -L - 0.5, 20.0, 1, M.swatches],
-    // south (z = +30)
-    [-20, L + 0.5, 20, 1, M.hedge], [0, L + 0.5, 20, 1, M.rainbow], [20, L + 0.5, 20, 1, M.polka],
-  ];
-  for (const [x, z, w, d, m] of wallSegs) box(x, z, w, WH, d, m);
-  const sideSegs = [
-    // west (x = -30)
-    [-L - 0.5, -20, M.books], [-L - 0.5, 0, M.camo], [-L - 0.5, 20, M.fence],
-    // east (x = +30)
-    [L + 0.5, -20, M.blueTiles], [L + 0.5, 0, M.brickGrey], [L + 0.5, 20, M.diag],
-  ];
-  for (const [x, z, m] of sideSegs) box(x, z, 1, WH, 20, m);
-  // corner posts
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(sx * (L + 0.5), sz * (L + 0.5), 1.2, WH + 0.4, 1.2, col('#5d5a73'));
-
-  // zone signs
-  wallPanel(-20, 4.6, -L + 0.02, 4, 1, signMat('BOOKS', '#2d1b4e', '#f4d58d'), '+z');
-  wallPanel(20, 4.6, -L + 0.02, 4, 1, signMat('PAINT', '#ffffff', '#e63946'), '+z');
-  wallPanel(-L + 0.02, 4.6, 20, 4, 1, signMat('GARDEN', '#355e3b', '#f1faee'), '+x');
-  wallPanel(L - 0.02, 4.6, 20, 4, 1, signMat('PLAY', '#118ab2', '#ffd166'), '-x');
-
-  // =========================================================================
-  // NW — Library (x -30..-10, z -30..-10)
-  // =========================================================================
-  const shelfMat = [M.woodDark, M.woodDark, M.woodDark, M.woodDark, M.books, M.books];
-  for (const [x, z] of [[-24, -24], [-15.5, -24], [-24, -16.5], [-15.5, -16.5]]) box(x, z, 6, 3, 1, shelfMat);
-  plane(-19.75, -20.25, 9, 3.2, M.rug, 0.02);
-  // armchairs
-  const chair = (x, z, facing) => {
-    box(x, z, 1.3, 0.5, 1.3, M.velvet);
-    const off = 0.5;
-    if (facing === '+z') box(x, z - off, 1.3, 1.25, 0.3, M.velvet, { collide: false });
-    if (facing === '-x') box(x + off, z, 0.3, 1.25, 1.3, M.velvet, { collide: false });
-    if (facing === '+x') box(x - off, z, 0.3, 1.25, 1.3, M.velvet, { collide: false });
-  };
-  chair(-12.5, -27.8, '+z');
-  chair(-28, -11.8, '+x');
-  // desk + book piles
-  box(-20, -11.8, 3.4, 0.9, 1.3, M.woodDark);
-  const pile = rng(61);
-  for (let i = 0; i < 7; i++) {
-    const c = ['#c0392b', '#2e86de', '#27ae60', '#f39c12', '#8e44ad', '#f5f0e1', '#2d3436'][i];
-    box(-21.1 + (pile() - 0.5) * 0.1, -11.8, 0.7, 0.12, 0.5, col(c), { y: 0.9 + i * 0.12, collide: false, cast: false });
-  }
-  // globe + floor lamp
-  cyl(-11.8, -13.5, 0.15, 0.35, 0.9, M.woodDark);
-  sphere(-11.8, 1.45, -13.5, 0.55, texMat(TX.camo(['#2f80c4', '#4caf50', '#8bc34a', '#2f80c4']), 1.2), { collide: false });
-  cyl(-28.3, -28.3, 0.06, 0.06, 2.2, col('#2d2d2d'), { collide: false });
-  cyl(-28.3, -28.3, 0.35, 0.6, 0.6, col('#f2d398'), { y: 2.1, collide: false });
-  // reading stools
-  for (const [x, z] of [[-11.5, -20], [-11.5, -21.8]]) cyl(x, z, 0.4, 0.4, 0.55, M.velvet);
-
-  // =========================================================================
-  // NE — Paint shop (x 10..30, z -30..-10)
-  // =========================================================================
-  const canPal = ['#e63946', '#f1faee', '#a8dadc', '#457b9d', '#1d3557', '#ffb703', '#fb8500', '#8ecae6', '#219ebc', '#2a9d8f', '#e9c46a', '#f4a261', '#e76f51', '#6a4c93', '#8ac926', '#ff99c8', '#3a3a3a', '#c9ada7'];
-  const cans = [];
-  const shelfUnit = (cx, cz) => {
-    const w = 5.2, h = 2.5, d = 1.0;
-    box(cx - w / 2 + 0.05, cz, 0.1, h, d, M.metal, { collide: false });
-    box(cx + w / 2 - 0.05, cz, 0.1, h, d, M.metal, { collide: false });
-    box(cx, cz, w - 0.2, h - 0.1, 0.06, M.metal, { collide: false });
-    for (const y of [0.1, 0.9, 1.7]) box(cx, cz, w - 0.2, 0.06, d, M.metal, { y, collide: false });
-    box(cx, cz, w, 0.06, d, M.metal, { y: h, collide: false });
-    collide(cx - w / 2, 0, cz - d / 2, cx + w / 2, h, cz + d / 2, true, null);
-    const r = rng(Math.floor(cx * 7 + cz * 13 + 500));
-    for (const y of [0.16, 0.96, 1.76]) {
-      for (const side of [-1, 1]) {
-        let x = cx - w / 2 + 0.35;
-        while (x < cx + w / 2 - 0.3) {
-          const c = canPal[Math.floor(r() * canPal.length)];
-          const group = 2 + Math.floor(r() * 3);
-          for (let k = 0; k < group && x < cx + w / 2 - 0.3; k++) {
-            cans.push([x, y + 0.19, cz + side * 0.25, c]);
-            x += 0.38;
-          }
-        }
+  // Staircase: (x, z) is the middle of the bottom edge; dir is the way up.
+  function stairs(x, z, dir, width, steps, rise, run, mat, o = {}) {
+    const y0 = o.y || 0;
+    for (let i = 0; i < steps; i++) {
+      const h = rise * (i + 1);
+      const along = (i + 0.5) * run;
+      let cx = x;
+      let cz = z;
+      let w = width;
+      let d = run;
+      if (dir === '+z') cz = z + along;
+      else if (dir === '-z') cz = z - along;
+      else {
+        w = run;
+        d = width;
+        cx = dir === '+x' ? x + along : x - along;
       }
+      box(cx, cz, w, h, d, mat, { y: y0, cast: false });
     }
-  };
-  shelfUnit(15.5, -25);
-  shelfUnit(24, -25);
-  shelfUnit(15.5, -18);
-  shelfUnit(24, -18);
-  {
-    const geo = new THREE.CylinderGeometry(0.16, 0.16, 0.38, 14);
-    const im = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), cans.length);
+  }
+  // Railing along an axis-aligned line (posts + rails), blocking players.
+  function railing(x0, z0, x1, z1, y, mat) {
+    const alongX = Math.abs(x1 - x0) >= Math.abs(z1 - z0);
+    const len = alongX ? Math.abs(x1 - x0) : Math.abs(z1 - z0);
+    const cx = (x0 + x1) / 2;
+    const cz = (z0 + z1) / 2;
+    for (const [ry, rh] of [[0.98, 0.07], [0.5, 0.04]]) {
+      box(cx, cz, alongX ? len : 0.07, rh, alongX ? 0.07 : len, mat, { y: y + ry, collide: false, cast: false });
+    }
+    const n = Math.max(1, Math.round(len / 0.9));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const px = alongX ? Math.min(x0, x1) + t * len : x0;
+      const pz = alongX ? z0 : Math.min(z0, z1) + t * len;
+      box(px, pz, 0.06, 1, 0.06, mat, { y, collide: false, cast: false });
+    }
+    const hx = alongX ? len / 2 : 0.08;
+    const hz = alongX ? 0.08 : len / 2;
+    collide(cx - hx, y, cz - hz, cx + hx, y + 1.05, cz + hz);
+  }
+  // Wall across x = const (spanning z0..z1) with doorways [[zCentre, width], ...].
+  // matPos faces +x, matNeg faces -x.
+  function wallX(x, z0, z1, y, h, matPos, matNeg, doors = [], t = 0.25, doorH = 2.3) {
+    const mats = [matPos, matNeg, matPos, matPos, matPos, matNeg];
+    const cuts = doors.map(([c, w]) => [c - w / 2, c + w / 2]).sort((a, b) => a[0] - b[0]);
+    let start = Math.min(z0, z1);
+    const end = Math.max(z0, z1);
+    for (const [a, b] of [...cuts, [end, end]]) {
+      if (a - start > 0.01) box(x, (start + a) / 2, t, h, a - start, mats, { y });
+      if (b > a) box(x, (a + b) / 2, t, h - doorH, b - a, mats, { y: y + doorH });
+      start = Math.max(start, b);
+    }
+  }
+  // Wall across z = const (spanning x0..x1). matPos faces +z, matNeg faces -z.
+  function wallZ(z, x0, x1, y, h, matPos, matNeg, doors = [], t = 0.25, doorH = 2.3) {
+    const mats = [matPos, matNeg, matPos, matPos, matPos, matNeg];
+    const cuts = doors.map(([c, w]) => [c - w / 2, c + w / 2]).sort((a, b) => a[0] - b[0]);
+    let start = Math.min(x0, x1);
+    const end = Math.max(x0, x1);
+    for (const [a, b] of [...cuts, [end, end]]) {
+      if (a - start > 0.01) box((start + a) / 2, z, a - start, h, t, mats, { y });
+      if (b > a) box((a + b) / 2, z, b - a, h - doorH, t, mats, { y: y + doorH });
+      start = Math.max(start, b);
+    }
+  }
+
+  // Instanced small items (products, cans, balls): one draw call per kind.
+  const inst = { box: [], cyl: [], ball: [] };
+  const ibox = (x, y, z, w, h, d, color, rotY = 0) => inst.box.push([x, y, z, w, h, d, color, rotY]);
+  const icyl = (x, y, z, r, h, color) => inst.cyl.push([x, y, z, r, h, r, color, 0]);
+  const iball = (x, y, z, r, color) => inst.ball.push([x, y, z, r, r, r, color, 0]);
+  function flushInstances() {
+    const geos = {
+      box: () => new THREE.BoxGeometry(1, 1, 1),
+      cyl: () => new THREE.CylinderGeometry(1, 1, 1, 14),
+      ball: () => new THREE.SphereGeometry(1, 12, 9),
+    };
     const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const p = new THREE.Vector3();
+    const s = new THREE.Vector3();
     const c = new THREE.Color();
-    cans.forEach(([x, y, z, hex], i) => {
-      m4.makeTranslation(x, y, z);
-      im.setMatrixAt(i, m4);
-      im.setColorAt(i, c.set(hex));
-    });
-    im.castShadow = !lowSpec;
-    im.receiveShadow = true;
-    scene.add(im);
-    W.pickables.push(im);
-  }
-  // counter + buckets
-  box(26.5, -12.4, 5, 1.1, 1.3, [M.woodDark, M.woodDark, M.wood, M.wood, M.counterStripe, M.counterStripe]);
-  const bucketCols = ['#e63946', '#ffb703', '#219ebc', '#8ac926', '#6a4c93', '#ff99c8'];
-  [[12, -12], [13.1, -12], [12, -13.1], [12.55, -12.5, 0.72], [13.4, -14.3], [17.5, -11.6], [18.6, -11.6], [18.05, -11.6, 0.72]].forEach(([x, z, y = 0], i) => {
-    cyl(x, z, 0.5, 0.45, 0.7, col(bucketCols[i % bucketCols.length]), { y });
-  });
-  // paint puddles + colour wheel
-  const pud = rng(71);
-  for (let i = 0; i < 9; i++) disc(12 + pud() * 16, -29 + pud() * 17, 0.4 + pud() * 0.7, col(canPal[Math.floor(pud() * canPal.length)]), 0.02 + i * 0.001);
-  {
-    const cv = document.createElement('canvas');
-    cv.width = cv.height = 256;
-    const g = cv.getContext('2d');
-    g.fillStyle = '#f7f3ea';
-    g.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 12; i++) {
-      g.fillStyle = `hsl(${i * 30}, 80%, 55%)`;
-      g.beginPath();
-      g.moveTo(128, 128);
-      g.arc(128, 128, 120, (i / 12) * Math.PI * 2, ((i + 1) / 12) * Math.PI * 2);
-      g.fill();
+    const up = new THREE.Vector3(0, 1, 0);
+    for (const kind of Object.keys(inst)) {
+      const list = inst[kind];
+      if (!list.length) continue;
+      const im = new THREE.InstancedMesh(geos[kind](), new THREE.MeshLambertMaterial({ color: '#ffffff' }), list.length);
+      list.forEach(([x, y, z, w, h, d, color, rotY], i) => {
+        q.setFromAxisAngle(up, rotY);
+        m4.compose(p.set(x, y, z), q, s.set(w, h, d));
+        im.setMatrixAt(i, m4);
+        im.setColorAt(i, c.set(color));
+      });
+      im.castShadow = !lowSpec && kind !== 'ball';
+      im.receiveShadow = true;
+      im.computeBoundingSphere();
+      root.add(im);
+      W.pickables.push(im);
     }
-    g.fillStyle = '#f7f3ea';
-    g.beginPath();
-    g.arc(128, 128, 36, 0, Math.PI * 2);
-    g.fill();
-    const m = new THREE.MeshLambertMaterial({ map: toTexture(cv, 1) });
-    m.map.wrapS = m.map.wrapT = THREE.ClampToEdgeWrapping;
-    wallPanel(L - 0.02, 2.4, -20, 3.2, 3.2, m, '-x');
   }
 
-  // =========================================================================
-  // SW — Garden (x -30..-10, z 10..30)
-  // =========================================================================
-  box(-23.5, 14.5, 8, 1.8, 1.2, M.hedge);
-  box(-15.5, 22, 1.2, 1.8, 7, M.hedge);
-  box(-25, 25.5, 6, 1.8, 1.2, M.hedge);
-  box(-13, 13, 3, 1.2, 1.2, M.hedge);
-  const tree = (x, z, s = 1) => {
-    cyl(x, z, 0.28 * s, 0.38 * s, 2.6 * s, M.bark);
-    sphere(x, 3.4 * s, z, 1.7 * s, M.foliage, { collide: false });
-    sphere(x + 0.9 * s, 2.9 * s, z + 0.4 * s, 1.1 * s, M.foliage, { collide: false });
-    sphere(x - 0.7 * s, 3.0 * s, z - 0.6 * s, 1.0 * s, M.foliage, { collide: false });
-  };
-  tree(-27.5, 20);
-  tree(-11.8, 27.5, 0.9);
-  tree(-19, 28, 0.8);
-  const bed = (x, z, w, d) => box(x, z, w, 0.45, d, [M.dirt, M.dirt, M.flowers, M.dirt, M.dirt, M.dirt]);
-  bed(-12.5, 18.5, 1.6, 4);
-  bed(-21, 11.3, 5, 1.3);
-  // pond
-  cyl(-21.5, 20, 2.3, 2.4, 0.3, M.stone);
-  disc(-21.5, 20, 2.05, M.water, 0.31);
-  // shed
-  box(-27, 12.8, 3, 2.6, 2.6, M.shedGreen);
-  box(-27, 12.8, 3.4, 0.2, 3.0, M.woodDark, { y: 2.6 });
-  // bench
-  box(-17.5, 16.8, 2.2, 0.5, 0.6, M.wood);
-  box(-17.5, 17.05, 2.2, 0.6, 0.12, M.wood, { y: 0.5, collide: false });
-  // stepping-stone path
-  for (let i = 0; i < 7; i++) disc(-11 - i * 2.4, 9.8 + i * 1.3, 0.55, M.stone, 0.02);
-
-  // =========================================================================
-  // SE — Playground (x 10..30, z 10..30)
-  // =========================================================================
-  // ball pit
-  const pc = [22, 22];
-  const ps = 6.4;
-  box(pc[0], pc[1] - ps / 2, ps + 0.4, 0.8, 0.4, M.padStripe);
-  box(pc[0], pc[1] + ps / 2, ps + 0.4, 0.8, 0.4, M.padStripe);
-  box(pc[0] - ps / 2, pc[1], 0.4, 0.8, ps - 0.4, M.padStripe);
-  box(pc[0] + ps / 2, pc[1], 0.4, 0.8, ps - 0.4, M.padStripe);
-  {
-    const ballCols = ['#e63946', '#ffd166', '#118ab2', '#06d6a0', '#f78c6b', '#9b5de5'];
-    const n = lowSpec ? 220 : 340;
-    const im = new THREE.InstancedMesh(new THREE.SphereGeometry(0.27, 12, 9), new THREE.MeshLambertMaterial({ color: '#ffffff' }), n);
-    const r = rng(81);
-    const m4 = new THREE.Matrix4();
-    const c = new THREE.Color();
-    for (let i = 0; i < n; i++) {
-      const x = pc[0] + (r() - 0.5) * (ps - 1.0);
-      const z = pc[1] + (r() - 0.5) * (ps - 1.0);
-      const y = 0.27 + r() * 0.5;
-      m4.makeTranslation(x, y, z);
-      im.setMatrixAt(i, m4);
-      im.setColorAt(i, c.set(ballCols[Math.floor(r() * ballCols.length)]));
-    }
-    im.receiveShadow = true;
-    scene.add(im);
-    W.pickables.push(im);
-  }
-  // slide tower
-  box(13.5, 26.5, 2.6, 2.2, 2.6, M.slideStripe);
-  {
-    const ramp = new THREE.Mesh(uvBox(1.2, 0.12, 5, 1), M.diag);
-    ramp.position.set(13.5, 1.1, 22.0);
-    ramp.rotation.x = -0.46;
-    add(ramp);
-  }
-  // toy blocks
-  const blockCols = ['#e63946', '#ffd166', '#118ab2', '#06d6a0', '#9b5de5', '#f78c6b'];
-  [[27.5, 12.5, 0], [26.5, 12.5, 0], [27.5, 13.5, 0], [27, 13, 1], [26.5, 13.5, 0], [28.5, 15.5, 0], [12.5, 12.5, 0], [12.5, 12.5, 1]].forEach(([x, z, lvl], i) => {
-    box(x, z, 1, 1, 1, col(blockCols[i % blockCols.length]), { y: lvl });
-  });
-  // sandbox
-  box(16, 16.5, 4, 0.35, 4, [M.wood, M.wood, M.sand, M.wood, M.wood, M.wood]);
-  // rainbow arch (walk-through)
-  {
-    const arcCols = ['#e63946', '#f4a261', '#e9c46a', '#2a9d8f', '#457b9d', '#8e5ea2'];
-    arcCols.forEach((c, i) => {
-      const m = new THREE.Mesh(new THREE.TorusGeometry(2.6 - i * 0.22, 0.11, 8, 36, Math.PI), col(c));
-      m.position.set(21.5, 0, 12.6);
-      add(m);
-    });
-  }
-  // seesaw
-  box(27.5, 20, 0.5, 0.5, 0.5, col('#2b2d42'));
-  {
-    const plank = new THREE.Mesh(uvBox(0.5, 0.12, 4, 2), M.hazard);
-    plank.position.set(27.5, 0.62, 20);
-    plank.rotation.x = 0.22;
-    add(plank);
-  }
-
-  // =========================================================================
-  // Centre plaza
-  // =========================================================================
-  cyl(0, 0, 3, 3.1, 0.6, M.stone, { seg: 32 });
-  disc(0, 0, 2.75, M.water, 0.61);
-  cyl(0, 0, 0.35, 0.45, 2.0, M.stone);
-  cyl(0, 0, 1.1, 0.45, 0.45, M.stone, { y: 1.8, collide: false });
-  disc(0, 0, 0.95, M.water, 2.26);
-  const bench = (x, z, alongX) => {
-    if (alongX) {
-      box(x, z, 2.4, 0.48, 0.6, M.wood);
-      box(x, z + 0.3 * Math.sign(z), 2.4, 0.55, 0.1, M.wood, { y: 0.48, collide: false });
-    } else {
-      box(x, z, 0.6, 0.48, 2.4, M.wood);
-      box(x + 0.3 * Math.sign(x), z, 0.1, 0.55, 2.4, M.wood, { y: 0.48, collide: false });
-    }
-  };
-  bench(0, 7, true);
-  bench(0, -7, true);
-  bench(7, 0, false);
-  bench(-7, 0, false);
-  const lamp = new THREE.MeshLambertMaterial({ color: '#fff2c4', emissive: '#ffd77a', emissiveIntensity: 0.6 });
-  for (const [x, z] of [[5.2, 5.2], [-5.2, 5.2], [5.2, -5.2], [-5.2, -5.2]]) {
-    cyl(x, z, 0.08, 0.12, 3.4, col('#2f4f3a'), { collide: false });
-    sphere(x, 3.55, z, 0.26, lamp, { collide: false });
-    collide(x - 0.15, 0, z - 0.15, x + 0.15, 3.4, z + 0.15, false, null);
-  }
-  // market stalls
-  const stall = (x, z, awning, fruits, facing) => {
-    const dz = facing;
-    box(x, z, 5, 1.0, 1.2, [M.crate, M.crate, M.wood, M.wood, M.crate, M.crate]);
-    fruits.forEach((m, i) => box(x - 1.6 + i * 1.6, z, 1.2, 0.25, 0.9, [M.crate, M.crate, m, M.crate, M.crate, M.crate], { y: 1.0, collide: false }));
-    for (const sx of [-2.4, 2.4]) for (const sz of [-0.9, 0.9]) cyl(x + sx, z + sz - dz * 0.4, 0.06, 0.06, 2.6, col('#5c4033'), { collide: false });
-    box(x, z - dz * 0.4, 5.6, 0.1, 2.8, awning, { y: 2.6, collide: false });
-  };
-  stall(0, -15.5, M.awningRed, [M.oranges, M.apples, M.limes], 1);
-  stall(0, 15.5, M.awningBlue, [M.limes, M.oranges, M.apples], -1);
-  // corridor murals
-  box(-6.5, -24, 0.6, 3.2, 5, M.rainbow);
-  box(6.5, -24, 0.6, 3.2, 5, M.camo);
-  box(-6.5, 24, 0.6, 3.2, 5, M.zigzag);
-  box(6.5, 24, 0.6, 3.2, 5, M.polka);
-  box(-22, -4.5, 6, 3.2, 0.6, M.zigzag);
-  box(22, 4.5, 6, 3.2, 0.6, M.camo);
-  // west: vending + boxes
-  box(-13.5, -2.2, 1.1, 2.2, 0.9, [M.vendRed, M.vendRed, col('#a93226'), col('#a93226'), M.vendRed, M.vendRed]);
-  box(-13.5, -0.9, 1.1, 2.2, 0.9, [M.vendBlue, M.vendBlue, col('#1f618d'), col('#1f618d'), M.vendBlue, M.vendBlue]);
-  [[-16, 3, 0, 1.1], [-17.1, 3, 0, 1.0], [-16.5, 3.1, 1.1, 0.9], [-19, 6.5, 0, 1.2], [-25, 3, 0, 1.0], [-26, 3.4, 0, 0.8]].forEach(([x, z, y, s]) => box(x, z, s, s, s, M.cardboard, { y }));
-  // east: construction yard
-  [[14, -3, 3, 1], [17.5, -3, 3, 1]].forEach(([x, z, w, h]) => box(x, z, w, h, 0.35, M.hazard));
-  const barrelCols = ['#f77f00', '#277da1', '#f77f00', '#d62828'];
-  [[24, -6], [25.1, -6.3], [24.5, -5], [12.8, 6.5]].forEach(([x, z], i) => cyl(x, z, 0.5, 0.5, 1.2, col(barrelCols[i])));
-  box(26.5, 3, 3, 1.6, 1.8, col('#2d6a4f'));
-  [[19, 8.5, 0], [20.2, 8.5, 0], [19.6, 8.5, 1]].forEach(([x, z, y]) => box(x, z, 1.1, 1, 1.1, M.crate, { y }));
-  box(-4, -9.6, 1.6, 0.9, 1.0, M.crate);
-  box(4.2, 9.5, 1.1, 1.1, 1.1, M.crate);
-
-  // ---- spawn points ----
-  W.hiderSpawns = [
-    [-28.5, -21], [-20, -14.2], [-11.5, -25], [12, -28.6], [28.5, -21], [19.8, -14],
-    [-28.6, 27.5], [-12, 22.5], [-19.5, 23.5], [28.5, 28.5], [11.5, 28.6], [18, 12.5],
-    [-3, -27.5], [3, 27.5], [-27.5, -7.5], [27.5, 7.5],
-  ];
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-    W.seekerSpawns.push([Math.cos(a) * 4.2, Math.sin(a) * 4.2, a]);
-  }
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    W.lobbySpawns.push([Math.cos(a) * 8.2, Math.sin(a) * 8.2]);
-  }
+  const K = { THREE, W, M, TX, rng, lowSpec, root, sky, texMat, clampMat, col, signMat, add, collide, box, cyl, sphere, plane, disc, panel, at, stairs, railing, wallX, wallZ, ibox, icyl, iball };
+  MAPS[map](K);
+  flushInstances();
 
   // ---- queries ----
   W.overlaps = (x, y, z, hw, h) => {
     for (const c of W.colliders) {
-      if (x + hw > c.minX && x - hw < c.maxX && z + hw > c.minZ && z - hw < c.maxZ && y + h > c.minY && y < c.maxY) return c;
+      if (x + hw > c.minX && x - hw < c.maxX && z + hw > c.minZ && z - hw < c.maxZ && y + h > c.minY + 0.001 && y < c.maxY - 0.001) return c;
     }
     return null;
   };
-  W.findFree = (x, z, hw = 0.45, h = 1.7) => {
-    if (!W.overlaps(x, 0, z, hw, h)) return [x, 0, z];
-    for (let r = 0.5; r < 6; r += 0.5) {
+  W.findFree = (x, z, y = 0, hw = 0.3, h = 1.5) => {
+    if (!W.overlaps(x, y, z, hw, h)) return [x, y, z];
+    for (let r = 0.4; r < 6; r += 0.4) {
       for (let k = 0; k < 12; k++) {
         const a = (k / 12) * Math.PI * 2;
         const nx = x + Math.cos(a) * r;
         const nz = z + Math.sin(a) * r;
-        if (Math.abs(nx) < W.bounds && Math.abs(nz) < W.bounds && !W.overlaps(nx, 0, nz, hw, h)) return [nx, 0, nz];
+        if (Math.abs(nx) < W.bounds && Math.abs(nz) < W.boundsZ && !W.overlaps(nx, y, nz, hw, h)) return [nx, y, nz];
       }
     }
-    return [x, 0, z];
+    return [x, y, z];
   };
-
+  W.dispose = () => {
+    scene.remove(root);
+    const geos = new Set();
+    const mats = new Set();
+    root.traverse((o) => {
+      if (o.geometry) geos.add(o.geometry);
+      const m = o.material;
+      for (const mm of Array.isArray(m) ? m : m ? [m] : []) mats.add(mm);
+    });
+    for (const g of geos) g.dispose();
+    for (const m of mats) {
+      if (m.map) m.map.dispose();
+      m.dispose();
+    }
+    if (sun.shadow.map) sun.shadow.map.dispose();
+  };
   return W;
 }
 

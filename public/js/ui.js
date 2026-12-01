@@ -60,8 +60,9 @@ export class UI {
       seekers: Number($('setSeekers').value),
       rounds: Number($('setRounds').value),
       infect: $('setInfect').checked,
+      map: $('setMap').value,
     });
-    for (const id of ['setHide', 'setSeek', 'setSeekers', 'setRounds', 'setInfect']) $(id).addEventListener('change', settings);
+    for (const id of ['setMap', 'setHide', 'setSeek', 'setSeekers', 'setRounds', 'setInfect']) $(id).addEventListener('change', settings);
     $('startBtn').addEventListener('click', () => this.h.start());
     $('playerList').addEventListener('click', (e) => {
       const b = e.target.closest('[data-kick]');
@@ -184,6 +185,8 @@ export class UI {
     setSel('setSeek', st.seekTime);
     setSel('setSeekers', st.seekers);
     setSel('setRounds', st.rounds);
+    $('setMap').value = st.map || 'courtyard';
+    $('setMap').disabled = !isHost || !inLobby;
     $('setInfect').checked = !!st.infect;
     $('setInfect').disabled = !isHost || !inLobby;
     $('settingsBox').classList.toggle('hidden', !inLobby);

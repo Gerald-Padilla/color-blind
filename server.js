@@ -99,9 +99,21 @@ const links = new Map(); // socket.id -> { code, pid }
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MAX_PLAYERS = 12;
 const HUES = 12;
-const DEFAULT_SETTINGS = { hideTime: 60, seekTime: 150, seekers: 0, rounds: 3, infect: false };
+const MAPS = ['courtyard', 'gallery', 'mansion', 'market'];
+const DEFAULT_SETTINGS = { hideTime: 120, seekTime: 150, seekers: 0, rounds: 3, infect: false, map: 'courtyard' };
 const LIMITS = { hideTime: [20, 240], seekTime: [30, 600], seekers: [0, 5], rounds: [1, 20] };
 const SHOT_RANGE = 45;
+const POSE_COUNT = 10;
+
+// The map a lobby shows / the next round uses.
+function lobbyMap(room) {
+  return room.settings.map === 'random' ? room.mapId || MAPS[0] : room.settings.map;
+}
+function roundMap(room) {
+  if (room.settings.map !== 'random') return room.settings.map;
+  const others = MAPS.filter((m) => m !== room.mapId);
+  return others[crypto.randomInt(others.length)];
+}
 
 function makeCode() {
   let code;
@@ -113,7 +125,7 @@ function makeCode() {
 
 function cleanName(name, room) {
   let n = String(name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16);
-  if (!n) n = `Blob${100 + crypto.randomInt(900)}`;
+  if (!n) n = `Player${100 + crypto.randomInt(900)}`;
   if (room) {
     const taken = new Set([...room.players.values()].map((p) => p.name.toLowerCase()));
     let base = n.slice(0, 13);
@@ -145,6 +157,7 @@ function createRoom() {
     phaseEnd: 0,
     round: 0,
     settings: { ...DEFAULT_SETTINGS },
+    mapId: DEFAULT_SETTINGS.map,
     players: new Map(),
     result: null,
     caught: [],
@@ -203,6 +216,7 @@ function publicState(room) {
     now: Date.now(),
     round: room.round,
     settings: room.settings,
+    mapId: room.mapId,
     result: room.result,
     players: [...room.players.values()].map((p) => ({
       id: p.id,
@@ -258,6 +272,7 @@ function setPhase(room, phase, seconds) {
 
 function toLobby(room, notice) {
   setPhase(room, 'lobby', 0);
+  room.mapId = lobbyMap(room);
   for (const p of room.players.values()) {
     p.role = 'none';
     p.alive = true;
@@ -279,6 +294,7 @@ function startRound(room) {
   const active = connectedPlayers(room);
   if (active.length < 2) return toLobby(room, 'Need at least 2 players to play.');
   room.round += 1;
+  room.mapId = roundMap(room);
   const auto = Math.max(1, Math.round(active.length / 4));
   const want = room.settings.seekers || auto;
   const nSeek = Math.min(Math.max(1, want), active.length - 1);
@@ -475,6 +491,10 @@ io.on('connection', (socket) => {
     if (d.seekers !== undefined) s.seekers = Math.round(num(d.seekers, ...LIMITS.seekers, s.seekers));
     if (d.rounds !== undefined) s.rounds = Math.round(num(d.rounds, ...LIMITS.rounds, s.rounds));
     if (d.infect !== undefined) s.infect = !!d.infect;
+    if (d.map !== undefined && (MAPS.includes(d.map) || d.map === 'random')) {
+      s.map = d.map;
+      room.mapId = lobbyMap(room);
+    }
     broadcast(room);
   });
 
@@ -513,14 +533,14 @@ io.on('connection', (socket) => {
     const z = num(d.p[2], -40, 40, p.pos[2]);
     p.pos = [x, y, z];
     p.yaw = num(d.r, -100, 100, p.yaw);
-    p.pose = Math.round(num(d.pose, 0, 5, 0));
+    p.pose = Math.round(num(d.pose, 0, POSE_COUNT - 1, 0));
     p.mv = d.mv ? 1 : 0;
   });
 
   socket.on('paint', (img) => {
     const { room, p } = ctxOf(socket);
     if (!room || typeof img !== 'string' || img.length > 700000) return;
-    if (!/^data:image\/(png|webp);base64,[A-Za-z0-9+/=]+$/.test(img)) return;
+    if (!/^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(img)) return;
     const inRound = room.phase === 'hide' || room.phase === 'seek';
     if (inRound && (p.role !== 'hider' || room.phase !== 'hide')) return;
     const now = Date.now();
@@ -568,7 +588,7 @@ io.on('connection', (socket) => {
     p.nextSniff = now + 12000;
     let best = Infinity;
     for (const h of aliveHiders(room)) {
-      best = Math.min(best, Math.hypot(h.pos[0] - p.pos[0], h.pos[2] - p.pos[2]));
+      best = Math.min(best, Math.hypot(h.pos[0] - p.pos[0], (h.pos[1] - p.pos[1]) * 1.5, h.pos[2] - p.pos[2]));
     }
     const level = best < 7 ? 'hot' : best < 15 ? 'warm' : 'cold';
     ack({ ok: true, level, cooldown: 12000 });

@@ -1,7 +1,7 @@
 // Color Blind — client entry point.
 import * as THREE from 'three';
-import { buildWorld } from './world.js';
-import { Avatar, POSES, HUE_COLORS, poseHalfWidth, makeBlaster } from './avatar.js';
+import { buildWorld, mapName } from './world.js';
+import { Avatar, POSES, HUE_COLORS, collisionExtents, makeBlaster } from './avatar.js';
 import { Input } from './input.js';
 import { Painter } from './painter.js';
 import { FX } from './fx.js';
@@ -35,7 +35,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 300);
 scene.add(camera);
-const world = buildWorld(scene, { lowSpec });
+let world = buildWorld(scene, 'courtyard', { lowSpec });
 const fx = new FX(scene);
 const sfx = new Sfx();
 
@@ -97,7 +97,9 @@ if (!clientId) {
   store.set('hs:cid', clientId);
 }
 
-const POSE_SPEED = [1, 0.7, 0.9, 0.45, 0.75, 0.75];
+// stand, crouch, kneel, sit, floor, ball, lie, prone, star, reach
+const POSE_SPEED = [1, 0.6, 0.45, 0.45, 0.35, 0.5, 0.3, 0.35, 0.8, 0.9];
+const JUMP_SPEED = 10.5; // ~2.3 m high: enough to hop onto counters, stalls and crates
 
 const S = {
   me: null,
@@ -322,12 +324,18 @@ function onState(s) {
     }
   }
 
+  const rebuilt = ensureMap(s.mapId);
   const changed = !prev || prev.phase !== s.phase || prev.round !== s.round;
   if (changed) enterPhase(s.phase, prev);
   else {
     const before = prev.players.find((p) => p.id === S.me);
     const now = meInfo();
     if (before && now && (before.role !== now.role || before.alive !== now.alive)) onMyRoleChange(before, now);
+    // Host switched maps in the lobby: move everyone into the new map.
+    if (rebuilt) {
+      if (inRound()) roundSpawn();
+      else if (S.mode !== 'spectate') spawnLobby();
+    }
   }
   if (S.mode === 'none') spawnLobby();
 
@@ -338,16 +346,30 @@ function onState(s) {
   if (!$('scoreboard').classList.contains('hidden')) ui.scoreboard(true, s, S.me);
 }
 
+// Swap the arena when the room's map changes. Returns true if it rebuilt.
+function ensureMap(mapId) {
+  const id = mapId || 'courtyard';
+  if (world.id === id) return false;
+  closePaint(true);
+  fx.clear();
+  world.dispose();
+  world = buildWorld(scene, id, { lowSpec });
+  painter.world = world;
+  applyGfx();
+  return true;
+}
+
+// Spawn entries are [x, z, y?, angle?]; ring spawns carry the angle from the ring centre.
 function spawnLobby() {
   const i = Math.floor(Math.random() * world.lobbySpawns.length);
-  const [x, z] = world.lobbySpawns[i];
-  placeMe(x, z, Math.atan2(-x, -z));
+  const [x, z, y = 0, a] = world.lobbySpawns[i];
+  placeMe(x, z, a === undefined ? Math.atan2(-x, -z) : Math.atan2(-Math.cos(a), -Math.sin(a)), y);
   S.mode = 'walk';
 }
 
-function placeMe(x, z, facing) {
-  const [fx_, , fz] = world.findFree(x, z, 0.5, 1.8);
-  S.pos.set(fx_, 0, fz);
+function placeMe(x, z, facing, y = 0) {
+  const [fx_, fy, fz] = world.findFree(x, z, y, 0.3, 1.5);
+  S.pos.set(fx_, fy, fz);
   S.vel.set(0, 0, 0);
   S.facing = facing;
   S.yaw = facing + Math.PI;
@@ -373,12 +395,12 @@ function roundSpawn() {
   const me = meInfo();
   if (!me) return;
   if (me.role === 'hider' && me.alive) {
-    const sp = world.hiderSpawns[me.spawn % world.hiderSpawns.length];
-    placeMe(sp[0], sp[1], Math.atan2(-sp[0], -sp[1]));
+    const [x, z, y = 0] = world.hiderSpawns[me.spawn % world.hiderSpawns.length];
+    placeMe(x, z, Math.atan2(-x, -z), y);
     S.mode = 'walk';
   } else if (me.role === 'seeker' && me.alive) {
-    const sp = world.seekerSpawns[me.spawn % world.seekerSpawns.length];
-    placeMe(sp[0], sp[1], Math.atan2(sp[0], sp[1]));
+    const [x, z, y = 0, a = 0] = world.seekerSpawns[me.spawn % world.seekerSpawns.length];
+    placeMe(x, z, Math.atan2(Math.cos(a), Math.sin(a)), y); // face outwards
     S.mode = S.room.phase === 'hide' ? 'blind' : 'walk';
   } else {
     camera.position.set(0, 14, 22);
@@ -415,7 +437,7 @@ function enterPhase(phase, prev) {
       roundSpawn();
       ui.setLobbyOpen(false);
       sfx.start();
-      if (me?.role === 'hider') ui.banner(`Round ${S.room.round}: you're hiding!`, 'Find a spot, then press Paint to blend in.', 3800);
+      if (me?.role === 'hider') ui.banner(`Round ${S.room.round}: you're hiding!`, `${mapName(world.id)} · find a spot, then press Paint to blend in.`, 3800);
       else if (me?.role === 'spectator') ui.banner('Round in progress', "You'll join next round. Fly around and watch.", 3500);
       break;
     case 'seek':
@@ -559,7 +581,7 @@ const painter = new Painter({
   world,
   input,
   sfx,
-  others: () => [...S.players.values()].filter((P) => P.info.id !== S.me && P.av.root.visible).map((P) => P.av.body),
+  others: () => [...S.players.values()].filter((P) => P.info.id !== S.me && P.av.root.visible).flatMap((P) => P.av.meshes),
   onChange: schedulePaint,
   onTurn: (d) => { S.facing = normAngle(S.facing + d); },
   onClose: () => closePaint(),
@@ -655,7 +677,7 @@ function tryShoot(x, y) {
   raycaster.far = 45;
   const targets = world.pickables.slice();
   for (const P of S.players.values()) {
-    if (P.info.id !== S.me && P.info.role === 'hider' && P.info.alive && P.av.root.visible) targets.push(P.av.body);
+    if (P.info.id !== S.me && P.info.role === 'hider' && P.info.alive && P.av.root.visible) targets.push(...P.av.meshes);
   }
   const hit = raycaster.intersectObjects(targets, false)[0];
   const from = viewBlaster.localToWorld(new THREE.Vector3(0, 0.02, 0.4));
@@ -724,44 +746,48 @@ input.on('action', (a) => {
 // ---------------------------------------------------------------------------
 // Movement + collisions
 // ---------------------------------------------------------------------------
-function overlapsBox(c, x, y, z, hw, h) {
-  return x + hw > c.minX && x - hw < c.maxX && z + hw > c.minZ && z - hw < c.maxZ && y + h > c.minY + 0.001 && y < c.maxY - 0.001;
+function overlapsBox(c, x, y, z, ex, ez, h) {
+  return x + ex > c.minX && x - ex < c.maxX && z + ez > c.minZ && z - ez < c.maxZ && y + h > c.minY + 0.001 && y < c.maxY - 0.001;
 }
 
-function resolveAxis(axis, hw, h) {
+function resolveAxis(axis, ex, ez, h, vx, vz) {
   const STEP = 0.42;
   for (const c of world.colliders) {
-    if (!overlapsBox(c, S.pos.x, S.pos.y, S.pos.z, hw, h)) continue;
-    if (S.onGround && c.maxY - S.pos.y <= STEP && !world.overlaps(S.pos.x, c.maxY + 0.002, S.pos.z, hw, h)) {
+    if (!overlapsBox(c, S.pos.x, S.pos.y, S.pos.z, ex, ez, h)) continue;
+    if (S.onGround && c.maxY - S.pos.y <= STEP && !world.overlaps(S.pos.x, c.maxY + 0.002, S.pos.z, Math.max(ex, ez), h)) {
       S.pos.y = c.maxY;
       continue;
     }
     if (axis === 'x') {
-      const v = S.vel.x;
-      if (v > 0 || (v === 0 && S.pos.x < (c.minX + c.maxX) / 2)) S.pos.x = c.minX - hw - 0.001;
-      else S.pos.x = c.maxX + hw + 0.001;
+      if (vx > 0 || (vx === 0 && S.pos.x < (c.minX + c.maxX) / 2)) S.pos.x = c.minX - ex - 0.001;
+      else S.pos.x = c.maxX + ex + 0.001;
       S.vel.x = 0;
     } else {
-      const v = S.vel.z;
-      if (v > 0 || (v === 0 && S.pos.z < (c.minZ + c.maxZ) / 2)) S.pos.z = c.minZ - hw - 0.001;
-      else S.pos.z = c.maxZ + hw + 0.001;
+      if (vz > 0 || (vz === 0 && S.pos.z < (c.minZ + c.maxZ) / 2)) S.pos.z = c.minZ - ez - 0.001;
+      else S.pos.z = c.maxZ + ez + 0.001;
       S.vel.z = 0;
     }
   }
 }
 
 function moveAndCollide(dt) {
-  const hw = poseHalfWidth(S.pose);
+  const [ex, ez] = collisionExtents(S.pose, S.facing);
   const h = POSES[S.pose].h;
-  S.pos.x += S.vel.x * dt;
-  resolveAxis('x', hw, h);
-  S.pos.z += S.vel.z * dt;
-  resolveAxis('z', hw, h);
+  // Sub-steps keep the slim collision box from tunnelling through thin walls.
+  const vx = S.vel.x;
+  const vz = S.vel.z;
+  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(vx), Math.abs(vz)) * dt / 0.06));
+  for (let i = 0; i < steps; i++) {
+    S.pos.x += (vx * dt) / steps;
+    resolveAxis('x', ex, ez, h, vx, vz);
+    S.pos.z += (vz * dt) / steps;
+    resolveAxis('z', ex, ez, h, vx, vz);
+  }
   S.pos.y += S.vel.y * dt;
   const wasGround = S.onGround;
   S.onGround = false;
   for (const c of world.colliders) {
-    if (!overlapsBox(c, S.pos.x, S.pos.y, S.pos.z, hw, h)) continue;
+    if (!overlapsBox(c, S.pos.x, S.pos.y, S.pos.z, ex, ez, h)) continue;
     if (S.vel.y <= 0) {
       S.pos.y = c.maxY;
       S.onGround = true;
@@ -776,7 +802,7 @@ function moveAndCollide(dt) {
   // stay glued when walking off small ledges downward
   if (!S.onGround && wasGround && S.vel.y <= 0) {
     for (const c of world.colliders) {
-      if (overlapsBox(c, S.pos.x, S.pos.y - 0.3, S.pos.z, hw, 0.3) && S.pos.y - c.maxY < 0.3) {
+      if (overlapsBox(c, S.pos.x, S.pos.y - 0.3, S.pos.z, ex, ez, 0.3) && S.pos.y - c.maxY < 0.3) {
         S.pos.y = c.maxY;
         S.onGround = true;
         S.vel.y = 0;
@@ -784,9 +810,10 @@ function moveAndCollide(dt) {
       }
     }
   }
-  const b = world.bounds - hw;
-  S.pos.x = clamp(S.pos.x, -b, b);
-  S.pos.z = clamp(S.pos.z, -b, b);
+  const bx = world.bounds - ex;
+  const bz = world.boundsZ - ez;
+  S.pos.x = clamp(S.pos.x, -bx, bx);
+  S.pos.z = clamp(S.pos.z, -bz, bz);
 }
 
 function updateLocal(dt) {
@@ -821,12 +848,12 @@ function updateLocal(dt) {
   const cy = Math.cos(S.yaw);
   const wx = -sy * mv.y + cy * mv.x;
   const wz = -cy * mv.y - sy * mv.x;
-  const k = Math.min(1, (S.onGround ? 12 : 3) * dt);
+  const k = Math.min(1, (S.onGround ? 12 : 6) * dt);
   S.vel.x += (wx * speed - S.vel.x) * k;
   S.vel.z += (wz * speed - S.vel.z) * k;
   if (S.jumpQueued) {
     if (S.onGround && !frozen) {
-      S.vel.y = 7.8;
+      S.vel.y = JUMP_SPEED;
       S.onGround = false;
       sfx.jump();
     }
@@ -877,12 +904,12 @@ function updateCamera() {
     return;
   }
   if (firstPerson()) {
-    camera.position.set(S.pos.x, S.pos.y + 1.5, S.pos.z);
+    camera.position.set(S.pos.x, S.pos.y + 1.33, S.pos.z);
     camera.rotation.set(S.fpPitch, S.yaw, 0, 'YXZ');
     return;
   }
   const h = POSES[S.pose].h;
-  _t.set(S.pos.x, S.pos.y + Math.min(h, 1.66) * 0.8 + 0.35, S.pos.z);
+  _t.set(S.pos.x, S.pos.y + Math.min(h, 1.5) * 0.8 + 0.3, S.pos.z);
   _d.set(Math.sin(S.yaw) * Math.cos(S.pitch), Math.sin(S.pitch), Math.cos(S.yaw) * Math.cos(S.pitch));
   let dist = S.camDist;
   raycaster.set(_t, _d);
@@ -978,9 +1005,9 @@ function updateHud(now) {
     else if (!input.locked && !input.lockUnavailable) hint = 'Click to aim with the mouse';
     else if (input.lockUnavailable) hint = 'Click anything suspicious to splat it · drag to look';
     else hint = 'Click to splat · Q to sniff · Esc frees the mouse';
-  } else if (s.phase === 'hide' && myRole() === 'hider') hint = isTouch ? 'Find a spot, then tap 🎨 Paint' : 'Find a spot, then press E to paint · 1–6 to pose';
+  } else if (s.phase === 'hide' && myRole() === 'hider') hint = isTouch ? 'Find a spot, then tap 🎨 Paint' : 'Find a spot, press E to paint · 1–0 to pose · Space to climb';
   else if (seekNow && amHiderAlive()) hint = 'Stay still! Moving leaves drips · Taunt for points';
-  else if (s.phase === 'lobby') hint = isTouch ? 'Practise: tap 🎨 Paint to try camouflage' : 'Click to look around · WASD move · E paint · 1–6 poses';
+  else if (s.phase === 'lobby') hint = isTouch ? 'Practise: tap 🎨 Paint to try camouflage' : 'Click to look around · WASD move · Space jump · E paint · 1–0 poses';
   ui.hint(hint);
 }
 
@@ -1005,7 +1032,7 @@ function frame(now) {
     camera.lookAt(0, 1.5, 0);
   }
   fx.update(dt);
-  for (const P of S.players.values()) P.av.update(dt, t);
+  for (const [id, P] of S.players) P.av.update(dt, t, id === S.me ? S.moving && S.onGround : !!(P.tgt && P.tgt.mv));
   renderer.render(scene, camera);
   watchPerf(dt);
   requestAnimationFrame(frame);
@@ -1033,4 +1060,5 @@ if (urlRoom && store.sget('hs:room') === urlRoom) {
   ui.showHome(urlRoom.length === 4 ? urlRoom : null);
 }
 
-window.__hs = { S, world, camera, scene };
+// Debug handle for the browser console (world is a getter because maps rebuild it).
+window.__hs = { S, camera, scene, get world() { return world; } };

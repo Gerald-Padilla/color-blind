@@ -93,8 +93,8 @@ export class Input {
         if (e.code === 'Space') e.preventDefault();
         this.emit('action', map[e.code]);
       }
-      const m = /^Digit([1-6])$/.exec(e.code);
-      if (m) this.emit('action', `pose:${Number(m[1]) - 1}`);
+      const m = /^Digit([0-9])$/.exec(e.code);
+      if (m) this.emit('action', `pose:${m[1] === '0' ? 9 : Number(m[1]) - 1}`);
     });
     addEventListener('keyup', (e) => {
       this.keys.delete(e.code);

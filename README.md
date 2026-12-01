@@ -2,8 +2,19 @@
 
 A 3D paint-to-hide party game that runs in the browser. One person hosts, everyone else scans a QR code or opens a link, and they're in. Works on phones and computers.
 
-**Hiders** get a head start to find a spot, then paint their blob to blend into the scenery and strike a pose.
+**Hiders** get a head start (2 minutes by default) to find a spot, then paint their mannequin to blend into the scenery and strike a pose.
 **Seekers** are blindfolded until the hide timer runs out, then hunt the hiders by splatting anything suspicious.
+
+### Maps
+
+| Map | Floors | What's there |
+|---|---|---|
+| **Courtyard** | 1 | Outdoor plaza with a library, paint shop, garden, playground and market stalls |
+| **Art Gallery** | 2 | Double-height hall with a U-shaped mezzanine, two staircases, dozens of paintings and sculptures |
+| **Mansion** | 2 | Ten furnished rooms (living room, study, kitchen, dining, bedrooms, bathroom…) around a grand staircase |
+| **Supermarket** | 1 | Aisles of colourful products, fridges, produce, bakery and checkouts |
+
+The host picks the map in the lobby, or **Random each round**.
 
 ## Run it
 
@@ -56,16 +67,18 @@ The same steps work on other Node.js hosts that support WebSockets (Railway, Fly
 
 | | Hiders | Seekers |
 |---|---|---|
-| Hide phase | Find a spot, press **Paint**, colour your blob, pick a pose | Blindfolded at the fountain |
+| Hide phase | Find a spot, press **Paint**, colour your mannequin, pick a pose | Blindfolded at the start point |
 | Hunt phase | Move slowly (you leave paint drips!). **Taunt** for bonus points | Splat suspicious spots. Misses cost a 1.5 s reload. **Sniff** says if a hider is hot, warm or cold |
 
-**Painting tools:** Brush, Spray (speckles for grass/gravel), Fill, and **Pick**, which grabs the exact colour of anything you tap in the world. Use ◐− / ◐+ to darken or lighten a colour, and ⟲ ⟳ to turn your blob.
+**Painting tools:** Brush, Spray (speckles for grass/gravel), Fill, and **Pick**, which grabs the exact colour of anything you tap in the world. Use ◐− / ◐+ to darken or lighten a colour, and ⟲ ⟳ to turn yourself. Every body part (head, arms, hands, legs, feet) can be painted separately.
 
-**Poses:** Stand, Squat, Ball, Flat (lie down), Slim (flatten against a wall), Pole.
+**Poses:** Stand, Crouch, Kneel, Sit, Floor sit, Ball, Lie (on your back), Prone (face down), Star and Reach (arms up).
+
+**Hiding spots:** press against a wall and up to half your body sinks into it, so there's no tell-tale gap. Jump (about 2 m) to climb onto counters, crates, stalls and furniture, and take the stairs to the upper floors of the Gallery and Mansion.
 
 **Scoring:** Seekers get 100 per splat and +50 each if every hider is found. Hiders get 1 point per second survived during the hunt, +100 for surviving the round, and +15 per taunt.
 
-**Host settings:** hide time, hunt time, number of seekers (auto = 1 per 4 players), rounds, and an option where splatted hiders join the seekers. Seeker duty rotates so everyone gets a turn.
+**Host settings:** map, hide time (default 2 minutes), hunt time, number of seekers (auto = 1 per 4 players), rounds, and an option where splatted hiders join the seekers. Seeker duty rotates so everyone gets a turn.
 
 ### Controls
 
@@ -74,9 +87,9 @@ The same steps work on other Node.js hosts that support WebSockets (Railway, Fly
 | Move | WASD / arrows | Left joystick |
 | Look | Click to lock the mouse, then move it (or drag) | Drag the screen |
 | Jump | Space | ⤒ button |
-| Poses | 1–6 | Pose bar |
+| Poses | 1–9, 0 | Pose bar |
 | Paint | E | 🎨 button |
-| Turn blob | Z / X | ⟲ ⟳ in the paint panel |
+| Turn around | Z / X | ⟲ ⟳ in the paint panel |
 | Splat (seeker) | Click | Tap the spot, or 💥 for the crosshair |
 | Sniff (seeker) | Q | 👃 button |
 | Taunt (hider) | T | ♪ button |
@@ -91,8 +104,10 @@ server.js            rooms, round flow, scoring, join links and QR codes (Expres
 public/index.html    page layout: home, lobby, HUD, paint panel, overlays
 public/style.css     styling (desktop + phone)
 public/js/main.js    game loop, networking, movement, camera, splatting
-public/js/world.js   the map, built from code with colour-pickable textures
-public/js/avatar.js  the paintable blob character and poses
+public/js/world.js   building toolkit: lighting, materials, colliders, stairs, walls, map switching
+public/js/maps.js    the four maps
+public/js/props.js   furniture and decorations, including framed procedural paintings
+public/js/avatar.js  the paintable human mannequin, its poses and collision size
 public/js/painter.js paint mode: tools, colour picker, undo
 public/js/input.js   keyboard, mouse, joystick and touch look
 public/js/fx.js      splats, drips, bursts, taunt notes

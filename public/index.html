@@ -38,8 +38,8 @@
       <details class="how">
         <summary>How to play</summary>
         <ul>
-          <li><b>Hiders</b> get a head start. Find a spot, open <b>Paint</b>, and colour your blob to match the scenery. Use the <b>Pick</b> tool to grab exact colours from the world.</li>
-          <li>Strike a <b>pose</b>: squash into a ball, lie flat, slim against a wall or stand tall like a pole.</li>
+          <li><b>Hiders</b> get a head start. Find a spot, open <b>Paint</b>, and colour your mannequin to match the scenery. Use the <b>Pick</b> tool to grab exact colours from the world.</li>
+          <li>Strike a <b>pose</b> (10 to choose from): crouch, kneel, sit, curl into a ball, lie down, spread out like a star… Press up against a wall and half your body sinks into it.</li>
           <li><b>Seekers</b> are released after the hide timer. Splat anything suspicious. Misses cost you a reload.</li>
           <li>Moving during the hunt leaves paint drips. <b>Taunt</b> for bonus points, if you dare.</li>
         </ul>
@@ -68,11 +68,15 @@
 
     <div id="poseBar">
       <button data-action="pose:0" title="Stand (1)"><i>🧍</i><span>Stand</span></button>
-      <button data-action="pose:1" title="Squat (2)"><i>⬬</i><span>Squat</span></button>
-      <button data-action="pose:2" title="Ball (3)"><i>●</i><span>Ball</span></button>
-      <button data-action="pose:3" title="Flat (4)"><i>▬</i><span>Flat</span></button>
-      <button data-action="pose:4" title="Slim (5)"><i>▮</i><span>Slim</span></button>
-      <button data-action="pose:5" title="Pole (6)"><i>┃</i><span>Pole</span></button>
+      <button data-action="pose:1" title="Crouch (2)"><i>🦆</i><span>Crouch</span></button>
+      <button data-action="pose:2" title="Kneel (3)"><i>🧎</i><span>Kneel</span></button>
+      <button data-action="pose:3" title="Sit (4)"><i>🪑</i><span>Sit</span></button>
+      <button data-action="pose:4" title="Floor sit (5)"><i>🧘</i><span>Floor</span></button>
+      <button data-action="pose:5" title="Ball (6)"><i>⚪</i><span>Ball</span></button>
+      <button data-action="pose:6" title="Lie on back (7)"><i>🛌</i><span>Lie</span></button>
+      <button data-action="pose:7" title="Lie face down (8)"><i>🐊</i><span>Prone</span></button>
+      <button data-action="pose:8" title="Star (9)"><i>⭐</i><span>Star</span></button>
+      <button data-action="pose:9" title="Arms up (0)"><i>🙌</i><span>Reach</span></button>
     </div>
 
     <div id="actions">
@@ -133,6 +137,15 @@
     <div id="settingsBox">
       <h3 class="section">Settings</h3>
       <div class="settings">
+        <label class="wide">Map
+          <select id="setMap">
+            <option value="courtyard">Courtyard</option>
+            <option value="gallery">Art Gallery (2 floors)</option>
+            <option value="mansion">Mansion (2 floors)</option>
+            <option value="market">Supermarket</option>
+            <option value="random">Random each round</option>
+          </select>
+        </label>
         <label>Hide time
           <select id="setHide"><option value="30">30s</option><option value="45">45s</option><option value="60">60s</option><option value="90">90s</option><option value="120">2 min</option><option value="180">3 min</option></select>
         </label>
@@ -231,7 +244,7 @@
       <button id="mLeave" class="btn danger">Leave room</button>
       <div class="controls-help">
         <h3>Controls</h3>
-        <p class="desk-only"><b>WASD</b> move · <b>Mouse</b> look (click to lock) · <b>Space</b> jump · <b>1–6</b> poses · <b>E</b> paint · <b>Z/X</b> turn · <b>T</b> taunt · <b>Click</b> splat · <b>Q</b> sniff · <b>Tab</b> scores</p>
+        <p class="desk-only"><b>WASD</b> move · <b>Mouse</b> look (click to lock) · <b>Space</b> jump (high enough to climb onto furniture) · <b>1–9, 0</b> poses · <b>E</b> paint · <b>Z/X</b> turn · <b>T</b> taunt · <b>Click</b> splat · <b>Q</b> sniff · <b>Tab</b> scores</p>
         <p class="touch-only-block">Left thumb: move. Drag the screen to look. As a seeker, tap a spot to splat it.</p>
       </div>
     </div>

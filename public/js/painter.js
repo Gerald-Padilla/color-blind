@@ -1,8 +1,8 @@
-// Paint mode: orbit around your own blob and paint it.
+// Paint mode: orbit around your own character and paint it.
 import * as THREE from 'three';
 import { sampleHit } from './world.js';
 
-const SIZES = [3, 6, 11, 18];
+const SIZES = [5, 10, 18, 30];
 const PALETTE = ['#ffffff', '#d9d9d9', '#8c8c8c', '#3a3a3a', '#111111', '#e63946', '#f4a261', '#ffd166', '#8ac926', '#2a9d8f', '#219ebc', '#3d5a80', '#6a4c93', '#ff99c8', '#8d5524', '#c9a27e'];
 
 const $ = (id) => document.getElementById(id);
@@ -49,9 +49,7 @@ export class Painter {
     $('clearBtn').addEventListener('click', () => {
       if (!this.avatar) return;
       this.pushUndo();
-      this.avatar.fill('#f2f2f2');
-      this.avatar.drawEyes();
-      this.avatar.markDirty();
+      this.avatar.resetPaint();
       this.onChange();
     });
     this.setColor(this.color);
@@ -64,9 +62,9 @@ export class Painter {
     if (t === 'brush' || t === 'spray') this.lastPaintTool = t;
     document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
     const hints = {
-      brush: 'Drag on your blob to paint. Drag around it to turn the camera.',
+      brush: 'Drag on your body to paint. Drag around it to turn the camera.',
       spray: 'Spray speckles. Good for grass, gravel and leaves.',
-      fill: 'Tap your blob to paint it all one colour.',
+      fill: 'Tap your body to paint it all one colour.',
       pick: 'Tap anything in the world to grab its exact colour.',
     };
     $('paintHint').textContent = hints[t];
@@ -111,7 +109,7 @@ export class Painter {
     this.undoStack = [];
     this.orbit.yaw = facing; // look at the front of the blob
     this.orbit.pitch = avatar.pose === 3 ? 1.1 : 0.2;
-    this.orbit.dist = 3.0;
+    this.orbit.dist = 2.6;
     this.input.capture = this;
     $('paintPanel').classList.remove('hidden');
     document.body.classList.add('painting');
@@ -150,15 +148,15 @@ export class Painter {
 
   hitBody(x, y) {
     this.setRay(x, y);
-    return this.ray.intersectObject(this.avatar.body, false)[0] || null;
+    return this.ray.intersectObjects(this.avatar.meshes, false)[0] || null;
   }
 
   paintAt(x, y) {
     const hit = this.hitBody(x, y);
     if (!hit || !hit.uv) return false;
     const r = SIZES[this.size];
-    if (this.tool === 'spray') this.avatar.spray(hit.uv.x, hit.uv.y, r * 1.6, this.color);
-    else this.avatar.dab(hit.uv.x, hit.uv.y, r, this.color);
+    const spray = this.tool === 'spray';
+    this.avatar.dab(hit.object, hit.uv, spray ? r * 1.6 : r, this.color, spray);
     return true;
   }
 
