@@ -5,8 +5,19 @@
 import { TX, PAINTING_STYLES, rng } from './textures.js';
 
 const FACE_DIR = { '+z': [0, 1], '-z': [0, -1], '+x': [1, 0], '-x': [-1, 0] };
-// Placement frame at prop scale
-const at = (K, x, z, rot = 0, y = 0, k = 1) => K.at(x, z, rot, y, K.PS * k);
+// Placement frame at prop scale. "back" (distance from centre to the prop's
+// back face at real size) keeps wall furniture flush: the back face stays
+// where the map put it and the extra size grows out into the room.
+const at = (K, x, z, rot = 0, y = 0, k = 1, back = 0) => {
+  const kt = K.PS * k;
+  if (back) {
+    const th = (rot * Math.PI) / 2;
+    const shift = back * (kt - 1);
+    x += Math.round(Math.sin(th)) * shift;
+    z += Math.round(Math.cos(th)) * shift;
+  }
+  return K.at(x, z, rot, y, kt);
+};
 
 // Framed painting hung on a wall. (x, y, z) is the point on the wall surface.
 export function painting(K, x, y, z, w, h, facing, seed = 1, o = {}) {
@@ -86,7 +97,7 @@ export function chair(K, x, z, rot = 0, o = {}) {
 }
 
 export function bed(K, x, z, rot = 0, sheet = K.M.sheetBlue, o = {}) {
-  const P = at(K, x, z, rot, o.y || 0);
+  const P = at(K, x, z, rot, o.y || 0, 1, 1.12);
   const w = o.w || 1.6;
   const frame = o.frame || K.M.woodDark;
   P.box(0, 0, w, 0.32, 2.1, frame);
@@ -97,7 +108,7 @@ export function bed(K, x, z, rot = 0, sheet = K.M.sheetBlue, o = {}) {
 }
 
 export function wardrobe(K, x, z, rot = 0, mat = K.M.woodLight, o = {}) {
-  const P = at(K, x, z, rot, o.y || 0);
+  const P = at(K, x, z, rot, o.y || 0, 1, 0.3);
   const w = o.w || 1.3;
   P.box(0, 0, w, 2.05, 0.6, mat);
   P.box(0, 0.305, 0.02, 1.8, 0.01, K.col('#3b2a1e'), { y: 0.12, collide: false, cast: false });
@@ -105,14 +116,14 @@ export function wardrobe(K, x, z, rot = 0, mat = K.M.woodLight, o = {}) {
 }
 
 export function dresser(K, x, z, rot = 0, mat = K.M.woodDark, o = {}) {
-  const P = at(K, x, z, rot, o.y || 0);
+  const P = at(K, x, z, rot, o.y || 0, 1, 0.25);
   P.box(0, 0, 1.2, 0.85, 0.5, mat);
   for (let i = 0; i < 3; i++) P.box(0, 0.255, 1.05, 0.02, 0.01, K.col('#2b1d12'), { y: 0.25 + i * 0.25, collide: false, cast: false });
   if (o.lamp) lamp(K, x, z, { y: (o.y || 0) + 0.85 * K.PS, h: 0.45, small: true });
 }
 
 export function bookshelf(K, x, z, rot = 0, o = {}) {
-  const P = at(K, x, z, rot, o.y || 0);
+  const P = at(K, x, z, rot, o.y || 0, 1, 0.2);
   const w = o.w || 1.8;
   const h = o.h || 2.2;
   const wood = o.wood || K.M.woodDark;
@@ -139,7 +150,7 @@ export function rug(K, x, z, w, d, mat, o = {}) {
 }
 
 export function fireplace(K, x, z, rot = 0, o = {}) {
-  const P = at(K, x, z, rot, o.y || 0);
+  const P = at(K, x, z, rot, o.y || 0, 1, 0.25);
   P.box(0, 0, 2.2, 1.3, 0.5, K.M.brickFire);
   P.box(0, 0.26, 1.0, 0.75, 0.02, K.col('#1b1210'), { y: 0.05, collide: false, cast: false });
   P.box(0, 0.05, 2.5, 0.12, 0.65, K.M.marbleDark, { y: 1.3 });
@@ -148,7 +159,7 @@ export function fireplace(K, x, z, rot = 0, o = {}) {
 }
 
 export function tv(K, x, z, rot = 0, o = {}) {
-  const P = at(K, x, z, rot, o.y || 0);
+  const P = at(K, x, z, rot, o.y || 0, 1, 0.225);
   P.box(0, 0, 1.6, 0.5, 0.45, K.M.woodDark);
   P.box(0, -0.05, 1.3, 0.75, 0.06, K.col('#111111'), { y: 0.6 });
   P.panel(0, 0.975, -0.015, 1.2, 0.65, K.clampMat(TX.painting('sea', 99, 256, 144)), '+z');
@@ -156,7 +167,7 @@ export function tv(K, x, z, rot = 0, o = {}) {
 }
 
 export function counter(K, x, z, w, rot = 0, o = {}) {
-  const P = at(K, x, z, rot, o.y || 0);
+  const P = at(K, x, z, rot, o.y || 0, 1, o.free ? 0 : 0.31);
   const front = o.front || K.M.woodLight;
   P.box(0, 0, w, 0.88, 0.62, front);
   P.box(0, 0.02, w + 0.04, 0.05, 0.66, o.top || K.M.marble, { y: 0.88, collide: false });
@@ -171,7 +182,7 @@ export function counter(K, x, z, w, rot = 0, o = {}) {
 }
 
 export function fridge(K, x, z, rot = 0, o = {}) {
-  const P = at(K, x, z, rot, o.y || 0);
+  const P = at(K, x, z, rot, o.y || 0, 1, 0.36);
   P.box(0, 0, 0.85, 1.95, 0.72, o.mat || K.col('#e8ecef'));
   P.box(0.36, 0.37, 0.04, 0.6, 0.04, K.col('#9aa5ad'), { y: 1.1, collide: false });
   P.box(0, 0.362, 0.83, 0.01, 0.005, K.col('#9aa5ad'), { y: 1.3, collide: false, cast: false });
@@ -270,7 +281,7 @@ export function crates(K, x, z, n = 3, o = {}) {
 }
 
 export function toilet(K, x, z, rot = 0, o = {}) {
-  const P = at(K, x, z, rot, o.y || 0);
+  const P = at(K, x, z, rot, o.y || 0, 1, 0.34);
   const w = K.col('#f8f9fa');
   P.cyl(0, 0.05, 0.2, 0.17, 0.42, w);
   P.box(0, -0.25, 0.42, 0.45, 0.18, w, { y: 0.4 });
@@ -477,15 +488,101 @@ function hasFloor(W, x, z, y, foot) {
   return true;
 }
 
+// ---- everyday clutter (medium-sized, at prop scale) ----
+function boxStack(K, P, r) {
+  const n = 1 + Math.floor(r() * 3);
+  P.box(0, 0, 0.6, 0.6, 0.6, K.M.cardboard);
+  if (n > 1) P.box(0.62, 0.05, 0.55, 0.5, 0.55, K.M.cardboard);
+  if (n > 2) P.box(0.2, 0, 0.5, 0.45, 0.5, K.M.cardboard, { y: 0.6 });
+}
+function beanbag(K, P, r) {
+  P.sphere(0, 0.27, 0, 0.45, K.col(pick(r, ['#e63946', '#118ab2', '#ffb703', '#8338ec', '#2a9d8f'])), { scale: [1, 0.6, 1] });
+  P.collide(-0.4, 0, -0.4, 0.4, 0.5, 0.4);
+}
+function sideLamp(K, P, r) {
+  P.cyl(0, 0, 0.3, 0.3, 0.05, K.M.woodDark, { y: 0.5 });
+  P.cyl(0, 0, 0.04, 0.04, 0.5, K.M.woodDark, nocol);
+  P.cyl(0, 0, 0.22, 0.25, 0.04, K.M.woodDark, nocol);
+  P.cyl(0, 0, 0.12, 0.2, 0.26, K.col(pick(r, ['#f2d398', '#ffffff', '#ffc8dd'])), { y: 0.8, ...nocol });
+  P.cyl(0, 0, 0.02, 0.02, 0.25, K.col('#333333'), { y: 0.55, ...nocol });
+  P.collide(-0.3, 0, -0.3, 0.3, 0.55, 0.3);
+}
+function stool(K, P, r) {
+  const c = K.col(pick(r, ['#e63946', '#2a9d8f', '#3a3a3a', '#ffb703']));
+  P.cyl(0, 0, 0.22, 0.22, 0.07, c, { y: 0.6 });
+  for (const [a, b] of [[0.13, 0.13], [-0.13, 0.13], [0.13, -0.13], [-0.13, -0.13]]) P.cyl(a, b, 0.025, 0.025, 0.6, K.col('#555555'), nocol);
+  P.collide(-0.22, 0, -0.22, 0.22, 0.67, 0.22);
+}
+function basket(K, P, r) {
+  P.cyl(0, 0, 0.3, 0.25, 0.45, K.col('#c9a36b'));
+  P.sphere(-0.05, 0.47, 0.02, 0.18, K.col(pick(r, ['#ffffff', '#a2d2ff', '#ffafcc'])), { scale: [1.3, 0.6, 1] });
+  P.sphere(0.1, 0.5, -0.05, 0.13, K.col(pick(r, ['#ef476f', '#06d6a0', '#ffd166'])), { scale: [1.2, 0.6, 1] });
+}
+function barrel(K, P, r) {
+  P.cyl(0, 0, 0.33, 0.36, 0.9, K.col(pick(r, ['#f77f00', '#277da1', '#d62828', '#2d6a4f'])));
+  P.cyl(0, 0, 0.37, 0.37, 0.05, K.col('#444444'), { y: 0.25, ...nocol });
+  P.cyl(0, 0, 0.37, 0.37, 0.05, K.col('#444444'), { y: 0.65, ...nocol });
+}
+function trashCan(K, P) {
+  P.cyl(0, 0, 0.26, 0.22, 0.65, K.col('#8d99ae'));
+  P.cyl(0, 0, 0.28, 0.28, 0.05, K.col('#5c677d'), { y: 0.65, ...nocol });
+}
+function cushions(K, P, r) {
+  const cols = ['#ef476f', '#ffd166', '#06d6a0', '#118ab2', '#9b5de5', '#f4a261'];
+  for (let i = 0; i < 3; i++) P.box((r() - 0.5) * 0.1, (r() - 0.5) * 0.1, 0.6, 0.15, 0.6, K.col(pick(r, cols)), { y: i * 0.15 });
+}
+function tallPlant(K, P) {
+  P.cyl(0, 0, 0.26, 0.2, 0.45, K.col('#c1693c'));
+  P.cyl(0, 0, 0.03, 0.04, 1.1, K.M.bark, { y: 0.4, ...nocol });
+  P.sphere(0, 1.55, 0, 0.42, K.M.foliage, { scale: [1, 1.2, 1] });
+  P.sphere(0.2, 1.2, 0, 0.3, K.M.foliage);
+  P.collide(-0.35, 1.0, -0.35, 0.35, 2.0, 0.35);
+}
+function bucketMop(K, P, r) {
+  P.cyl(0, 0, 0.22, 0.18, 0.35, K.col(pick(r, ['#ffd60a', '#118ab2', '#e63946'])));
+  P.cyl(0.05, 0, 0.02, 0.02, 1.3, K.col('#b08968'), { y: 0.1, ...nocol });
+}
+function toyCar(K, P, r) {
+  const c = K.col(pick(r, ['#e63946', '#118ab2', '#ffd166', '#06d6a0', '#ff8fab']));
+  P.box(0, 0, 0.5, 0.22, 0.9, c, { y: 0.1 });
+  P.box(0, -0.05, 0.42, 0.18, 0.45, c, { y: 0.32 });
+  P.box(0, 0.15, 0.4, 0.14, 0.02, K.col('#a2d2ff'), { y: 0.34, collide: false, cast: false });
+  for (const [a, b] of [[0.27, 0.28], [-0.27, 0.28], [0.27, -0.28], [-0.27, -0.28]]) P.mesh(new K.THREE.CylinderGeometry(0.11, 0.11, 0.08, 12), K.col('#222222'), a, 0.11, b, { rz: Math.PI / 2 });
+}
+
+export const CLUTTER = [
+  { name: 'boxes', foot: 0.6, h: 1.05, build: boxStack },
+  { name: 'beanbag', foot: 0.45, h: 0.55, build: beanbag },
+  { name: 'side lamp', foot: 0.32, h: 1.1, build: sideLamp },
+  { name: 'stool', foot: 0.25, h: 0.7, build: stool },
+  { name: 'basket', foot: 0.32, h: 0.6, build: basket },
+  { name: 'barrel', foot: 0.38, h: 0.95, build: barrel },
+  { name: 'trash can', foot: 0.28, h: 0.7, build: trashCan },
+  { name: 'cushions', foot: 0.35, h: 0.45, build: cushions },
+  { name: 'tall plant', foot: 0.35, h: 2.0, build: tallPlant },
+  { name: 'bucket', foot: 0.25, h: 1.4, build: bucketMop },
+  { name: 'toy car', foot: 0.5, h: 0.45, build: toyCar },
+];
+
 // Drop random giant toys around the map, keeping walls, doorways, stairs and
 // spawn points clear. The layout changes with K.seed (new every round).
-export function scatterGiants(K, { count = 12, levels = [0], margin = 0.9, sizes = [1.4, 2.8] } = {}) {
+export function scatterGiants(K, opts = {}) {
+  return scatter(K, GIANTS, 7919, 'giants', { count: 12, levels: [0], margin: 0.9, sizes: [1.4, 2.8], ...opts });
+}
+
+// Everyday clutter, at furniture scale, shuffled every round too.
+export function scatterClutter(K, opts = {}) {
+  const ps = K.PS;
+  return scatter(K, CLUTTER, 104729, 'clutter', { count: 20, levels: [0], margin: 0.6, sizes: [ps * 0.85, ps * 1.2], ...opts });
+}
+
+function scatter(K, list, salt, key, { count, levels, margin, sizes }) {
   const W = K.W;
-  const r = rng(((K.seed >>> 0) % 2147483647) + 7919);
+  const r = rng(((K.seed >>> 0) % 2147483647) + salt);
   const spawns = [...W.hiderSpawns, ...W.seekerSpawns, ...W.lobbySpawns].map(([x, z, y = 0]) => [x, z, y]);
   let placed = 0;
   for (let t = 0; t < count * 80 && placed < count; t++) {
-    const g = GIANTS[Math.floor(r() * GIANTS.length)];
+    const g = list[Math.floor(r() * list.length)];
     const y = levels[Math.floor(r() * levels.length)];
     let s = sizes[0] + r() * (sizes[1] - sizes[0]);
     const foot = g.foot * s;
@@ -500,6 +597,6 @@ export function scatterGiants(K, { count = 12, levels = [0], margin = 0.9, sizes
     g.build(K, K.at(x, z, Math.floor(r() * 4), y, s), r, s);
     placed++;
   }
-  W.giants = (W.giants || 0) + placed;
+  W[key] = (W[key] || 0) + placed;
   return placed;
 }

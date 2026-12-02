@@ -14,7 +14,7 @@ A 3D paint-to-hide party game that runs in the browser. One person hosts, everyo
 | **Mansion** | 2 | Ten furnished rooms (living room, study, kitchen, dining, bedrooms, bathroom…) around a grand staircase |
 | **Supermarket** | 1 | Aisles of colourful products, fridges, produce, bakery and checkouts |
 
-The host taps a map card in the lobby (or **Random** for a different map each round); everyone else sees the host's pick. Maps are built "big world" style: furniture and props are oversized next to the players, so you can hide under tables, behind sofas and on top of counters. Every map is also scattered with giant toys (rubber ducks, robots, donuts, beach balls, toy blocks, traffic cones, mushrooms, teacups, pencils, dice, gift boxes, apples, soda cans, book stacks and teddy bears), and **they move to new random spots every round**, so seekers can't memorise the hiding places.
+The host taps a map card in the lobby (or **Random** for a different map each round); everyone else sees the host's pick. Maps are built "big world" style: furniture and props are oversized next to the players, so you can hide under tables, behind sofas and on top of counters. Every map is also scattered with giant toys (rubber ducks, robots, donuts, beach balls, toy blocks, traffic cones, mushrooms, teacups, pencils, dice, gift boxes, apples, soda cans, book stacks and teddy bears), plus everyday clutter (cardboard boxes, beanbags, barrels, stools, laundry baskets, toy cars, cushions, lamps, buckets and plants). **All of it moves to new random spots every round**, so seekers can't memorise the hiding places.
 
 ## Run it
 

@@ -70,7 +70,7 @@ function courtyard(K) {
   sphere(-11.8, 1.45, -13.5, 0.55, K.texMat(TX.camo(['#2f80c4', '#4caf50', '#8bc34a', '#2f80c4']), 1.2));
   P.lamp(K, -28.3, -28.3);
   for (const [x, z] of [[-11.5, -20], [-11.5, -21.8]]) cyl(x, z, 0.4, 0.4, 0.55, M.velvet);
-  P.gallery(K, [-28.5, -29.99], [-11.5, -29.99], 3.4, '+z', [[2.2, 1.5], [1.4, 1.8], [2.6, 1.6], [1.6, 1.2]], 11);
+  P.gallery(K, [-28.5, -29.99], [-11.5, -29.99], 3.4, '+z', [[1.6, 1.1], [1.0, 1.3], [1.8, 1.1], [1.2, 0.9]], 11);
   P.plant(K, -29, -14, { type: 'tall' });
 
   // ---- NE: paint shop ----
@@ -236,7 +236,8 @@ function courtyard(K) {
   W.hiderSpawns = [[-28.5, -21], [-20, -14.2], [-11.5, -25], [12, -28.6], [28.5, -21], [19.8, -14], [-28.6, 27.5], [-12, 22.5], [-19.5, 23.5], [28.5, 28.5], [11.5, 28.6], [18, 12.5], [-3, -27.5], [3, 27.5], [-27.5, -7.5], [27.5, 7.5]];
   W.seekerSpawns = ring(8, 4.2, 0, 0, 0, Math.PI / 8);
   W.lobbySpawns = ring(12, 9.2);
-  P.scatterGiants(K, { count: 40 });
+  P.scatterGiants(K, { count: 40, sizes: [1.8, 3.6] });
+  P.scatterClutter(K, { count: 35 });
 }
 
 // =============================================================================
@@ -279,16 +280,16 @@ function gallery(K) {
   for (const [x, z] of [[-14, -8], [14, -8], [-14, 6], [14, 6], [-5, -8], [5, -8]]) cyl(x, z, 0.32, 0.36, F2 - 0.3, M.marble);
 
   // Ground floor exhibits
-  K.wallX(-7, -3, 3, 0, 3.2, M.plasterRed, M.plasterRed, [], 0.3);
-  K.wallX(7, -3, 3, 0, 3.2, M.plasterNavy, M.plasterNavy, [], 0.3);
-  K.wallZ(9.5, -4, 4, 0, 3.2, M.plasterTeal, M.plasterTeal, [], 0.3);
-  P.painting(K, -6.85, 1.7, 0, 2.2, 1.5, '+x', 31);
-  P.painting(K, -7.15, 1.7, 0, 1.6, 2.0, '-x', 32);
-  P.painting(K, 7.15, 1.7, 0, 2.2, 1.5, '+x', 33);
-  P.painting(K, 6.85, 1.7, 0, 1.6, 2.0, '-x', 34);
-  P.painting(K, -1.6, 1.7, 9.65, 1.8, 1.3, '+z', 35);
-  P.painting(K, 1.6, 1.7, 9.65, 1.8, 1.3, '+z', 36);
-  P.painting(K, 0, 1.7, 9.35, 3.2, 1.8, '-z', 37);
+  K.wallX(-7, -3, 3, 0, 4.2, M.plasterRed, M.plasterRed, [], 0.3);
+  K.wallX(7, -3, 3, 0, 4.2, M.plasterNavy, M.plasterNavy, [], 0.3);
+  K.wallZ(9.5, -4, 4, 0, 4.2, M.plasterTeal, M.plasterTeal, [], 0.3);
+  P.painting(K, -6.85, 2.1, 0, 1.6, 1.1, '+x', 31);
+  P.painting(K, -7.15, 2.1, 0, 1.2, 1.5, '-x', 32);
+  P.painting(K, 7.15, 2.1, 0, 1.6, 1.1, '+x', 33);
+  P.painting(K, 6.85, 2.1, 0, 1.2, 1.5, '-x', 34);
+  P.painting(K, -1.9, 2.1, 9.65, 1.3, 1.0, '+z', 35);
+  P.painting(K, 1.9, 2.1, 9.65, 1.3, 1.0, '+z', 36);
+  P.painting(K, 0, 2.1, 9.35, 2.6, 1.5, '-z', 37);
   P.pedestal(K, -3, -4.5, { kind: 'knot', color: '#e07a5f' });
   P.pedestal(K, 3, -4.5, { kind: 'ring', color: '#3d5a80' });
   P.pedestal(K, -11, 2, { kind: 'stack', color: '#81b29a', color2: '#f2cc8f' });
@@ -300,7 +301,7 @@ function gallery(K) {
   P.bench(K, -3.6, 2, 1, M.leather, { w: 2.2 });
   P.bench(K, 3.6, 2, 1, M.leather, { w: 2.2 });
   P.counter(K, 0, 12.8, 3.4, 2, { front: M.woodDark, top: M.marbleDark });
-  P.painting(K, 0, 5.6, Z - 0.01, 12, 3.2, '-z', 38, { style: 'landscape', border: 0.15 });
+  P.painting(K, 0, 5.6, Z - 0.01, 10, 3, '-z', 38, { style: 'landscape', border: 0.15 });
   P.gallery(K, [-X + 0.01, -7], [-X + 0.01, 5], 1.75, '+x', [[1.4, 1.0], [1.8, 1.2], [1.4, 1.0]], 40);
   P.gallery(K, [X - 0.01, -7], [X - 0.01, 5], 1.75, '-x', [[1.4, 1.0], [1.8, 1.2], [1.4, 1.0]], 44);
   P.gallery(K, [-17, -Z + 0.01], [17, -Z + 0.01], 1.75, '+z', [[1.6, 1.1], [1.2, 1.5], [2.0, 1.2], [1.2, 1.5], [1.6, 1.1]], 48);
@@ -330,7 +331,8 @@ function gallery(K) {
   W.hiderSpawns = [[-17, -4], [17, -4], [-10, 10], [10, 10], [-5, 12.6], [5, 12.6], [-9, -6.5], [9, -6.5], [-17, -12, F2], [17, -12, F2], [-8, -12.6, F2], [8, -12.6, F2], [-17, 1.5, F2], [17, 1.5, F2], [3, -12.4, F2], [-12, 8]];
   W.seekerSpawns = ring(8, 2.0);
   W.lobbySpawns = ring(10, 4.6, 0, 0, 0, 0.3);
-  P.scatterGiants(K, { count: 22, levels: [0, 0, F2] });
+  P.scatterGiants(K, { count: 22, levels: [0, 0, F2], sizes: [1.75, 3.5] });
+  P.scatterClutter(K, { count: 18, levels: [0, 0, F2] });
 }
 
 // =============================================================================
@@ -422,13 +424,13 @@ function mansion(K) {
 
   // ---- Living room ----
   P.fireplace(K, -15.5, -6, 1);
-  P.painting(K, -16, 2.75, -6, 1.4, 0.9, '+x', 101);
+  P.painting(K, -16, 3.05, -6, 1.0, 0.6, '+x', 101);
   P.sofa(K, -11.2, -6, 3, M.fabricBlue);
   P.table(K, -13.2, -6, 1.1, 0.7, 1, { h: 0.45 });
   P.armchair(K, -13, -9.6, 0, M.velvet);
   P.armchair(K, -13, -2.4, 2, M.velvet);
   P.rug(K, -12.8, -6, 4.2, 5.2, M.rug);
-  P.bookshelf(K, -8, -11.8, 0);
+  P.bookshelf(K, -8, -11.8, 0, { h: 1.95 });
   P.lamp(K, -15.2, -10.9);
   P.plant(K, -5, -11, { type: 'tall' });
   P.plant(K, -15.1, -1.1);
@@ -438,7 +440,7 @@ function mansion(K) {
   // ---- Study ----
   P.table(K, -9, 9.8, 1.8, 0.85, 2, { h: 0.78 });
   P.chair(K, -9, 10.8, 2);
-  for (const z of [3, 6.2, 9.4]) P.bookshelf(K, -15.8 + 0.0, z, 1, { w: 2.6 });
+  for (const z of [2.4, 5.7, 9.0]) P.bookshelf(K, -15.8, z, 1, { w: 1.75, h: 1.95 });
   box(-7.2, 3.4, 1.6, 1.0, 1.3, col('#111111'));
   box(-7.2, 3.4, 1.4, 0.03, 0.4, M.sheetWhite, { y: 1.0, collide: false, cast: false });
   P.bench(K, -7.2, 4.5, 0, col('#111111'), { w: 1.0 });
@@ -541,13 +543,14 @@ function mansion(K) {
   P.painting(K, 4.86, F2 + 1.8, 8, 1.0, 1.3, '-x', 116);
   P.pedestal(K, 3.6, -7, { y: F2, kind: 'vase', color: '#e76f51' });
   P.plant(K, 4.2, -11.2, { y: F2, type: 'tall' });
-  P.bookshelf(K, -3.66, 8.5, 1, { y: F2, w: 1.6 });
+  P.bookshelf(K, -3.66, 8.5, 1, { y: F2, w: 1.6, h: 1.85 });
   P.rug(K, 0.5, -6, 2.4, 7, M.carpetBlue, { y: F2 });
 
   W.hiderSpawns = [[-14, -10.5], [-6, -1.5], [-15, 1.2], [-6, 11], [-3.2, -11], [6.2, -1.2], [15, -4], [6.2, 11], [15, 11], [-15, -11, F2], [-5.5, -1.2, F2], [-15, 11, F2], [-5.5, 1.3, F2], [6.2, -11, F2], [15, 1, F2], [6.2, 11, F2]];
   W.seekerSpawns = ring(8, 1.5, 0.5, -5);
   W.lobbySpawns = ring(10, 2.8, 0.5, -5, 0, 0.3);
-  P.scatterGiants(K, { count: 20, levels: [0, F2], margin: 0.8, sizes: [1.3, 2.4] });
+  P.scatterGiants(K, { count: 20, levels: [0, F2], margin: 0.8, sizes: [1.6, 2.95] });
+  P.scatterClutter(K, { count: 26, levels: [0, F2] });
 }
 
 // =============================================================================
@@ -681,7 +684,8 @@ function market(K) {
   W.hiderSpawns = [[-9, -7], [-3, -3], [3, 2], [9, -6], [-15, -9], [-15, 9], [15, -12.5], [9, -13.4], [-9, -13.4], [17, 9], [-3, 7.2], [3, -9.5], [-17, -13.6], [-9, 3.8], [15, 1], [9, 6.8]];
   W.seekerSpawns = ring(8, 1.6, 6, 11.8);
   W.lobbySpawns = ring(10, 3, 6, 11.8, 0, 0.3);
-  P.scatterGiants(K, { count: 16 });
+  P.scatterGiants(K, { count: 16, sizes: [1.75, 3.5] });
+  P.scatterClutter(K, { count: 18 });
 }
 
 export const MAPS = { courtyard, gallery, mansion, market };

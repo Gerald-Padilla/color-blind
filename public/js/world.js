@@ -56,9 +56,10 @@ const FACING_ORDER = ['+z', '+x', '-z', '-x'];
 
 // Maps are built at real-world size, then scaled up so furniture and props
 // feel oversized next to the players (a "big world" look, not realistic).
-const MAP_SCALE = { courtyard: 1.3, gallery: 1.5, mansion: 1.6, market: 1.5 };
-// Extra size for furniture and props on top of the map scale (rooms stay the same).
-const PROP_SCALE = 1.4;
+const MAP_SCALE = { courtyard: 1.0, gallery: 1.2, mansion: 1.3, market: 1.2 };
+// Extra size for furniture and props on top of the map scale, so rooms feel
+// cramped with cover (bigger than the room scale = less open floor).
+const PROP_SCALE = { courtyard: 1.8, gallery: 1.75, mansion: 1.72, market: 1.75 };
 
 // Merge every static mesh into one mesh per material (and shadow setting):
 // hundreds of draw calls become a few dozen. Multi-material boxes are split
@@ -519,7 +520,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
   };
 
   // PS: furniture/decor is built bigger than real life so rooms feel full of cover.
-  const K = { THREE, W, M, TX, rng, lowSpec, seed, PS: PROP_SCALE, root: geo, sky, texMat, clampMat, col, signMat, add, collide, box, cyl, sphere, plane, disc, panel, at, stairs, railing, wallX, wallZ, ibox, icyl, iball };
+  const K = { THREE, W, M, TX, rng, lowSpec, seed, PS: PROP_SCALE[map] || 1.6, root: geo, sky, texMat, clampMat, col, signMat, add, collide, box, cyl, sphere, plane, disc, panel, at, stairs, railing, wallX, wallZ, ibox, icyl, iball };
   MAPS[map](K);
   flushInstances();
 
