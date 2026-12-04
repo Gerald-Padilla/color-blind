@@ -74,7 +74,7 @@ The same steps work on other Node.js hosts that support WebSockets (Railway, Fly
 
 **Poses:** Stand, Crouch, Kneel, Sit, Floor sit, Ball, Lie (on your back), Prone (face down), Star and Reach (arms up).
 
-**Hiding spots:** press against a wall and up to half your body sinks into it, so there's no tell-tale gap. Jump (about 2 m) to climb onto counters, crates, stalls and furniture, and take the stairs to the upper floors of the Gallery and Mansion.
+**Hiding spots:** press against a wall and up to half your body sinks into it, so there's no tell-tale gap. If a pose or turn doesn't fit where you are (standing up under a table, lying across a narrow gap), you're nudged a little or it's refused, rather than popped somewhere else. Jump (about 2 m) to climb onto counters, crates, stalls and furniture, and take the stairs to the upper floors of the Gallery and Mansion.
 
 **Scoring:** Seekers get 100 per splat and +50 each if every hider is found. Hiders get 1 point per second survived during the hunt, +100 for surviving the round, and +15 per taunt.
 

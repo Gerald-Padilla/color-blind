@@ -133,6 +133,7 @@ const S = {
   fpPitch: 0,
   facing: 0,
   camDist: 4.4,
+  camCur: 4.4,
   pose: 0,
   onGround: true,
   moving: false,
@@ -601,7 +602,7 @@ const painter = new Painter({
   sfx,
   others: () => [...S.players.values()].filter((P) => P.info.id !== S.me && P.av.root.visible).flatMap((P) => P.av.meshes),
   onChange: schedulePaint,
-  onTurn: (d) => { S.facing = normAngle(S.facing + d); },
+  onTurn: (d) => turnTo(S.facing + d, true),
   onClose: () => closePaint(),
   toast: (m) => ui.toast(m),
 });
@@ -653,8 +654,17 @@ function sendPaintNow() {
 function setPose(i) {
   if (amSeeker() || S.mode === 'spectate' || S.mode === 'blind' || !S.room) return;
   if (S.pose === i) return;
-  S.pose = i;
+  if (!tryFit(i, S.facing)) {
+    ui.toast('Not enough room for that pose here');
+    return;
+  }
   sfx.pose();
+}
+
+// Turn in place, unless the new direction doesn't fit here (e.g. lying down in a narrow gap).
+function turnTo(f, tell = false) {
+  if (tryFit(S.pose, normAngle(f))) return;
+  if (tell) ui.toast('Not enough room to turn here');
 }
 
 function taunt() {
@@ -749,7 +759,7 @@ input.on('action', (a) => {
       break;
     case 'turnL':
     case 'turnR':
-      if (!firstPerson()) S.facing = normAngle(S.facing + (a === 'turnL' ? 1 : -1) * (Math.PI / 8));
+      if (!firstPerson()) turnTo(S.facing + (a === 'turnL' ? 1 : -1) * (Math.PI / 8), true);
       break;
     case 'menu':
       ui.setMenu(!ui.menuOpen);
@@ -769,22 +779,109 @@ function overlapsBox(c, x, y, z, ex, ez, h) {
   return x + ex > c.minX && x - ex < c.maxX && z + ez > c.minZ && z - ez < c.maxZ && y + h > c.minY + 0.001 && y < c.maxY - 0.001;
 }
 
-function resolveAxis(axis, ex, ez, h, vx, vz) {
-  const STEP = 0.55; // scaled-up stair steps are up to ~0.48 m
+const STEP = 0.55; // scaled-up stair steps are up to ~0.48 m
+const MAX_PUSH = 0.6; // never shove the player further than this to get them out of something
+
+function boxBlocked(x, y, z, ex, ez, h, skip) {
+  for (const c of world.colliders) if (c !== skip && overlapsBox(c, x, y, z, ex, ez, h)) return true;
+  return false;
+}
+
+// Shortest sideways way out of collider c, preferring an exit that isn't blocked by something else.
+// Returns [dx, dz], or null when the way out is too far (then the player is left to walk out on their own).
+function escapeFrom(c, ex, ez, h) {
+  const { x, y, z } = S.pos;
+  const opts = [
+    [c.minX - ex - 0.002 - x, 0],
+    [c.maxX + ex + 0.002 - x, 0],
+    [0, c.minZ - ez - 0.002 - z],
+    [0, c.maxZ + ez + 0.002 - z],
+  ].sort((a, b) => Math.abs(a[0] + a[1]) - Math.abs(b[0] + b[1]));
+  if (Math.abs(opts[0][0] + opts[0][1]) > MAX_PUSH) return null;
+  for (const o of opts) {
+    if (Math.abs(o[0] + o[1]) > MAX_PUSH) break;
+    if (!boxBlocked(x + o[0], y, z + o[1], ex, ez, h, c)) return o;
+  }
+  return opts[0];
+}
+
+// Nearby spots to try when a new pose or direction doesn't fit where the player stands, closest first.
+const NUDGES = [[0, 0]];
+for (let r = 0.05; r <= MAX_PUSH + 1e-6; r += 0.05) {
+  for (let k = 0; k < 16; k++) NUDGES.push([Math.cos((k / 16) * Math.PI * 2) * r, Math.sin((k / 16) * Math.PI * 2) * r]);
+}
+
+// Offset that makes room for `pose` facing `facing` (at most MAX_PUSH away), or null if there's none.
+// Things the player is already partly inside, and low things they can step onto, don't count.
+function fitOffset(pose, facing) {
+  const [ex, ez] = collisionExtents(pose, facing);
+  const h = POSES[pose].h;
+  const [ox, oz] = collisionExtents(S.pose, S.facing);
+  const oh = POSES[S.pose].h;
+  const { x, y, z } = S.pos;
+  const near = world.colliders.filter((c) => c.maxY - y > STEP && overlapsBox(c, x, y, z, ex + MAX_PUSH, ez + MAX_PUSH, h) && !overlapsBox(c, x, y, z, ox, oz, oh));
+  if (!near.length) return NUDGES[0];
+  const bx = world.bounds - ex;
+  const bz = world.boundsZ - ez;
+  for (const o of NUDGES) {
+    const nx = x + o[0];
+    const nz = z + o[1];
+    if (Math.abs(nx) > bx || Math.abs(nz) > bz) continue;
+    if (!near.some((c) => overlapsBox(c, nx, y, nz, ex, ez, h))) return o;
+  }
+  return null;
+}
+
+// Switch to a pose/direction, nudging the player a little if needed. False if it doesn't fit here.
+function tryFit(pose, facing) {
+  if (pose === S.pose && facing === S.facing) return true;
+  const o = fitOffset(pose, facing);
+  if (!o) return false;
+  S.pos.x += o[0];
+  S.pos.z += o[1];
+  S.pose = pose;
+  S.facing = facing;
+  return true;
+}
+
+function canStepOnto(c, ex, ez, h) {
+  return S.onGround && c.maxY - S.pos.y <= STEP && !world.overlaps(S.pos.x, c.maxY + 0.002, S.pos.z, Math.max(ex, ez), h);
+}
+
+const depthX = (c, x, ex) => Math.min(x + ex - c.minX, c.maxX - (x - ex));
+const depthZ = (c, z, ez) => Math.min(z + ez - c.minZ, c.maxZ - (z - ez));
+
+// prev is the player's x (or z) before this sub-step's move along `axis`.
+function resolveAxis(axis, ex, ez, h, prev) {
   for (const c of world.colliders) {
     if (!overlapsBox(c, S.pos.x, S.pos.y, S.pos.z, ex, ez, h)) continue;
-    if (S.onGround && c.maxY - S.pos.y <= STEP && !world.overlaps(S.pos.x, c.maxY + 0.002, S.pos.z, Math.max(ex, ez), h)) {
+    if (canStepOnto(c, ex, ez, h)) {
       S.pos.y = c.maxY;
       continue;
     }
-    if (axis === 'x') {
-      if (vx > 0 || (vx === 0 && S.pos.x < (c.minX + c.maxX) / 2)) S.pos.x = c.minX - ex - 0.001;
-      else S.pos.x = c.maxX + ex + 0.001;
-      S.vel.x = 0;
-    } else {
-      if (vz > 0 || (vz === 0 && S.pos.z < (c.minZ + c.maxZ) / 2)) S.pos.z = c.minZ - ez - 0.001;
-      else S.pos.z = c.maxZ + ez + 0.001;
-      S.vel.z = 0;
+    const x = axis === 'x' ? prev : S.pos.x;
+    const z = axis === 'z' ? prev : S.pos.z;
+    if (!overlapsBox(c, x, S.pos.y, z, ex, ez, h)) {
+      // This step walked into it: stop at the face we hit.
+      if (axis === 'x') {
+        S.pos.x = S.pos.x > prev ? c.minX - ex - 0.001 : c.maxX + ex + 0.001;
+        S.vel.x = 0;
+      } else {
+        S.pos.z = S.pos.z > prev ? c.minZ - ez - 0.001 : c.maxZ + ez + 0.001;
+        S.vel.z = 0;
+      }
+      continue;
+    }
+    // Already partly inside it: never let this step go deeper (that's how you'd end up through a
+    // wall), then take the shortest way out instead of being pushed along the axis to the far end
+    // of a long wall or table.
+    if (axis === 'x' ? depthX(c, S.pos.x, ex) > depthX(c, prev, ex) : depthZ(c, S.pos.z, ez) > depthZ(c, prev, ez)) {
+      if (axis === 'x') { S.pos.x = prev; S.vel.x = 0; } else { S.pos.z = prev; S.vel.z = 0; }
+    }
+    const o = escapeFrom(c, ex, ez, h);
+    if (o) {
+      S.pos.x += o[0];
+      S.pos.z += o[1];
     }
   }
 }
@@ -797,36 +894,45 @@ function moveAndCollide(dt) {
   const vz = S.vel.z;
   const steps = Math.max(1, Math.ceil(Math.max(Math.abs(vx), Math.abs(vz)) * dt / 0.06));
   for (let i = 0; i < steps; i++) {
+    let prev = S.pos.x;
     S.pos.x += (vx * dt) / steps;
-    resolveAxis('x', ex, ez, h, vx, vz);
+    resolveAxis('x', ex, ez, h, prev);
+    prev = S.pos.z;
     S.pos.z += (vz * dt) / steps;
-    resolveAxis('z', ex, ez, h, vx, vz);
+    resolveAxis('z', ex, ez, h, prev);
   }
+  const prevY = S.pos.y;
   S.pos.y += S.vel.y * dt;
   const wasGround = S.onGround;
   S.onGround = false;
   for (const c of world.colliders) {
     if (!overlapsBox(c, S.pos.x, S.pos.y, S.pos.z, ex, ez, h)) continue;
-    if (S.vel.y <= 0) {
+    // Land only on tops we came down onto, bump only on undersides we rose into. Anything else is
+    // something we're already partly inside, and snapping onto its top is what teleported players.
+    if (S.vel.y <= 0 && prevY >= c.maxY - 0.02) {
       S.pos.y = c.maxY;
       S.onGround = true;
-    } else S.pos.y = c.minY - h;
-    S.vel.y = 0;
+      S.vel.y = 0;
+    } else if (S.vel.y > 0 && prevY + h <= c.minY + 0.02) {
+      S.pos.y = c.minY - h;
+      S.vel.y = 0;
+    }
   }
   if (S.pos.y <= 0) {
     S.pos.y = 0;
     S.vel.y = 0;
     S.onGround = true;
   }
-  // stay glued when walking off small ledges downward
+  // stay glued when walking off small ledges downward (onto the highest surface just below)
   if (!S.onGround && wasGround && S.vel.y <= 0) {
+    let top = -1;
     for (const c of world.colliders) {
-      if (overlapsBox(c, S.pos.x, S.pos.y - 0.55, S.pos.z, ex, ez, 0.55) && S.pos.y - c.maxY < 0.55) {
-        S.pos.y = c.maxY;
-        S.onGround = true;
-        S.vel.y = 0;
-        break;
-      }
+      if (c.maxY > top && c.maxY <= S.pos.y + 0.001 && S.pos.y - c.maxY < STEP && overlapsBox(c, S.pos.x, S.pos.y - STEP, S.pos.z, ex, ez, STEP)) top = c.maxY;
+    }
+    if (top >= 0) {
+      S.pos.y = top;
+      S.onGround = true;
+      S.vel.y = 0;
     }
   }
   const bx = world.bounds - ex;
@@ -883,7 +989,7 @@ function updateLocal(dt) {
   moveAndCollide(dt);
   S.moving = Math.hypot(S.vel.x, S.vel.z) > 0.6;
   if (firstPerson()) S.facing = S.yaw + Math.PI;
-  else if (Math.hypot(wx, wz) > 0.1) S.facing = lerpAngle(S.facing, Math.atan2(wx, wz), Math.min(1, dt * 12));
+  else if (Math.hypot(wx, wz) > 0.1) turnTo(lerpAngle(S.facing, Math.atan2(wx, wz), Math.min(1, dt * 12)));
   P.av.root.position.copy(S.pos);
   P.av.root.rotation.y = S.facing;
   P.av.setPose(S.pose);
@@ -917,7 +1023,7 @@ function flyCam(dt) {
 
 const _t = new THREE.Vector3();
 const _d = new THREE.Vector3();
-function updateCamera() {
+function updateCamera(dt) {
   if (S.mode === 'paint') return;
   if (S.mode === 'spectate') {
     camera.position.copy(S.specPos);
@@ -935,7 +1041,10 @@ function updateCamera() {
   let dist = S.camDist;
   const hit = world.rayHit(_t, _d, dist + 0.3); // collider boxes: much cheaper than mesh raycasts
   if (hit !== null) dist = Math.max(0.5, hit - 0.25);
-  camera.position.copy(_t).addScaledVector(_d, dist);
+  // Pull in at once (never look through walls) but ease back out, so brushing past a prop
+  // doesn't make the camera jump back and forth.
+  S.camCur = dist < S.camCur ? dist : S.camCur + (dist - S.camCur) * Math.min(1, dt * 6);
+  camera.position.copy(_t).addScaledVector(_d, S.camCur);
   if (camera.position.y < 0.15) camera.position.y = 0.15;
   camera.lookAt(_t);
 }
@@ -1043,7 +1152,7 @@ function frame(now) {
     updateLocal(dt);
     updateRemotes(dt);
     refreshVisibilityCheap();
-    updateCamera();
+    updateCamera(dt);
     sendState(now);
     updateHud(now);
   } else {
