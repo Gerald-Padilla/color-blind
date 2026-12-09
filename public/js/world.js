@@ -4,13 +4,21 @@
 // which keeps colour-matching your body to the scenery fair.
 import * as THREE from 'three';
 import { TX, toTexture, sampleTexture, rng } from './textures.js';
-import { MAPS } from './maps.js';
+import { MAPS as COLOR_MAPS } from './maps.js';
+import { PROP_MAPS } from './propmaps.js';
+import { THINGS, buildThing, parseKey, turnedBox } from './things.js';
 
+const MAPS = { ...COLOR_MAPS, ...PROP_MAPS };
+
+// game: which mode the map belongs to (Color Blind or Prop Blind).
 export const MAP_LIST = [
-  { id: 'courtyard', name: 'Courtyard' },
-  { id: 'gallery', name: 'Art Gallery', floors: 2 },
-  { id: 'mansion', name: 'Mansion', floors: 2 },
-  { id: 'market', name: 'Supermarket' },
+  { id: 'courtyard', name: 'Courtyard', game: 'color' },
+  { id: 'gallery', name: 'Art Gallery', floors: 2, game: 'color' },
+  { id: 'mansion', name: 'Mansion', floors: 2, game: 'color' },
+  { id: 'market', name: 'Supermarket', game: 'color' },
+  { id: 'house', name: 'Family House', game: 'prop' },
+  { id: 'office', name: 'Office', game: 'prop' },
+  { id: 'diner', name: 'Roadside Diner', game: 'prop' },
 ];
 export const mapName = (id) => (MAP_LIST.find((m) => m.id === id) || MAP_LIST[0]).name;
 
@@ -56,10 +64,11 @@ const FACING_ORDER = ['+z', '+x', '-z', '-x'];
 
 // Maps are built at real-world size, then scaled up so furniture and props
 // feel oversized next to the players (a "big world" look, not realistic).
-const MAP_SCALE = { courtyard: 1.0, gallery: 1.2, mansion: 1.3, market: 1.2 };
+// Prop Blind maps stay at real-life size: players turn into the things in them.
+const MAP_SCALE = { courtyard: 1.0, gallery: 1.2, mansion: 1.3, market: 1.2, house: 1, office: 1, diner: 1 };
 // Extra size for furniture and props on top of the map scale, so rooms feel
 // cramped with cover (bigger than the room scale = less open floor).
-const PROP_SCALE = { courtyard: 1.8, gallery: 1.75, mansion: 1.72, market: 1.75 };
+const PROP_SCALE = { courtyard: 1.8, gallery: 1.75, mansion: 1.72, market: 1.75, house: 1, office: 1, diner: 1 };
 
 // Merge every static mesh into one mesh per material (and shadow setting):
 // hundreds of draw calls become a few dozen. Multi-material boxes are split
@@ -137,6 +146,8 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
     hiderSpawns: [],
     seekerSpawns: [],
     lobbySpawns: [],
+    things: [], // Prop Blind: every thing a hider can turn into, with its box
+    surfaces: [], // table and counter tops that small things can be scattered on
     bounds: 29.55,
     boundsZ: 29.55,
   };
@@ -282,6 +293,20 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
     canBlue: () => texMat(TX.stripes(['#1d4ed8', '#1d4ed8', '#e0f2fe'], { size: 96, angle: Math.PI / 2 }), 1.2),
     canGreen: () => texMat(TX.stripes(['#2d6a4f', '#2d6a4f', '#ffd166'], { size: 96, angle: Math.PI / 2 }), 1.2),
     steel: () => texMat(TX.speckle('#c8ccd0', ['#b9bec3', '#d6d9dc'], { count: 300, seed: 83 }), 1),
+    // real-life finishes for the Prop Blind maps
+    asphalt: () => texMat(TX.speckle('#45474c', ['#3b3d42', '#505258', '#34363a'], { count: 900, seed: 120 }), 2),
+    concrete: () => texMat(TX.speckle('#bcb8b0', ['#aeaaa2', '#c8c5bd', '#a39f97'], { count: 600, seed: 121 }), 2),
+    laminate: () => texMat(TX.planks(['#b48a5e', '#a97f53', '#bf956a'], { seed: 122, n: 8 }), 1.6),
+    oak: () => texMat(TX.planks(['#d2a873', '#c69a64', '#dcb582'], { seed: 123, n: 6 }), 1.8),
+    carpetOffice: () => texMat(TX.carpet('#5c6773', null, 124), 1),
+    tileDiner: () => texMat(TX.checker('#f4f1ea', '#26282c', 4, 128), 1.2),
+    tileGrey: () => texMat(TX.tiles(['#d9d9d6', '#cfcfcc', '#d3d3d0'], '#b5b5b1', { n: 4, seed: 125 }), 1.2),
+    siding: () => texMat(TX.planks(['#e8e2d4', '#ded7c7', '#f0eadd'], { seed: 126, n: 10 }), 2.5),
+    sidingBlue: () => texMat(TX.planks(['#9fb8cc', '#95aec2', '#a8c0d3'], { seed: 127, n: 10 }), 2.5),
+    vinylRed: () => texMat(TX.speckle('#b3202e', ['#a11c29', '#c22a38'], { count: 300, seed: 128 }), 1),
+    vinylTeal: () => texMat(TX.speckle('#2a9d8f', ['#23897c', '#33ab9c'], { count: 300, seed: 129 }), 1),
+    ceilingTile: () => texMat(TX.tiles(['#f2f2ef', '#ededea'], '#c9c9c4', { n: 2, seed: 130, gap: 2 }), 1.2),
+    roofTiles: () => texMat(TX.bricks(['#7a3b2e', '#6e3428', '#874434'], '#5a2a20', { rows: 10, cols: 4, seed: 131 }), 2),
   };
   const matCache = new Map();
   const M = new Proxy({}, {
@@ -511,6 +536,56 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
     }
   }
 
+  // ---- Prop Blind things ----
+  // The same kit builds a thing into the map (merged with the scenery) and on
+  // its own (a hider's disguise or a decoy), so the copy matches exactly.
+  const labels = new Map();
+  const label = (t, bg, fg) => {
+    const k = `${t}|${bg}|${fg}`;
+    if (!labels.has(k)) labels.set(k, signMat(t, bg, fg));
+    return labels.get(k);
+  };
+  const kit = { THREE, col, M, label, uvBox, uvCylinder, uvSphere };
+  function thing(key, x, z, ry = 0, o = {}) {
+    const def = THINGS[parseKey(key)[0]];
+    if (!def) throw new Error(`Unknown thing ${key}`);
+    const g = buildThing(kit, key);
+    const y = o.y || 0;
+    g.position.set(x, y, z);
+    g.rotation.y = ry;
+    g.updateMatrix();
+    for (const m of [...g.children]) {
+      m.updateMatrix();
+      m.matrix.premultiply(g.matrix);
+      m.matrix.decompose(m.position, m.quaternion, m.scale);
+      add(m, { cast: o.cast });
+    }
+    const [w, d, h] = def.size;
+    if (o.collide !== false) {
+      for (const b of def.cols || [[-w / 2, 0, -d / 2, w / 2, h, d / 2]]) {
+        const [x0, z0, x1, z1] = turnedBox(b[0], b[2], b[3], b[5], ry);
+        collide(x + x0, y + b[1], z + z0, x + x1, y + b[4], z + z1);
+      }
+    }
+    const [x0, z0, x1, z1] = turnedBox(-w / 2, -d / 2, w / 2, d / 2, ry);
+    const entry = { key, ry, minX: x + x0, minY: y, minZ: z + z0, maxX: x + x1, maxY: y + h, maxZ: z + z1 };
+    if (o.target !== false) W.things.push(entry);
+    return entry;
+  }
+  // A flat top (table, counter, desk) that small things may be scattered on.
+  const surface = (x0, z0, x1, z1, y) => W.surfaces.push({ minX: Math.min(x0, x1), minZ: Math.min(z0, z1), maxX: Math.max(x0, x1), maxZ: Math.max(z0, z1), y });
+  // A free-standing copy of a thing (for disguises and decoys), or null for an unknown key.
+  W.makeThing = (key) => {
+    const g = buildThing(kit, key);
+    if (!g) return null;
+    g.traverse((m) => {
+      if (!m.isMesh) return;
+      m.castShadow = !lowSpec;
+      m.receiveShadow = true;
+    });
+    return g;
+  };
+
   // Box overlap test against colliders (also used while placing random props).
   W.overlaps = (x, y, z, hw, h) => {
     for (const c of W.colliders) {
@@ -520,7 +595,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
   };
 
   // PS: furniture/decor is built bigger than real life so rooms feel full of cover.
-  const K = { THREE, W, M, TX, rng, lowSpec, seed, PS: PROP_SCALE[map] || 1.6, root: geo, sky, texMat, clampMat, col, signMat, add, collide, box, cyl, sphere, plane, disc, panel, at, stairs, railing, wallX, wallZ, ibox, icyl, iball };
+  const K = { THREE, W, M, TX, rng, lowSpec, seed, PS: PROP_SCALE[map] || 1.6, root: geo, sky, texMat, clampMat, col, signMat, add, collide, box, cyl, sphere, plane, disc, panel, at, stairs, railing, wallX, wallZ, ibox, icyl, iball, thing, surface };
   MAPS[map](K);
   flushInstances();
 
@@ -528,7 +603,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
   const merged = mergeStatic(geo);
   W.pickables = [...merged, ...W.pickables.filter((m) => m.isInstancedMesh)];
   W.solids = [];
-  for (const c of W.colliders) {
+  for (const c of [...W.colliders, ...W.things]) {
     c.minX *= S; c.minY *= S; c.minZ *= S;
     c.maxX *= S; c.maxY *= S; c.maxZ *= S;
   }
@@ -564,6 +639,33 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
       if (hit && t0 > 1e-4 && t0 < best) best = t0; // origin inside a box doesn't count
     }
     return best < far ? best : null;
+  };
+  // First thing hit by a ray (slab test on each thing's box): { thing, t } or null.
+  W.thingHit = (o, d, far) => {
+    let best = null;
+    let bestT = far;
+    for (const c of W.things) {
+      let t0 = 0;
+      let t1 = bestT;
+      let hit = true;
+      for (const [oa, da, mn, mx] of [[o.x, d.x, c.minX, c.maxX], [o.y, d.y, c.minY, c.maxY], [o.z, d.z, c.minZ, c.maxZ]]) {
+        if (Math.abs(da) < 1e-9) {
+          if (oa < mn || oa > mx) { hit = false; break; }
+          continue;
+        }
+        let a = (mn - oa) / da;
+        let b = (mx - oa) / da;
+        if (a > b) [a, b] = [b, a];
+        if (a > t0) t0 = a;
+        if (b < t1) t1 = b;
+        if (t0 > t1) { hit = false; break; }
+      }
+      if (hit && t0 > 1e-4 && t0 < bestT) {
+        bestT = t0;
+        best = c;
+      }
+    }
+    return best ? { thing: best, t: bestT } : null;
   };
   W.findFree = (x, z, y = 0, hw = 0.3, h = 1.5) => {
     if (!W.overlaps(x, y, z, hw, h)) return [x, y, z];
@@ -604,7 +706,7 @@ export function sampleHit(hit) {
     obj.getColorAt(hit.instanceId, _c);
     return `#${_c.getHexString()}`;
   }
-  if (obj.userData.avatar && hit.uv) return obj.userData.avatar.sampleUV(hit.uv.x, hit.uv.y);
+  if (obj.userData.avatar && !obj.userData.disguise && hit.uv) return obj.userData.avatar.sampleUV(hit.uv.x, hit.uv.y);
   let mat = obj.material;
   if (Array.isArray(mat)) mat = mat[hit.face ? hit.face.materialIndex : 0];
   if (!mat) return null;

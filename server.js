@@ -99,19 +99,35 @@ const links = new Map(); // socket.id -> { code, pid }
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MAX_PLAYERS = 12;
 const HUES = 12;
-const MAPS = ['courtyard', 'gallery', 'mansion', 'market'];
-const DEFAULT_SETTINGS = { hideTime: 120, seekTime: 150, seekers: 0, rounds: 3, infect: false, map: 'courtyard' };
+// Two game modes, each with its own maps.
+// color: paint your mannequin to blend in. prop: turn into everyday things (prop hunt).
+const GAMES = {
+  color: ['courtyard', 'gallery', 'mansion', 'market'],
+  prop: ['house', 'office', 'diner'],
+};
+const DEFAULT_SETTINGS = { game: 'color', hideTime: 120, seekTime: 150, seekers: 0, rounds: 3, infect: false, map: 'courtyard' };
 const LIMITS = { hideTime: [20, 240], seekTime: [30, 600], seekers: [0, 5], rounds: [1, 20] };
 const SHOT_RANGE = 72; // maps are scaled up, so seekers can shoot further
 const POSE_COUNT = 10;
+// Prop Blind abilities (per hider, per round) and the whistle every hider gives off during the hunt.
+const DECOYS = 3;
+const STUNS = 2;
+const STUN_RANGE = 8;
+const STUN_MS = 3000;
+const WHISTLE_MS = 30000;
+const PROP_KEY = /^[a-z][a-zA-Z]{1,23}(\.\d{1,2})?$/;
+const mapsFor = (room) => GAMES[room.settings.game] || GAMES.color;
 
 // The map a lobby shows / the next round uses.
 function lobbyMap(room) {
-  return room.settings.map === 'random' ? room.mapId || MAPS[0] : room.settings.map;
+  const maps = mapsFor(room);
+  if (room.settings.map !== 'random') return room.settings.map;
+  return maps.includes(room.mapId) ? room.mapId : maps[0];
 }
 function roundMap(room) {
   if (room.settings.map !== 'random') return room.settings.map;
-  const others = MAPS.filter((m) => m !== room.mapId);
+  const maps = mapsFor(room);
+  const others = maps.filter((m) => m !== room.mapId);
   return others[crypto.randomInt(others.length)];
 }
 
@@ -160,6 +176,8 @@ function createRoom() {
     mapId: DEFAULT_SETTINGS.map,
     mapSeed: crypto.randomInt(1, 2 ** 31 - 1), // decides where the giant toys go
     players: new Map(),
+    decoys: [],
+    nextWhistle: 0,
     result: null,
     caught: [],
     lastScoreTick: 0,
@@ -194,6 +212,9 @@ function addPlayer(room, socket, name, clientId) {
     pose: 0,
     mv: 0,
     paint: null,
+    prop: '',
+    decoys: 0,
+    stuns: 0,
     nextShot: 0,
     nextSniff: 0,
     nextTaunt: 0,
@@ -219,6 +240,7 @@ function publicState(room) {
     settings: room.settings,
     mapId: room.mapId,
     mapSeed: room.mapSeed,
+    decoys: room.decoys,
     result: room.result,
     players: [...room.players.values()].map((p) => ({
       id: p.id,
@@ -229,6 +251,8 @@ function publicState(room) {
       score: p.score,
       connected: p.connected,
       spawn: p.spawn,
+      decoys: p.decoys,
+      stuns: p.stuns,
     })),
   };
 }
@@ -275,9 +299,12 @@ function setPhase(room, phase, seconds) {
 function toLobby(room, notice) {
   setPhase(room, 'lobby', 0);
   room.mapId = lobbyMap(room);
+  room.decoys = [];
   for (const p of room.players.values()) {
     p.role = 'none';
     p.alive = true;
+    p.decoys = 0;
+    p.stuns = 0;
   }
   broadcast(room);
   if (notice) io.to(room.code).emit('notice', notice);
@@ -306,8 +333,13 @@ function startRound(room) {
   const hiderSpawns = shuffle([...Array(16).keys()]);
   let h = 0;
   let s = 0;
+  const props = room.settings.game === 'prop';
+  room.decoys = [];
   for (const p of room.players.values()) {
     p.paint = null;
+    p.prop = '';
+    p.decoys = props ? DECOYS : 0;
+    p.stuns = props ? STUNS : 0;
     p.nextShot = 0;
     p.nextSniff = 0;
     p.nextTaunt = 0;
@@ -361,6 +393,7 @@ function advance(room) {
     case 'hide':
       setPhase(room, 'seek', room.settings.seekTime);
       room.lastScoreTick = Date.now();
+      room.nextWhistle = Date.now() + WHISTLE_MS;
       broadcast(room);
       break;
     case 'seek':
@@ -389,6 +422,11 @@ setInterval(() => {
       room.lastScoreTick += ticks * 1000;
       for (const p of aliveHiders(room)) p.score += ticks;
     }
+    // Prop Blind: every hider whistles every 30 s during the hunt, so nobody can hide forever.
+    if (room.phase === 'seek' && room.settings.game === 'prop' && room.nextWhistle && now >= room.nextWhistle) {
+      room.nextWhistle += WHISTLE_MS;
+      for (const p of aliveHiders(room)) io.to(room.code).emit('fx', { type: 'whistle', id: p.id, point: p.pos.map(r2) });
+    }
     if (room.phaseEnd && now >= room.phaseEnd) advance(room);
   }
 }, 250);
@@ -400,7 +438,7 @@ setInterval(() => {
     const ps = {};
     let any = false;
     for (const p of room.players.values()) {
-      ps[p.id] = [r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.yaw), p.pose, p.mv];
+      ps[p.id] = [r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.yaw), p.pose, p.mv, p.prop];
       any = true;
     }
     if (any) io.to(room.code).volatile.emit('snap', ps);
@@ -494,7 +532,12 @@ io.on('connection', (socket) => {
     if (d.seekers !== undefined) s.seekers = Math.round(num(d.seekers, ...LIMITS.seekers, s.seekers));
     if (d.rounds !== undefined) s.rounds = Math.round(num(d.rounds, ...LIMITS.rounds, s.rounds));
     if (d.infect !== undefined) s.infect = !!d.infect;
-    if (d.map !== undefined && (MAPS.includes(d.map) || d.map === 'random')) {
+    if (d.game !== undefined && GAMES[d.game] && d.game !== s.game) {
+      s.game = d.game;
+      s.map = GAMES[d.game][0];
+      room.mapId = lobbyMap(room);
+    }
+    if (d.map !== undefined && (mapsFor(room).includes(d.map) || d.map === 'random')) {
       s.map = d.map;
       room.mapId = lobbyMap(room);
     }
@@ -538,6 +581,35 @@ io.on('connection', (socket) => {
     p.yaw = num(d.r, -100, 100, p.yaw);
     p.pose = Math.round(num(d.pose, 0, POSE_COUNT - 1, 0));
     p.mv = d.mv ? 1 : 0;
+    p.prop = typeof d.pr === 'string' && PROP_KEY.test(d.pr) ? d.pr : '';
+  });
+
+  // Prop Blind: leave a copy of the thing you are where you stand.
+  socket.on('decoy', (d) => {
+    const { room, p } = ctxOf(socket);
+    if (!room || room.settings.game !== 'prop' || !d) return;
+    if (!(room.phase === 'hide' || room.phase === 'seek') || p.role !== 'hider' || !p.alive || p.decoys <= 0) return;
+    if (typeof d.prop !== 'string' || !PROP_KEY.test(d.prop)) return;
+    p.decoys -= 1;
+    room.decoys.push({ id: crypto.randomBytes(3).toString('hex'), by: p.id, prop: d.prop, p: p.pos.map(r2), r: r2(num(d.r, -100, 100, p.yaw)) });
+    broadcast(room);
+  });
+
+  // Prop Blind: a bright flash that blinds nearby seekers for a few seconds (and gives you away).
+  socket.on('stun', () => {
+    const { room, p } = ctxOf(socket);
+    if (!room || room.settings.game !== 'prop' || room.phase !== 'seek' || p.role !== 'hider' || !p.alive || p.stuns <= 0) return;
+    p.stuns -= 1;
+    const now = Date.now();
+    const targets = [];
+    for (const q of room.players.values()) {
+      if (q.role !== 'seeker' || !q.alive) continue;
+      if (Math.hypot(q.pos[0] - p.pos[0], q.pos[1] - p.pos[1], q.pos[2] - p.pos[2]) > STUN_RANGE) continue;
+      q.nextShot = Math.max(q.nextShot, now + STUN_MS);
+      targets.push(q.id);
+    }
+    io.to(room.code).emit('fx', { type: 'stun', id: p.id, point: p.pos.map(r2), targets, ms: STUN_MS });
+    broadcast(room);
   });
 
   socket.on('paint', (img) => {
@@ -563,6 +635,15 @@ io.on('connection', (socket) => {
     const normal = vec(d.normal) || [0, 1, 0];
     const target = d.target ? room.players.get(String(d.target)) : null;
     const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const di = d.decoy ? room.decoys.findIndex((x) => x.id === String(d.decoy)) : -1;
+    if (di >= 0 && dist(p.pos, room.decoys[di].p) <= SHOT_RANGE) {
+      // Fooled by a decoy: it pops, and it costs a full reload like any miss.
+      const [dec] = room.decoys.splice(di, 1);
+      p.nextShot = now + 1500;
+      io.to(room.code).emit('fx', { type: 'pop', by: p.id, decoy: dec.id, point: point || dec.p, hue: p.hue });
+      broadcast(room);
+      return;
+    }
     if (target && target.role === 'hider' && target.alive && dist(p.pos, target.pos) <= SHOT_RANGE) {
       p.nextShot = now + 500;
       p.score += 100;

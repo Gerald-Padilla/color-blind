@@ -42,6 +42,7 @@
           <li>Strike a <b>pose</b> (10 to choose from): crouch, kneel, sit, curl into a ball, lie down, spread out like a star… Press up against a wall and half your body sinks into it.</li>
           <li><b>Seekers</b> are released after the hide timer. Splat anything suspicious. Misses cost you a reload.</li>
           <li>Moving during the hunt leaves paint drips. <b>Taunt</b> for bonus points, if you dare.</li>
+          <li><b>Prop Blind</b> mode: turn into the everyday things around you (a chair, a lamp, a bin…), lock in place, drop decoys and flash seekers. You whistle every 30 seconds, so keep an escape plan.</li>
         </ul>
       </details>
     </div>
@@ -80,6 +81,10 @@
     </div>
 
     <div id="actions">
+      <button data-action="become" id="becomeBtn" class="act act-become">🎭<span>Become</span></button>
+      <button data-action="lock" id="lockBtn" class="act act-lock">🔒<span>Lock</span></button>
+      <button data-action="decoy" id="decoyBtn" class="act act-decoy">👥<span>Decoy</span><b class="n" id="decoyN">3</b></button>
+      <button data-action="stun" id="stunBtn" class="act act-stun">⚡<span>Flash</span><b class="n" id="stunN">2</b></button>
       <button data-action="paint" id="paintBtn" class="act act-paint">🎨<span>Paint</span></button>
       <button data-action="taunt" id="tauntBtn" class="act act-taunt">♪<span>Taunt</span></button>
       <button data-action="sniff" id="sniffBtn" class="act act-sniff">👃<span>Sniff</span></button>
@@ -95,12 +100,13 @@
     <div class="blind-inner">
       <div class="blind-eyes">🙈</div>
       <h2>You're a Seeker</h2>
-      <p>The hiders are painting themselves. No peeking!</p>
+      <p id="blindText">The hiders are painting themselves. No peeking!</p>
       <div id="blindTimer">0</div>
-      <p class="small">Tip: look for odd shapes, shadows, and paint drips.</p>
+      <p class="small" id="blindTip">Tip: look for odd shapes, shadows, and paint drips.</p>
     </div>
   </div>
 
+  <div id="flash" class="hidden"></div>
   <div id="banner" class="hidden"><h2 id="bannerTitle"></h2><p id="bannerSub"></p></div>
   <div id="toast"></div>
 
@@ -128,6 +134,14 @@
           <select id="addrSelect"></select>
         </details>
         <p id="localWarn" class="warn hidden">This computer has no network address, so only this device can join. Connect to Wi-Fi or deploy the server to share it.</p>
+      </div>
+    </div>
+
+    <div id="modeBox">
+      <h3 class="section">Game mode</h3>
+      <div id="gameModes" class="modes" role="radiogroup" aria-label="Game mode">
+        <button class="mode" data-game="color" role="radio" aria-checked="false"><span class="ic" aria-hidden="true">🎨</span><span class="txt"><b>Color Blind</b><small>Paint yourself to blend in</small></span></button>
+        <button class="mode" data-game="prop" role="radio" aria-checked="false"><span class="ic" aria-hidden="true">📦</span><span class="txt"><b>Prop Blind</b><small>Turn into everyday things</small></span></button>
       </div>
     </div>
 
@@ -160,7 +174,7 @@
     <div class="lobby-foot">
       <button id="startBtn" class="btn primary big">Start game</button>
       <p id="waitHost" class="small center">Waiting for the host to start…</p>
-      <p class="small center muted">While you wait, walk around and press <b>Paint</b> to practise.</p>
+      <p id="practise" class="small center muted">While you wait, walk around and press <b>Paint</b> to practise.</p>
     </div>
   </aside>
 
@@ -242,7 +256,8 @@
       <div class="controls-help">
         <h3>Controls</h3>
         <p class="desk-only"><b>WASD</b> move · <b>Mouse</b> look (click to lock) · <b>Space</b> jump (high enough to climb onto furniture) · <b>1–9, 0</b> poses · <b>E</b> paint · <b>Z/X</b> turn · <b>T</b> taunt · <b>Click</b> splat · <b>Q</b> sniff · <b>Tab</b> scores</p>
-        <p class="touch-only-block">Left thumb: move. Drag the screen to look. As a seeker, tap a spot to splat it.</p>
+        <p class="desk-only"><b>Prop Blind:</b> aim at a thing and press <b>E</b> (or click) to become it · <b>R</b> lock in place · <b>G</b> decoy · <b>V</b> flash nearby seekers · <b>Z/X</b> turn</p>
+        <p class="touch-only-block">Left thumb: move. Drag the screen to look. As a seeker, tap a spot to splat it. In Prop Blind, tap a thing (or aim the dot and tap 🎭) to become it.</p>
       </div>
     </div>
   </div>

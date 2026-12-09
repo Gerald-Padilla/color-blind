@@ -325,7 +325,31 @@ export class Avatar {
   }
 
   get height() {
-    return (POSES[this.pose] || POSES[0]).h;
+    return this.disguise ? this.propH : (POSES[this.pose] || POSES[0]).h;
+  }
+
+  // Prop Blind: show an everyday thing instead of the mannequin (null = back to the mannequin).
+  setDisguise(group, h = 1) {
+    if (this.disguise) {
+      this.root.remove(this.disguise);
+      this.disguise.traverse((m) => { if (m.isMesh) m.geometry.dispose(); });
+    }
+    this.disguise = group || null;
+    this.propH = group ? h : 0;
+    this.body.visible = !group;
+    if (!group) {
+      this.meshes = [this.skin, this.head];
+      return;
+    }
+    this.root.add(group);
+    const meshes = [];
+    group.traverse((m) => {
+      if (!m.isMesh) return;
+      m.userData.avatar = this;
+      m.userData.disguise = true;
+      meshes.push(m);
+    });
+    this.meshes = meshes;
   }
 
   setName(name) {
@@ -623,6 +647,7 @@ export class Avatar {
   }
 
   dispose() {
+    this.setDisguise(null);
     this.tex.dispose();
     this.material.dispose();
     this.skin.skeleton.dispose();

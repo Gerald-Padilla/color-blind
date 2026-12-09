@@ -7,6 +7,7 @@ import { Painter } from './painter.js';
 import { FX } from './fx.js';
 import { Sfx } from './audio.js';
 import { UI } from './ui.js';
+import { thingDef, thingName } from './things.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -117,6 +118,11 @@ if (!clientId) {
 // stand, crouch, kneel, sit, floor, ball, lie, prone, star, reach
 const POSE_SPEED = [1, 0.6, 0.45, 0.45, 0.35, 0.5, 0.3, 0.35, 0.8, 0.9];
 const JUMP_SPEED = 10.5; // ~2.3 m high: enough to hop onto counters, stalls and crates
+// Prop Blind
+const PROP_SPEED = 8.0; // hiders run a little faster than in Color Blind, to break away and re-hide
+const CHANGE_MS = 5000; // during the hunt, how often a hider can turn into something else
+const REACH = 4.5; // how far from the hider a thing can be copied
+const PROP_CLIP = 0.75; // the solid part of a thing (the rest may sink into walls and furniture)
 
 const S = {
   me: null,
@@ -148,6 +154,13 @@ const S = {
   dripT: 0,
   paintDirty: false,
   paintTimer: null,
+  // Prop Blind
+  shape: null, // key of the thing I am (null = mannequin)
+  lock: false,
+  nextChange: 0,
+  stunUntil: 0,
+  target: null,
+  decoys: new Map(), // id -> { group, world }
 };
 
 const meInfo = () => (S.room ? S.room.players.find((p) => p.id === S.me) : null);
@@ -159,6 +172,23 @@ const firstPerson = () => amSeeker() && S.mode !== 'spectate' && S.mode !== 'pai
 const remaining = () => (S.room && S.room.phaseEnd ? Math.max(0, (S.room.phaseEnd - (Date.now() + S.offset)) / 1000) : 0);
 const myAvatar = () => S.players.get(S.me)?.av;
 const nameOf = (id) => S.room?.players.find((p) => p.id === id)?.name || 'Someone';
+const propGame = () => S.room?.settings?.game === 'prop';
+const amPropHider = () => propGame() && amHiderAlive();
+
+// Collision box and height for the mannequin in a pose, or for a thing (Prop Blind).
+function extentsFor(pose, facing, shape) {
+  const def = shape && thingDef(shape);
+  if (!def) return collisionExtents(pose, facing);
+  const c = Math.abs(Math.cos(facing));
+  const s = Math.abs(Math.sin(facing));
+  const hx = (def.size[0] / 2) * PROP_CLIP;
+  const hz = (def.size[1] / 2) * PROP_CLIP;
+  return [Math.max(0.04, hx * c + hz * s), Math.max(0.04, hx * s + hz * c)];
+}
+function heightFor(pose, shape) {
+  const def = shape && thingDef(shape);
+  return def ? def.size[2] : POSES[pose].h;
+}
 
 // ---------------------------------------------------------------------------
 // UI + networking
@@ -256,6 +286,9 @@ function resetLocal() {
   S.me = null;
   S.code = null;
   S.mode = 'none';
+  S.shape = null;
+  S.lock = false;
+  syncDecoys([]);
   fx.clear();
   viewBlaster.visible = false;
   ui.setLobbyOpen(false);
@@ -343,6 +376,11 @@ function onState(s) {
   }
 
   const rebuilt = ensureMap(s.mapId, s.mapSeed);
+  if (!propGame() && S.shape) {
+    S.shape = null;
+    S.lock = false;
+  }
+  syncDecoys(propGame() ? s.decoys : []);
   const changed = !prev || prev.phase !== s.phase || prev.round !== s.round;
   if (changed) enterPhase(s.phase, prev);
   else {
@@ -360,6 +398,7 @@ function onState(s) {
   const me = meInfo();
   if (me) viewBlaster.userData.tank.material.color.set(HUE_COLORS[me.hue % HUE_COLORS.length]);
   refreshVisibility();
+  ui.blindText(propGame());
   ui.renderLobby(s, S.me);
   if (!$('scoreboard').classList.contains('hidden')) ui.scoreboard(true, s, S.me);
 }
@@ -380,6 +419,8 @@ function ensureMap(mapId, mapSeed) {
 
 // Spawn entries are [x, z, y?, angle?]; ring spawns carry the angle from the ring centre.
 function spawnLobby() {
+  S.shape = null;
+  S.lock = false;
   const i = Math.floor(Math.random() * world.lobbySpawns.length);
   const [x, z, y = 0, a] = world.lobbySpawns[i];
   placeMe(x, z, a === undefined ? Math.atan2(-x, -z) : Math.atan2(-Math.cos(a), -Math.sin(a)), y);
@@ -413,10 +454,14 @@ function startSpectating() {
 function roundSpawn() {
   const me = meInfo();
   if (!me) return;
+  S.shape = null;
+  S.lock = false;
+  S.nextChange = 0;
   if (me.role === 'hider' && me.alive) {
     const [x, z, y = 0] = world.hiderSpawns[me.spawn % world.hiderSpawns.length];
     placeMe(x, z, Math.atan2(-x, -z), y);
     S.mode = 'walk';
+    if (propGame()) startAsThing();
   } else if (me.role === 'seeker' && me.alive) {
     const [x, z, y = 0, a = 0] = world.seekerSpawns[me.spawn % world.seekerSpawns.length];
     placeMe(x, z, Math.atan2(Math.cos(a), Math.sin(a)), y); // face outwards
@@ -456,7 +501,8 @@ function enterPhase(phase, prev) {
       roundSpawn();
       ui.setLobbyOpen(false);
       sfx.start();
-      if (me?.role === 'hider') ui.banner(`Round ${S.room.round}: you're hiding!`, `${mapName(world.id)} · find a spot, then press Paint to blend in.`, 3800);
+      if (me?.role === 'hider' && propGame()) ui.banner(`Round ${S.room.round}: you're a ${thingName(S.shape).toLowerCase()}!`, `${mapName(world.id)} · aim at any thing and press ${isTouch ? '🎭' : 'E'} to become it, then find a spot.`, 4200);
+      else if (me?.role === 'hider') ui.banner(`Round ${S.room.round}: you're hiding!`, `${mapName(world.id)} · find a spot, then press Paint to blend in.`, 3800);
       else if (me?.role === 'spectator') ui.banner('Round in progress', "You'll join next round. Fly around and watch.", 3500);
       break;
     case 'seek':
@@ -469,7 +515,8 @@ function enterPhase(phase, prev) {
         sfx.go();
       } else if (amHiderAlive()) {
         if (S.mode !== 'walk') S.mode = 'walk';
-        ui.banner('Seekers released!', 'Freeze! Moving leaves paint drips.', 2600);
+        if (propGame()) ui.banner('Seekers released!', `You whistle every 30 s. ${isTouch ? '🔒 Lock, 👥 decoy, ⚡ flash' : 'R lock · G decoy · V flash'} to stay alive.`, 3200);
+        else ui.banner('Seekers released!', 'Freeze! Moving leaves paint drips.', 2600);
         sfx.go();
       } else if (S.mode !== 'spectate') startSpectating();
       break;
@@ -498,6 +545,8 @@ function enterPhase(phase, prev) {
 function onMyRoleChange(before, now) {
   if (now.role === 'seeker' && before.role === 'hider') {
     closePaint(true);
+    S.shape = null;
+    S.lock = false;
     S.mode = 'walk';
     S.fpPitch = 0;
     S.yaw = S.facing + Math.PI;
@@ -533,14 +582,14 @@ function onSnap(ps) {
     if (id === S.me) continue;
     const P = S.players.get(id);
     if (!P) continue;
-    const [x, y, z, yaw, pose, mv] = ps[id];
+    const [x, y, z, yaw, pose, mv, prop = ''] = ps[id];
     if (!P.tgt) {
-      P.tgt = { x, y, z, yaw, pose, mv };
+      P.tgt = { x, y, z, yaw, pose, mv, prop };
       P.av.root.position.set(x, y, z);
       P.av.root.rotation.y = yaw;
       P.av.setPose(pose, true);
       refreshVisibility();
-    } else Object.assign(P.tgt, { x, y, z, yaw, pose, mv });
+    } else Object.assign(P.tgt, { x, y, z, yaw, pose, mv, prop });
   }
 }
 
@@ -581,6 +630,41 @@ function onFx(e) {
     fx.splat(new THREE.Vector3(pos.x, 0.02, pos.z), new THREE.Vector3(0, 1, 0), color, 1.7);
     sfx.tag();
     ui.feed(`<b>${esc(nameOf(e.by))}</b> splatted <b>${esc(nameOf(e.target))}</b>!`);
+  } else if (e.type === 'whistle') {
+    const P = S.players.get(e.id);
+    const pos = P ? P.av.root.position.clone() : new THREE.Vector3(...e.point);
+    const top = pos.clone();
+    top.y += (P ? P.av.height : 1) + 0.4;
+    fx.note(top);
+    const [v, pan] = spatial(pos);
+    sfx.whistle(v, pan);
+  } else if (e.type === 'stun') {
+    const P = S.players.get(e.id);
+    const pos = P ? P.av.root.position.clone().add(new THREE.Vector3(0, 0.4, 0)) : new THREE.Vector3(...e.point);
+    fx.flash(pos);
+    const [v, pan] = spatial(pos);
+    sfx.flash(v, pan);
+    if ((e.targets || []).includes(S.me)) {
+      const now = performance.now();
+      S.stunUntil = now + e.ms;
+      S.nextShot = Math.max(S.nextShot, now + e.ms);
+      S.shotDur = e.ms;
+      ui.flash(e.ms);
+    }
+    if (e.targets?.length) ui.feed(`⚡ <b>${esc(nameOf(e.id))}</b> flashed ${e.targets.length === 1 ? `<b>${esc(nameOf(e.targets[0]))}</b>` : `${e.targets.length} seekers`}!`);
+  } else if (e.type === 'pop') {
+    const D = S.decoys.get(e.decoy);
+    const pos = D ? D.group.position.clone().add(new THREE.Vector3(0, 0.3, 0)) : new THREE.Vector3(...e.point);
+    fx.burst(pos, color, 22, 3);
+    fx.burst(pos, '#ffffff', 12, 2);
+    const [v, pan] = spatial(pos);
+    sfx.pop(v, pan);
+    if (D) {
+      scene.remove(D.group);
+      D.group.traverse((m) => { if (m.isMesh) m.geometry.dispose(); });
+      S.decoys.delete(e.decoy);
+    }
+    ui.feed(`👥 <b>${esc(nameOf(e.by))}</b> splatted a decoy!`);
   } else if (e.type === 'taunt') {
     const P = S.players.get(e.id);
     const pos = P ? P.av.root.position.clone() : new THREE.Vector3(...e.point);
@@ -653,12 +737,148 @@ function sendPaintNow() {
 
 function setPose(i) {
   if (amSeeker() || S.mode === 'spectate' || S.mode === 'blind' || !S.room) return;
+  if (S.shape) return ui.toast('Things don\'t pose. Press Z/X to turn instead.');
   if (S.pose === i) return;
   if (!tryFit(i, S.facing)) {
     ui.toast('Not enough room for that pose here');
     return;
   }
   sfx.pose();
+}
+
+// ---------------------------------------------------------------- Prop Blind
+function canBecome() {
+  if (!propGame() || !S.room || S.mode !== 'walk') return false;
+  if (S.room.phase === 'lobby') return true;
+  return amHiderAlive();
+}
+
+// The thing under the crosshair (or under a tap), if it's close enough and not behind a wall.
+function findTarget(x, y) {
+  if (x == null) ndc.set(0, 0);
+  else {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+  }
+  raycaster.setFromCamera(ndc, camera);
+  const o = raycaster.ray.origin;
+  const d = raycaster.ray.direction;
+  const hit = world.thingHit(o, d, 30);
+  if (!hit) return null;
+  const c = hit.thing;
+  const py = S.pos.y + 0.5;
+  const gap = Math.hypot(clamp(S.pos.x, c.minX, c.maxX) - S.pos.x, clamp(py, c.minY, c.maxY) - py, clamp(S.pos.z, c.minZ, c.maxZ) - S.pos.z);
+  if (gap > REACH) return null;
+  const wall = world.rayHit(o, d, hit.t);
+  if (wall !== null && wall < hit.t - 0.05) return null;
+  return c;
+}
+
+function become(t) {
+  if (!canBecome()) return;
+  if (!t) {
+    if (S.room.phase === 'lobby' && S.shape) {
+      if (tryFit(S.pose, S.facing, null)) {
+        sfx.poof();
+        sendState(0, true);
+      } else ui.toast('Not enough room to stand up here');
+      return;
+    }
+    ui.toast(isTouch ? 'Tap a thing near you, or aim the dot at it and tap 🎭' : 'Aim the crosshair at a thing near you, then press E or click');
+    return;
+  }
+  const name = thingName(t.key).toLowerCase();
+  if (t.key === S.shape) return ui.toast(`You're already a ${name}`);
+  const now = performance.now();
+  if (S.room.phase === 'seek' && now < S.nextChange) return ui.toast(`You can change again in ${Math.ceil((S.nextChange - now) / 1000)}s`);
+  // Copy how the thing is turned too, so a hider can slot into a row of chairs.
+  const turns = [t.ry ?? S.facing, S.facing, S.facing + Math.PI / 2];
+  if (!turns.some((f) => tryFit(S.pose, normAngle(f), t.key))) return ui.toast(`Not enough room to be a ${name} here`);
+  S.nextChange = now + (S.room.phase === 'seek' ? CHANGE_MS : 300);
+  sfx.poof();
+  fx.burst(S.pos.clone().add(new THREE.Vector3(0, 0.3, 0)), '#ffffff', 14, 2);
+  sendState(0, true);
+}
+
+// A hider starts each Prop Blind round as a random small thing from the map.
+function startAsThing() {
+  const opts = world.things.filter((t) => {
+    const d = thingDef(t.key);
+    return d && d.start !== false && d.size[2] <= 1.3;
+  });
+  for (let i = 0; i < 12 && opts.length; i++) {
+    const t = opts[Math.floor(Math.random() * opts.length)];
+    if (tryFit(0, S.facing, t.key)) return;
+  }
+}
+
+function toggleLock() {
+  if (!canBecome()) return;
+  if (!S.shape) return ui.toast('Become a thing first, then lock it in place');
+  S.lock = !S.lock;
+  S.vel.x = S.vel.z = 0;
+  sfx.lock(S.lock);
+  if (S.lock) ui.toast(isTouch ? 'Locked: look around freely. Tap 🔓 to move.' : 'Locked: look around freely. R to move again.');
+}
+
+function dropDecoy() {
+  if (!amPropHider() || S.mode !== 'walk') return;
+  if (!S.shape) return ui.toast('Become a thing first');
+  if ((meInfo()?.decoys || 0) <= 0) return ui.toast('No decoys left this round');
+  sendState(0, true);
+  socket.emit('decoy', { prop: S.shape, r: r2(normAngle(S.facing)) });
+  sfx.pose();
+}
+
+function flashSeekers() {
+  if (!amPropHider() || S.mode !== 'walk') return;
+  if (S.room.phase !== 'seek') return ui.toast('Save the flash for the hunt');
+  if ((meInfo()?.stuns || 0) <= 0) return ui.toast('No flashes left this round');
+  sendState(0, true);
+  socket.emit('stun');
+}
+
+// Show remote decoys (copies of things left behind by hiders).
+function syncDecoys(list = []) {
+  const ids = new Set(list.map((d) => d.id));
+  for (const [id, D] of S.decoys) {
+    if (ids.has(id) && D.world === world) continue;
+    scene.remove(D.group);
+    D.group.traverse((m) => { if (m.isMesh) m.geometry.dispose(); });
+    S.decoys.delete(id);
+  }
+  for (const d of list) {
+    if (S.decoys.has(d.id)) continue;
+    const g = world.makeThing(d.prop);
+    if (!g) continue;
+    g.position.set(d.p[0], d.p[1], d.p[2]);
+    g.rotation.y = d.r;
+    g.traverse((m) => { if (m.isMesh) m.userData.decoy = d.id; });
+    scene.add(g);
+    S.decoys.set(d.id, { group: g, world });
+  }
+}
+
+// Make a player's model match the thing they are (or the mannequin).
+function setLook(P, key) {
+  const want = key && propGame() && P.info.role !== 'seeker' && thingDef(key) ? key : '';
+  if ((P.look || '') === want && P.lookWorld === world) return;
+  P.look = want;
+  P.lookWorld = world;
+  P.av.setDisguise(want ? world.makeThing(want) : null, want ? thingDef(want).size[2] : 0);
+}
+
+const targetBox = new THREE.Box3Helper(new THREE.Box3(), 0xffd60a);
+targetBox.visible = false;
+scene.add(targetBox);
+function updateTarget() {
+  S.target = canBecome() && (input.locked || isTouch || input.lockUnavailable) ? findTarget() : null;
+  const t = S.target;
+  targetBox.visible = !!t;
+  if (t) {
+    targetBox.box.min.set(t.minX - 0.03, t.minY - 0.01, t.minZ - 0.03);
+    targetBox.box.max.set(t.maxX + 0.03, t.maxY + 0.03, t.maxZ + 0.03);
+  }
 }
 
 // Turn in place, unless the new direction doesn't fit here (e.g. lying down in a narrow gap).
@@ -696,6 +916,7 @@ function tryShoot(x, y) {
   if (!(S.room?.phase === 'seek' && amSeeker() && S.mode === 'walk')) return;
   const now = performance.now();
   if (now < S.nextShot) return;
+  if (now < S.stunUntil) return;
   if (x == null) ndc.set(0, 0);
   else {
     const r = canvas.getBoundingClientRect();
@@ -708,6 +929,7 @@ function tryShoot(x, y) {
   for (const P of S.players.values()) {
     if (P.info.id !== S.me && P.info.role === 'hider' && P.info.alive && P.av.root.visible) targets.push(...P.av.meshes);
   }
+  for (const D of S.decoys.values()) D.group.traverse((m) => { if (m.isMesh) targets.push(m); });
   const hit = raycaster.intersectObjects(targets, false)[0];
   const from = viewBlaster.localToWorld(new THREE.Vector3(0, 0.02, 0.4));
   const to = hit ? hit.point.clone() : raycaster.ray.at(RANGE, new THREE.Vector3());
@@ -715,6 +937,7 @@ function tryShoot(x, y) {
   fx.dart(from, to, color);
   sfx.shoot();
   const av = hit && hit.object.userData.avatar;
+  const decoy = hit && hit.object.userData.decoy;
   S.shotDur = av ? 500 : 1500;
   S.nextShot = now + S.shotDur;
   if (!hit) {
@@ -722,7 +945,7 @@ function tryShoot(x, y) {
     return;
   }
   const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
-  socket.emit('shoot', { target: av ? av.id : null, point: hit.point.toArray().map(r2), normal: n.toArray().map(r2) });
+  socket.emit('shoot', { target: av ? av.id : null, decoy: decoy || null, point: hit.point.toArray().map(r2), normal: n.toArray().map(r2) });
 }
 
 input.on('gesture', () => sfx.unlock());
@@ -734,8 +957,15 @@ input.on('tap', ({ x, y, mouse }) => {
     return;
   }
   if (shooting) tryShoot(x, y);
+  else if (canBecome()) {
+    const t = findTarget(x, y);
+    if (t) become(t);
+  }
 });
-input.on('fire-locked', () => tryShoot());
+input.on('fire-locked', () => {
+  if (canBecome()) become(S.target);
+  else tryShoot();
+});
 input.on('wheel', (dy) => { S.camDist = clamp(S.camDist * (dy > 0 ? 1.1 : 0.9), 2, 8); });
 input.on('scores', (on) => { if (S.room) ui.scoreboard(on, S.room, S.me); });
 input.on('action', (a) => {
@@ -746,7 +976,20 @@ input.on('action', (a) => {
       S.jumpQueued = true;
       break;
     case 'paint':
-      openPaint();
+      if (propGame()) become(S.target);
+      else openPaint();
+      break;
+    case 'become':
+      become(S.target);
+      break;
+    case 'lock':
+      toggleLock();
+      break;
+    case 'decoy':
+      dropDecoy();
+      break;
+    case 'stun':
+      flashSeekers();
       break;
     case 'taunt':
       taunt();
@@ -755,10 +998,12 @@ input.on('action', (a) => {
       sniff();
       break;
     case 'fire':
-      tryShoot();
+      if (canBecome()) become(S.target);
+      else tryShoot();
       break;
     case 'turnL':
     case 'turnR':
+      if (S.lock) return ui.toast('Unlock first to turn');
       if (!firstPerson()) turnTo(S.facing + (a === 'turnL' ? 1 : -1) * (Math.PI / 8), true);
       break;
     case 'menu':
@@ -813,11 +1058,11 @@ for (let r = 0.05; r <= MAX_PUSH + 1e-6; r += 0.05) {
 
 // Offset that makes room for `pose` facing `facing` (at most MAX_PUSH away), or null if there's none.
 // Things the player is already partly inside, and low things they can step onto, don't count.
-function fitOffset(pose, facing) {
-  const [ex, ez] = collisionExtents(pose, facing);
-  const h = POSES[pose].h;
-  const [ox, oz] = collisionExtents(S.pose, S.facing);
-  const oh = POSES[S.pose].h;
+function fitOffset(pose, facing, shape = S.shape) {
+  const [ex, ez] = extentsFor(pose, facing, shape);
+  const h = heightFor(pose, shape);
+  const [ox, oz] = extentsFor(S.pose, S.facing, S.shape);
+  const oh = heightFor(S.pose, S.shape);
   const { x, y, z } = S.pos;
   const near = world.colliders.filter((c) => c.maxY - y > STEP && overlapsBox(c, x, y, z, ex + MAX_PUSH, ez + MAX_PUSH, h) && !overlapsBox(c, x, y, z, ox, oz, oh));
   if (!near.length) return NUDGES[0];
@@ -833,14 +1078,15 @@ function fitOffset(pose, facing) {
 }
 
 // Switch to a pose/direction, nudging the player a little if needed. False if it doesn't fit here.
-function tryFit(pose, facing) {
-  if (pose === S.pose && facing === S.facing) return true;
-  const o = fitOffset(pose, facing);
+function tryFit(pose, facing, shape = S.shape) {
+  if (pose === S.pose && facing === S.facing && shape === S.shape) return true;
+  const o = fitOffset(pose, facing, shape);
   if (!o) return false;
   S.pos.x += o[0];
   S.pos.z += o[1];
   S.pose = pose;
   S.facing = facing;
+  S.shape = shape;
   return true;
 }
 
@@ -887,8 +1133,8 @@ function resolveAxis(axis, ex, ez, h, prev) {
 }
 
 function moveAndCollide(dt) {
-  const [ex, ez] = collisionExtents(S.pose, S.facing);
-  const h = POSES[S.pose].h;
+  const [ex, ez] = extentsFor(S.pose, S.facing, S.shape);
+  const h = heightFor(S.pose, S.shape);
   // Sub-steps keep the slim collision box from tunnelling through thin walls.
   const vx = S.vel.x;
   const vz = S.vel.z;
@@ -961,14 +1207,13 @@ function updateLocal(dt) {
     flyCam(dt);
     return;
   }
-  const frozen = S.mode === 'blind' || ui.menuOpen || S.mode === 'none';
+  const frozen = S.mode === 'blind' || ui.menuOpen || S.mode === 'none' || S.lock;
   // A little faster than before: the maps are bigger now.
   let speed = 6.6;
-  if (inRound()) {
-    if (myRole() === 'seeker') speed = 7.6;
-    else if (S.room.phase === 'seek') speed = 2.5;
-  }
-  speed *= POSE_SPEED[S.pose] || 1;
+  if (inRound() && myRole() === 'seeker') speed = 7.6;
+  else if (propGame()) speed = S.shape ? PROP_SPEED : 6.6;
+  else if (inRound() && S.room.phase === 'seek') speed = 2.5;
+  if (!S.shape) speed *= POSE_SPEED[S.pose] || 1;
   const mv = frozen ? { x: 0, y: 0 } : input.moveVector();
   const sy = Math.sin(S.yaw);
   const cy = Math.cos(S.yaw);
@@ -993,7 +1238,8 @@ function updateLocal(dt) {
   P.av.root.position.copy(S.pos);
   P.av.root.rotation.y = S.facing;
   P.av.setPose(S.pose);
-  if (S.room.phase === 'seek' && amHiderAlive() && S.moving) {
+  setLook(P, S.shape);
+  if (S.room.phase === 'seek' && amHiderAlive() && S.moving && !propGame()) {
     S.dripT -= dt;
     if (S.dripT <= 0) {
       fx.drip(S.pos, P.av.averageColor());
@@ -1035,7 +1281,7 @@ function updateCamera(dt) {
     camera.rotation.set(S.fpPitch, S.yaw, 0, 'YXZ');
     return;
   }
-  const h = POSES[S.pose].h;
+  const h = heightFor(S.pose, S.shape);
   _t.set(S.pos.x, S.pos.y + Math.min(h, 1.5) * 0.8 + 0.3, S.pos.z);
   _d.set(Math.sin(S.yaw) * Math.cos(S.pitch), Math.sin(S.pitch), Math.cos(S.yaw) * Math.cos(S.pitch));
   let dist = S.camDist;
@@ -1064,7 +1310,8 @@ function updateRemotes(dt) {
     }
     r.rotation.y = lerpAngle(r.rotation.y, t.yaw, k);
     P.av.setPose(t.pose);
-    if (phase === 'seek' && P.info.role === 'hider' && P.info.alive && t.mv && r.visible) {
+    setLook(P, t.prop);
+    if (phase === 'seek' && P.info.role === 'hider' && P.info.alive && t.mv && r.visible && !propGame()) {
       P.dripT -= dt;
       if (P.dripT <= 0) {
         fx.drip(r.position, P.av.averageColor());
@@ -1074,10 +1321,13 @@ function updateRemotes(dt) {
   }
 }
 
-function sendState(now) {
-  if (now - S.lastSend < 66 || S.mode === 'spectate' || !socket.connected || !S.me) return;
-  S.lastSend = now;
-  socket.volatile.emit('state', { p: [r2(S.pos.x), r2(S.pos.y), r2(S.pos.z)], r: r2(normAngle(S.facing)), pose: S.pose, mv: S.moving ? 1 : 0 });
+function sendState(now, force = false) {
+  if (S.mode === 'spectate' || !socket.connected || !S.me) return;
+  if (!force && now - S.lastSend < 66) return;
+  if (!force) S.lastSend = now;
+  const msg = { p: [r2(S.pos.x), r2(S.pos.y), r2(S.pos.z)], r: r2(normAngle(S.facing)), pose: S.pose, mv: S.moving ? 1 : 0, pr: propGame() ? S.shape || '' : '' };
+  if (force) socket.emit('state', msg);
+  else socket.volatile.emit('state', msg);
 }
 
 // ---------------------------------------------------------------------------
@@ -1102,25 +1352,36 @@ function updateHud(now) {
   if (s.phase === 'hide' && rem < 1.5 && S.paintDirty) sendPaintNow();
 
   ui.hiders(round ? s.players.filter((p) => p.role === 'hider').map((p) => p.alive) : []);
+  const prop = propGame();
   if (round) {
     if (me.role === 'seeker') ui.role('🎯 SEEKER', 'seeker');
-    else if (me.role === 'hider') ui.role(me.alive ? '🎨 HIDER' : '💥 SPLATTED', 'hider');
+    else if (me.role === 'hider') ui.role(me.alive ? (prop ? `📦 ${thingName(S.shape).toUpperCase()}` : '🎨 HIDER') : '💥 SPLATTED', 'hider');
     else ui.role('👀 SPECTATING', '');
   } else ui.role('', '');
   ui.blind(S.mode === 'blind', secs);
 
   const seekNow = s.phase === 'seek';
   const shooting = seekNow && amSeeker() && S.mode === 'walk';
+  const becoming = canBecome();
+  const propHider = prop && round && amHiderAlive() && S.mode === 'walk';
   ui.actions({
-    paint: canPaint(),
+    paint: canPaint() && !prop,
+    become: becoming,
+    lock: becoming && !!S.shape,
+    decoy: propHider,
+    stun: propHider && seekNow,
     taunt: (seekNow && amHiderAlive()) || s.phase === 'lobby',
     sniff: shooting,
     fire: shooting && isTouch,
     jump: isTouch && S.mode !== 'blind' && S.mode !== 'paint',
-    pose: !firstPerson() && S.mode === 'walk' && !(round && myRole() === 'spectator'),
+    pose: !firstPerson() && S.mode === 'walk' && !(round && myRole() === 'spectator') && !S.shape,
   });
   ui.pose(S.pose);
-  ui.crosshair(shooting && (input.locked || isTouch), Math.max(0, (S.nextShot - now) / S.shotDur));
+  if (prop) ui.abilities(me.decoys || 0, me.stuns || 0, S.lock);
+  const changeLeft = seekNow ? Math.max(0, S.nextChange - now) : 0;
+  if (becoming) ui.crosshair(input.locked || isTouch, changeLeft / CHANGE_MS);
+  else ui.crosshair(shooting && (input.locked || isTouch), Math.max(0, (S.nextShot - now) / S.shotDur));
+  ui.cooldown('becomeBtn', changeLeft);
   ui.cooldown('sniffBtn', Math.max(0, S.nextSniff - now));
   ui.cooldown('tauntBtn', Math.max(0, S.nextTaunt - now));
   if (isTouch) ui.cooldown('fireBtn', Math.max(0, S.nextShot - now));
@@ -1133,6 +1394,14 @@ function updateHud(now) {
     else if (!input.locked && !input.lockUnavailable) hint = 'Click to aim with the mouse';
     else if (input.lockUnavailable) hint = 'Click anything suspicious to splat it · drag to look';
     else hint = 'Click to splat · Q to sniff · Esc frees the mouse';
+  } else if (prop && becoming) {
+    const t = S.target ? `${thingName(S.target.key)}: ${isTouch ? 'tap 🎭' : 'E or click'} to become it` : '';
+    if (S.lock) hint = isTouch ? 'Locked in place · tap 🔓 to move' : 'Locked in place · R to move';
+    else if (t) hint = t;
+    else if (!isTouch && !input.locked && !input.lockUnavailable) hint = 'Click to aim, then point at a thing to copy it';
+    else if (s.phase === 'hide') hint = isTouch ? 'Aim the dot at a thing (or tap it) to become it' : 'Aim at a thing, E to become it · Z/X turn · R lock';
+    else if (seekNow) hint = isTouch ? 'You whistle every 30 s · 🔒 lock · 👥 decoy · ⚡ flash' : 'You whistle every 30 s · R lock · G decoy · V flash · T taunt';
+    else hint = isTouch ? 'Practise: aim at a thing and tap 🎭' : 'Practise: click, aim at any thing, press E to become it';
   } else if (s.phase === 'hide' && myRole() === 'hider') hint = isTouch ? 'Find a spot, then tap 🎨 Paint' : 'Find a spot, press E to paint · 1–0 to pose · Space to climb';
   else if (seekNow && amHiderAlive()) hint = 'Stay still! Moving leaves drips · Taunt for points';
   else if (s.phase === 'lobby') hint = isTouch ? 'Practise: tap 🎨 Paint to try camouflage' : 'Click to look around · WASD move · Space jump · E paint · 1–0 poses';
@@ -1153,6 +1422,7 @@ function frame(now) {
     updateRemotes(dt);
     refreshVisibilityCheap();
     updateCamera(dt);
+    updateTarget();
     sendState(now);
     updateHud(now);
   } else {
@@ -1190,4 +1460,4 @@ if (urlRoom && store.sget('hs:room') === urlRoom) {
 }
 
 // Debug handle for the browser console (world is a getter because maps rebuild it).
-window.__hs = { S, camera, scene, painter, get world() { return world; } };
+window.__hs = { S, camera, scene, painter, input, sfx, fx, get world() { return world; } };

@@ -162,6 +162,12 @@ export class FX {
     });
   }
 
+  // A bright flash (Prop Blind stun) that fades out.
+  flash(point) {
+    this.burst(point, '#ffffff', 40, 7);
+    this.burst(point, '#fff3b0', 24, 4);
+  }
+
   clear() {
     for (const s of this.splats) this.scene.remove(s);
     this.splats = [];

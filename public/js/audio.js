@@ -91,6 +91,15 @@ export class Sfx {
   go() { this.tone({ f: 220, to: 880, dur: 0.45, type: 'sawtooth', vol: 0.14 }); this.noise({ dur: 0.3, vol: 0.2, freq: 900 }); }
   win() { [523, 659, 784, 1046, 1318].forEach((f, i) => this.tone({ f, dur: 0.22, type: 'triangle', vol: 0.16, delay: i * 0.1 })); }
   lose() { [440, 415, 392, 349].forEach((f, i) => this.tone({ f, dur: 0.3, type: 'triangle', vol: 0.14, delay: i * 0.16 })); }
+  // Prop Blind
+  whistle(vol = 1, pan = 0) {
+    this.tone({ f: 1500, to: 2300, dur: 0.22, type: 'sine', vol: 0.22 * vol, pan });
+    this.tone({ f: 2300, to: 1200, dur: 0.3, type: 'sine', vol: 0.22 * vol, delay: 0.26, pan });
+  }
+  poof() { this.noise({ dur: 0.18, vol: 0.35, freq: 1800, q: 0.6 }); this.tone({ f: 500, to: 900, dur: 0.12, type: 'sine', vol: 0.12 }); }
+  flash(vol = 1, pan = 0) { this.noise({ dur: 0.5, vol: 0.6 * vol, freq: 3000, q: 0.4, pan }); this.tone({ f: 2400, to: 300, dur: 0.5, type: 'sawtooth', vol: 0.1 * vol, pan }); }
+  pop(vol = 1, pan = 0) { this.tone({ f: 300, to: 1200, dur: 0.1, type: 'square', vol: 0.15 * vol, pan }); this.noise({ dur: 0.15, vol: 0.4 * vol, freq: 900, pan }); }
+  lock(on) { this.tone({ f: on ? 400 : 600, to: on ? 250 : 900, dur: 0.09, type: 'square', vol: 0.1 }); }
   sniff(level) {
     const f = level === 'hot' ? 980 : level === 'warm' ? 640 : 330;
     for (let i = 0; i < 3; i++) this.tone({ f, dur: 0.09, type: 'sine', vol: 0.2, delay: i * 0.11 });

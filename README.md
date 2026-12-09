@@ -2,10 +2,17 @@
 
 A 3D paint-to-hide party game that runs in the browser. One person hosts, everyone else scans a QR code or opens a link, and they're in. Works on phones and computers.
 
-**Hiders** get a head start (2 minutes by default) to find a spot, then paint their mannequin to blend into the scenery and strike a pose.
+**Hiders** get a head start (2 minutes by default) to find a spot and disguise themselves.
 **Seekers** are blindfolded until the hide timer runs out, then hunt the hiders by splatting anything suspicious.
 
-### Maps
+### Game modes
+
+The host picks the mode in the lobby:
+
+- **Color Blind**: paint your mannequin to blend into the scenery and strike a pose. Move slowly during the hunt, because you leave paint drips.
+- **Prop Blind**: turn into the everyday things around you (a chair, a lamp, a laundry basket, a fire extinguisher…) and hide in plain sight. Props run a little faster than seekers, so you can break away, change into something else and hide again. Inspired by Call of Duty's Prop Hunt, with its lock, decoy, flash and whistle rules (see [Prop Blind](#prop-blind) below).
+
+### Color Blind maps
 
 | Map | Floors | What's there |
 |---|---|---|
@@ -15,6 +22,18 @@ A 3D paint-to-hide party game that runs in the browser. One person hosts, everyo
 | **Supermarket** | 1 | Aisles of colourful products, fridges, produce, bakery and checkouts |
 
 The host taps a map card in the lobby (or **Random** for a different map each round); everyone else sees the host's pick. Maps are built "big world" style: furniture and props are oversized next to the players, so you can hide under tables, behind sofas and on top of counters. Every map is also scattered with giant toys (rubber ducks, robots, donuts, beach balls, toy blocks, traffic cones, mushrooms, teacups, pencils, dice, gift boxes, apples, soda cans, book stacks and teddy bears), plus everyday clutter (cardboard boxes, beanbags, barrels, stools, laundry baskets, toy cars, cushions, lamps, buckets and plants). **All of it moves to new random spots every round**, so seekers can't memorise the hiding places.
+
+### Prop Blind maps
+
+Real-life places at real-life size, filled with about 70 kinds of everyday things. Every thing you see can be copied.
+
+| Map | What's there |
+|---|---|
+| **Family House** | Kitchen and dining room, living room, main bedroom, kids' room, bathroom, laundry, a garage with a car, and a fenced yard |
+| **Office** | Open-plan desk pods, meeting room, manager's office, break room with vending machines, copy room and reception |
+| **Roadside Diner** | Booths, counter and stools, jukebox, a kitchen and store room, restroom, car park, back alley with dumpsters, and a picnic area |
+
+The loose things (boxes, bins, plants, toys, tools, cushions…) are re-shuffled every round.
 
 ## Run it
 
@@ -78,7 +97,24 @@ The same steps work on other Node.js hosts that support WebSockets (Railway, Fly
 
 **Scoring:** Seekers get 100 per splat and +50 each if every hider is found. Hiders get 1 point per second survived during the hunt, +100 for surviving the round, and +15 per taunt.
 
-**Host settings:** map, hide time (default 2 minutes), hunt time, number of seekers (auto = 1 per 4 players), rounds, and an option where splatted hiders join the seekers. Seeker duty rotates so everyone gets a turn.
+**Host settings:** game mode, map, hide time (default 2 minutes), hunt time, number of seekers (auto = 1 per 4 players), rounds, and an option where splatted hiders join the seekers. Seeker duty rotates so everyone gets a turn.
+
+### Prop Blind
+
+The rounds, timers, roles and scoring are the same as Color Blind. What changes:
+
+| | Props (hiders) | Seekers |
+|---|---|---|
+| Hide phase | You start as a random small thing. Aim at any thing near you and press **Become** to turn into an exact copy of it (it also copies which way it faces). Change as often as you like | Blindfolded at the start point |
+| Hunt phase | Run (props are slightly faster than seekers), change into something else every 5 s, **Lock** in place, drop **Decoys**, **Flash** seekers, **Taunt**. You **whistle every 30 s**, so don't get too comfy | Splat things that look wrong: doubles, things that move, things in odd places. Misses (and decoys) cost a 1.5 s reload |
+
+- **Lock** holds you perfectly still while you look around. Unlock to move or turn.
+- **Decoy** (3 per round) leaves a copy of your current thing where you stand. Seekers who splat one waste a shot.
+- **Flash** (2 per round) blinds every seeker within 8 m for 3 seconds: their screen goes white and they can't shoot.
+- **Whistle**: every 30 s during the hunt, every prop still in play whistles. Seekers hear where it comes from.
+- Things don't pose: use **Z / X** to turn instead.
+
+The abilities follow Call of Duty's Prop Hunt ([Black Ops 6 guide](https://www.destructoid.com/black-ops-6-prop-hunt-guide-how-to-play-and-all-available-maps/), [Cold War mode guide](https://callofduty.com/blog/2020/12/black-ops-cold-war-prop-hunt-mode-spotlight-guide)), with a mild flash instead of a stun.
 
 ### Controls
 
@@ -93,6 +129,10 @@ The same steps work on other Node.js hosts that support WebSockets (Railway, Fly
 | Splat (seeker) | Click | Tap the spot, or 💥 for the crosshair |
 | Sniff (seeker) | Q | 👃 button |
 | Taunt (hider) | T | ♪ button |
+| Become a thing (Prop Blind) | Aim at it, then E or click | Tap the thing, or aim the dot and tap 🎭 |
+| Lock in place (Prop Blind) | R | 🔒 button |
+| Decoy (Prop Blind) | G | 👥 button |
+| Flash (Prop Blind) | V | ⚡ button |
 | Scores | Hold Tab | Menu |
 
 Slow device? The game lowers its resolution automatically when frames get slow, and switches to low graphics if that isn't enough. You can also set **Graphics** to low in the menu (☰).
@@ -105,9 +145,11 @@ public/index.html    page layout: home, lobby, HUD, paint panel, overlays
 public/style.css     styling (desktop + phone)
 public/js/main.js    game loop, networking, movement, camera, splatting
 public/js/world.js   building toolkit: lighting, materials, colliders, stairs, walls, map switching
-public/js/maps.js    the four maps
+public/js/maps.js    the four Color Blind maps
+public/js/propmaps.js the three Prop Blind maps (house, office, diner)
+public/js/things.js  the everyday things players can turn into (Prop Blind)
 public/js/props.js   furniture and decorations, including framed procedural paintings
-public/js/avatar.js  the paintable human mannequin, its poses and collision size
+public/js/avatar.js  the paintable human mannequin, its poses, disguises and collision size
 public/js/painter.js paint mode: tools, colour picker, undo
 public/js/input.js   keyboard, mouse, joystick and touch look
 public/js/fx.js      splats, drips, bursts, taunt notes

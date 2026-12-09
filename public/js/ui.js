@@ -10,11 +10,14 @@ const store = {
 
 // Map cards in the lobby (ids match the server's map list).
 const MAP_CARDS = [
-  { id: 'courtyard', name: 'Courtyard', icon: '⛲', meta: 'Outdoor plaza · 5 zones', bg: 'linear-gradient(135deg, #48bfe3, #80b918)' },
-  { id: 'gallery', name: 'Art Gallery', icon: '🖼️', meta: '2 floors · paintings', bg: 'linear-gradient(135deg, #e9c46a, #ae2012)' },
-  { id: 'mansion', name: 'Mansion', icon: '🏰', meta: '2 floors · 10 rooms', bg: 'linear-gradient(135deg, #2f5d50, #b5838d)' },
-  { id: 'market', name: 'Supermarket', icon: '🛒', meta: 'Aisles · fridges · produce', bg: 'linear-gradient(135deg, #ef476f, #ffb703)' },
-  { id: 'random', name: 'Random', icon: '🎲', meta: 'A different map each round', bg: 'linear-gradient(135deg, #6a4c93, #1982c4)' },
+  { id: 'courtyard', game: 'color', name: 'Courtyard', icon: '⛲', meta: 'Outdoor plaza · 5 zones', bg: 'linear-gradient(135deg, #48bfe3, #80b918)' },
+  { id: 'gallery', game: 'color', name: 'Art Gallery', icon: '🖼️', meta: '2 floors · paintings', bg: 'linear-gradient(135deg, #e9c46a, #ae2012)' },
+  { id: 'mansion', game: 'color', name: 'Mansion', icon: '🏰', meta: '2 floors · 10 rooms', bg: 'linear-gradient(135deg, #2f5d50, #b5838d)' },
+  { id: 'market', game: 'color', name: 'Supermarket', icon: '🛒', meta: 'Aisles · fridges · produce', bg: 'linear-gradient(135deg, #ef476f, #ffb703)' },
+  { id: 'house', game: 'prop', name: 'Family House', icon: '🏡', meta: 'Kitchen · bedrooms · garage · yard', bg: 'linear-gradient(135deg, #79a85a, #c1693c)' },
+  { id: 'office', game: 'prop', name: 'Office', icon: '🏢', meta: 'Desks · meeting room · break room', bg: 'linear-gradient(135deg, #5c6773, #2a7f7a)' },
+  { id: 'diner', game: 'prop', name: 'Roadside Diner', icon: '🍔', meta: 'Booths · kitchen · car park', bg: 'linear-gradient(135deg, #b3202e, #f6a03c)' },
+  { id: 'random', game: '*', name: 'Random', icon: '🎲', meta: 'A different map each round', bg: 'linear-gradient(135deg, #6a4c93, #1982c4)' },
 ];
 const mapLabel = (id) => (MAP_CARDS.find((m) => m.id === id) || MAP_CARDS[0]).name;
 
@@ -73,6 +76,10 @@ export class UI {
     });
     for (const id of ['setHide', 'setSeek', 'setSeekers', 'setRounds', 'setInfect']) $(id).addEventListener('change', settings);
     $('mapCards').innerHTML = MAP_CARDS.map((m) => `<button class="map-card" data-map="${m.id}" role="radio" aria-checked="false" style="--bg:${m.bg}"><span class="ic" aria-hidden="true">${m.icon}</span><span class="txt"><b>${m.name}</b><small>${m.meta}</small></span></button>`).join('');
+    $('gameModes').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-game]');
+      if (b && !b.disabled) this.h.settings({ game: b.dataset.game });
+    });
     $('mapCards').addEventListener('click', (e) => {
       const card = e.target.closest('[data-map]');
       if (card && !card.disabled) this.h.settings({ map: card.dataset.map });
@@ -199,13 +206,25 @@ export class UI {
     setSel('setSeek', st.seekTime);
     setSel('setSeekers', st.seekers);
     setSel('setRounds', st.rounds);
+    const game = st.game || 'color';
+    $('gameModes').querySelectorAll('[data-game]').forEach((b) => {
+      const on = b.dataset.game === game;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+      b.disabled = !isHost || !inLobby;
+    });
     const chosen = st.map || 'courtyard';
     $('mapCards').querySelectorAll('[data-map]').forEach((card) => {
       const on = card.dataset.map === chosen;
+      const def = MAP_CARDS.find((m) => m.id === card.dataset.map);
+      card.classList.toggle('off', def.game !== '*' && def.game !== game);
       card.classList.toggle('on', on);
       card.setAttribute('aria-checked', String(on));
       card.disabled = !isHost || !inLobby;
     });
+    $('practise').innerHTML = game === 'prop'
+      ? 'While you wait, aim at any thing and press <b>Become</b> (E) to practise.'
+      : 'While you wait, walk around and press <b>Paint</b> to practise.';
     let note = !inLobby ? `Now playing: ${mapLabel(s.mapId)}` : isHost ? 'Tap a card to choose' : 'Chosen by the host';
     if (inLobby && chosen === 'random') note += ` · exploring ${mapLabel(s.mapId)}`;
     $('mapNote').textContent = note;
@@ -256,11 +275,43 @@ export class UI {
     const key = JSON.stringify(a);
     this.set('actions', 'actions', key, () => {
       $('paintBtn').classList.toggle('hidden', !a.paint);
+      $('becomeBtn').classList.toggle('hidden', !a.become);
+      $('lockBtn').classList.toggle('hidden', !a.lock);
+      $('decoyBtn').classList.toggle('hidden', !a.decoy);
+      $('stunBtn').classList.toggle('hidden', !a.stun);
       $('tauntBtn').classList.toggle('hidden', !a.taunt);
       $('sniffBtn').classList.toggle('hidden', !a.sniff);
       $('fireBtn').classList.toggle('hidden', !a.fire);
       $('jumpBtn').classList.toggle('hidden', !a.jump);
       $('poseBar').classList.toggle('hidden', !a.pose);
+    });
+  }
+
+  // Prop Blind: ability counts and the lock toggle.
+  abilities(decoys, stuns, locked) {
+    this.set('decoyN', 'decoyN', decoys, (el, v) => { el.textContent = v; el.parentElement.classList.toggle('empty', v <= 0); });
+    this.set('stunN', 'stunN', stuns, (el, v) => { el.textContent = v; el.parentElement.classList.toggle('empty', v <= 0); });
+    this.set('lockBtn', 'lockOn', !!locked, (el, v) => {
+      el.classList.toggle('on', v);
+      el.firstChild.textContent = v ? '🔒' : '🔓';
+    });
+  }
+
+  // A white-out that fades over `ms` (a Prop Blind flash).
+  flash(ms) {
+    const el = $('flash');
+    el.classList.remove('hidden', 'on');
+    el.style.setProperty('--ms', `${ms}ms`);
+    void el.offsetWidth;
+    el.classList.add('on');
+    clearTimeout(this.flashT);
+    this.flashT = setTimeout(() => el.classList.add('hidden'), ms + 100);
+  }
+
+  blindText(prop) {
+    this.set('blindText', 'blindMode', prop, (el, v) => {
+      el.textContent = v ? 'The hiders are turning into everyday things. No peeking!' : 'The hiders are painting themselves. No peeking!';
+      $('blindTip').textContent = v ? 'Tip: look for things that move, doubles, and things in odd places. Listen for whistles.' : 'Tip: look for odd shapes, shadows, and paint drips.';
     });
   }
 
@@ -340,7 +391,8 @@ export class UI {
     const nm = (id) => esc(byId.get(id)?.name || 'someone');
     const meP = byId.get(me);
     const iWon = meP && ((r.winner === 'hiders' && r.survivors.includes(me)) || (r.winner === 'seekers' && meP.role === 'seeker'));
-    $('resultTitle').textContent = r.winner === 'hiders' ? '🎨 Hiders win!' : '💥 Seekers win!';
+    const prop = s.settings && s.settings.game === 'prop';
+    $('resultTitle').textContent = r.winner === 'hiders' ? (prop ? '📦 Props win!' : '🎨 Hiders win!') : '💥 Seekers win!';
     $('resultSub').textContent = r.winner === 'hiders'
       ? `${r.survivors.length} hider${r.survivors.length === 1 ? '' : 's'} stayed hidden. ${iWon ? 'Nice work!' : ''}`
       : `Every hider was found. ${iWon ? 'Great hunting!' : ''}`;
