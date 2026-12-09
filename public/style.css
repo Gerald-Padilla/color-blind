@@ -157,9 +157,12 @@ input, select { font: inherit; }
 .act-lock.on { background: var(--accent); color: var(--ink); }
 .act .n { font-size: 0.8rem; font-weight: 900; min-width: 20px; height: 20px; border-radius: 10px; background: rgba(255, 255, 255, 0.18); display: inline-grid; place-items: center; }
 .act.empty { opacity: 0.4; }
-#flash { position: fixed; inset: 0; background: #fffdf2; z-index: 4; pointer-events: none; opacity: 0; }
-#flash.on { animation: flash-fade var(--ms, 3000ms) ease-in forwards; }
-@keyframes flash-fade { 0% { opacity: 1; } 55% { opacity: 0.92; } 100% { opacity: 0; } }
+.act-burst { background: linear-gradient(135deg, #9b5de5, #f15bb5); }
+/* Keyboard shortcuts on the buttons (computers only) */
+.act kbd { font: inherit; font-size: 0.7rem; font-weight: 800; line-height: 1; min-width: 20px; padding: 3px 5px 2px; border-radius: 6px; border: 1.5px solid currentColor; border-bottom-width: 3px; opacity: 0.75; text-align: center; }
+#poseBar button { position: relative; }
+#poseBar kbd { position: absolute; top: 3px; left: 5px; font: inherit; font-size: 0.6rem; font-weight: 800; line-height: 1; opacity: 0.7; }
+body.touch .act kbd, body.touch #poseBar kbd { display: none; }
 .modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 6px; }
 .mode { display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; border-radius: 14px; border: 2px solid transparent; background: rgba(255, 255, 255, 0.07); color: var(--text); }
 .mode .ic { font-size: 1.6rem; line-height: 1; }

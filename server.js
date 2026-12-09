@@ -108,12 +108,15 @@ const GAMES = {
 const DEFAULT_SETTINGS = { game: 'color', hideTime: 120, seekTime: 150, seekers: 0, rounds: 3, infect: false, map: 'courtyard' };
 const LIMITS = { hideTime: [20, 240], seekTime: [30, 600], seekers: [0, 5], rounds: [1, 20] };
 const SHOT_RANGE = 72; // maps are scaled up, so seekers can shoot further
+const SHOT_HIT_MS = 250; // seeker reload after a hit
+const SHOT_MISS_MS = 750; // ...and after a miss or a decoy
+const SHOT_GRACE = 100; // allowance for network jitter, so a shot fired right on time isn't dropped
 const POSE_COUNT = 10;
 // Prop Blind abilities (per hider, per round) and the whistle every hider gives off during the hunt.
 const DECOYS = 3;
-const STUNS = 2;
-const STUN_RANGE = 8;
-const STUN_MS = 3000;
+const BURSTS = 2; // bursts into copies
+const BURST_COPIES = 4; // copies per burst
+const BURST_RANGE = 7; // how far from the hider a copy may land
 const WHISTLE_MS = 30000;
 const PROP_KEY = /^[a-z][a-zA-Z]{1,23}(\.\d{1,2})?$/;
 const mapsFor = (room) => GAMES[room.settings.game] || GAMES.color;
@@ -214,7 +217,7 @@ function addPlayer(room, socket, name, clientId) {
     paint: null,
     prop: '',
     decoys: 0,
-    stuns: 0,
+    bursts: 0,
     nextShot: 0,
     nextSniff: 0,
     nextTaunt: 0,
@@ -252,7 +255,7 @@ function publicState(room) {
       connected: p.connected,
       spawn: p.spawn,
       decoys: p.decoys,
-      stuns: p.stuns,
+      bursts: p.bursts,
     })),
   };
 }
@@ -304,7 +307,7 @@ function toLobby(room, notice) {
     p.role = 'none';
     p.alive = true;
     p.decoys = 0;
-    p.stuns = 0;
+    p.bursts = 0;
   }
   broadcast(room);
   if (notice) io.to(room.code).emit('notice', notice);
@@ -339,7 +342,7 @@ function startRound(room) {
     p.paint = null;
     p.prop = '';
     p.decoys = props ? DECOYS : 0;
-    p.stuns = props ? STUNS : 0;
+    p.bursts = props ? BURSTS : 0;
     p.nextShot = 0;
     p.nextSniff = 0;
     p.nextTaunt = 0;
@@ -431,19 +434,19 @@ setInterval(() => {
   }
 }, 250);
 
-// Position snapshots, ~15 Hz
+// Position snapshots, ~20 Hz
 const r2 = (n) => Math.round(n * 100) / 100;
 setInterval(() => {
   for (const room of rooms.values()) {
     const ps = {};
     let any = false;
     for (const p of room.players.values()) {
-      ps[p.id] = [r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.yaw), p.pose, p.mv, p.prop];
+      ps[p.id] = [r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.yaw), p.pose, p.mv, p.prop, p.st || 0];
       any = true;
     }
     if (any) io.to(room.code).volatile.emit('snap', ps);
   }
-}, 66);
+}, 50);
 
 // ---------------------------------------------------------------------------
 // Sockets
@@ -582,6 +585,8 @@ io.on('connection', (socket) => {
     p.pose = Math.round(num(d.pose, 0, POSE_COUNT - 1, 0));
     p.mv = d.mv ? 1 : 0;
     p.prop = typeof d.pr === 'string' && PROP_KEY.test(d.pr) ? d.pr : '';
+    // The sender's own clock: lets everyone else replay this player's motion at an even pace.
+    p.st = Number.isFinite(d.t) && d.t >= 0 ? Math.round(d.t) : 0;
   });
 
   // Prop Blind: leave a copy of the thing you are where you stand.
@@ -595,20 +600,25 @@ io.on('connection', (socket) => {
     broadcast(room);
   });
 
-  // Prop Blind: a bright flash that blinds nearby seekers for a few seconds (and gives you away).
-  socket.on('stun', () => {
+  // Prop Blind: burst into copies of the thing you are, flung out around you. The client picks
+  // the landing spots (it knows the walls); the server checks they're close by.
+  socket.on('burst', (d) => {
     const { room, p } = ctxOf(socket);
-    if (!room || room.settings.game !== 'prop' || room.phase !== 'seek' || p.role !== 'hider' || !p.alive || p.stuns <= 0) return;
-    p.stuns -= 1;
-    const now = Date.now();
-    const targets = [];
-    for (const q of room.players.values()) {
-      if (q.role !== 'seeker' || !q.alive) continue;
-      if (Math.hypot(q.pos[0] - p.pos[0], q.pos[1] - p.pos[1], q.pos[2] - p.pos[2]) > STUN_RANGE) continue;
-      q.nextShot = Math.max(q.nextShot, now + STUN_MS);
-      targets.push(q.id);
+    if (!room || room.settings.game !== 'prop' || room.phase !== 'seek' || !d) return;
+    if (p.role !== 'hider' || !p.alive || p.bursts <= 0) return;
+    if (typeof d.prop !== 'string' || !PROP_KEY.test(d.prop) || !Array.isArray(d.spots)) return;
+    const spots = d.spots.slice(0, BURST_COPIES).filter((q) => Array.isArray(q) && q.length === 4 && q.every(Number.isFinite)
+      && Math.hypot(q[0] - p.pos[0], q[2] - p.pos[2]) <= BURST_RANGE && Math.abs(q[1] - p.pos[1]) <= 3);
+    if (!spots.length) return;
+    p.bursts -= 1;
+    const from = p.pos.map(r2);
+    const ids = [];
+    for (const q of spots) {
+      const id = crypto.randomBytes(3).toString('hex');
+      ids.push(id);
+      room.decoys.push({ id, by: p.id, prop: d.prop, p: q.slice(0, 3).map(r2), r: r2(q[3]), from });
     }
-    io.to(room.code).emit('fx', { type: 'stun', id: p.id, point: p.pos.map(r2), targets, ms: STUN_MS });
+    io.to(room.code).emit('fx', { type: 'burst', id: p.id, point: from, ids });
     broadcast(room);
   });
 
@@ -639,13 +649,13 @@ io.on('connection', (socket) => {
     if (di >= 0 && dist(p.pos, room.decoys[di].p) <= SHOT_RANGE) {
       // Fooled by a decoy: it pops, and it costs a full reload like any miss.
       const [dec] = room.decoys.splice(di, 1);
-      p.nextShot = now + 1500;
+      p.nextShot = now + SHOT_MISS_MS - SHOT_GRACE;
       io.to(room.code).emit('fx', { type: 'pop', by: p.id, decoy: dec.id, point: point || dec.p, hue: p.hue });
       broadcast(room);
       return;
     }
     if (target && target.role === 'hider' && target.alive && dist(p.pos, target.pos) <= SHOT_RANGE) {
-      p.nextShot = now + 500;
+      p.nextShot = now + SHOT_HIT_MS - SHOT_GRACE;
       p.score += 100;
       room.caught.push({ id: target.id, by: p.id });
       if (room.settings.infect) {
@@ -658,7 +668,7 @@ io.on('connection', (socket) => {
       broadcast(room);
       checkRoundEnd(room);
     } else {
-      p.nextShot = now + 1500;
+      p.nextShot = now + SHOT_MISS_MS - SHOT_GRACE;
       if (point) io.to(room.code).emit('fx', { type: 'splat', by: p.id, point, normal, hue: p.hue });
     }
   });

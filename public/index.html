@@ -42,7 +42,7 @@
           <li>Strike a <b>pose</b> (10 to choose from): crouch, kneel, sit, curl into a ball, lie down, spread out like a star… Press up against a wall and half your body sinks into it.</li>
           <li><b>Seekers</b> are released after the hide timer. Splat anything suspicious. Misses cost you a reload.</li>
           <li>Moving during the hunt leaves paint drips. <b>Taunt</b> for bonus points, if you dare.</li>
-          <li><b>Prop Blind</b> mode: turn into the everyday things around you (a chair, a lamp, a bin…), lock in place, drop decoys and flash seekers. You whistle every 30 seconds, so keep an escape plan.</li>
+          <li><b>Prop Blind</b> mode: turn into the everyday things around you (a chair, a lamp, a bin…), lock in place, drop decoys and burst into a cloud of copies. You whistle every 30 seconds, so keep an escape plan.</li>
         </ul>
       </details>
     </div>
@@ -68,26 +68,26 @@
     <div id="hint"></div>
 
     <div id="poseBar">
-      <button data-action="pose:0" title="Stand (1)"><i>🧍</i><span>Stand</span></button>
-      <button data-action="pose:1" title="Crouch (2)"><i>🦆</i><span>Crouch</span></button>
-      <button data-action="pose:2" title="Kneel (3)"><i>🧎</i><span>Kneel</span></button>
-      <button data-action="pose:3" title="Sit (4)"><i>🪑</i><span>Sit</span></button>
-      <button data-action="pose:4" title="Floor sit (5)"><i>🧘</i><span>Floor</span></button>
-      <button data-action="pose:5" title="Ball (6)"><i>⚪</i><span>Ball</span></button>
-      <button data-action="pose:6" title="Lie on back (7)"><i>🛌</i><span>Lie</span></button>
-      <button data-action="pose:7" title="Lie face down (8)"><i>🐊</i><span>Prone</span></button>
-      <button data-action="pose:8" title="Star (9)"><i>⭐</i><span>Star</span></button>
-      <button data-action="pose:9" title="Arms up (0)"><i>🙌</i><span>Reach</span></button>
+      <button data-action="pose:0" title="Stand (1)"><i>🧍</i><span>Stand</span><kbd>1</kbd></button>
+      <button data-action="pose:1" title="Crouch (2)"><i>🦆</i><span>Crouch</span><kbd>2</kbd></button>
+      <button data-action="pose:2" title="Kneel (3)"><i>🧎</i><span>Kneel</span><kbd>3</kbd></button>
+      <button data-action="pose:3" title="Sit (4)"><i>🪑</i><span>Sit</span><kbd>4</kbd></button>
+      <button data-action="pose:4" title="Floor sit (5)"><i>🧘</i><span>Floor</span><kbd>5</kbd></button>
+      <button data-action="pose:5" title="Ball (6)"><i>⚪</i><span>Ball</span><kbd>6</kbd></button>
+      <button data-action="pose:6" title="Lie on back (7)"><i>🛌</i><span>Lie</span><kbd>7</kbd></button>
+      <button data-action="pose:7" title="Lie face down (8)"><i>🐊</i><span>Prone</span><kbd>8</kbd></button>
+      <button data-action="pose:8" title="Star (9)"><i>⭐</i><span>Star</span><kbd>9</kbd></button>
+      <button data-action="pose:9" title="Arms up (0)"><i>🙌</i><span>Reach</span><kbd>0</kbd></button>
     </div>
 
     <div id="actions">
-      <button data-action="become" id="becomeBtn" class="act act-become">🎭<span>Become</span></button>
-      <button data-action="lock" id="lockBtn" class="act act-lock">🔒<span>Lock</span></button>
-      <button data-action="decoy" id="decoyBtn" class="act act-decoy">👥<span>Decoy</span><b class="n" id="decoyN">3</b></button>
-      <button data-action="stun" id="stunBtn" class="act act-stun">⚡<span>Flash</span><b class="n" id="stunN">2</b></button>
-      <button data-action="paint" id="paintBtn" class="act act-paint">🎨<span>Paint</span></button>
-      <button data-action="taunt" id="tauntBtn" class="act act-taunt">♪<span>Taunt</span></button>
-      <button data-action="sniff" id="sniffBtn" class="act act-sniff">👃<span>Sniff</span></button>
+      <button data-action="become" id="becomeBtn" class="act act-become" title="Become the thing you're aiming at (E or click)">🎭<span>Become</span><kbd>E</kbd></button>
+      <button data-action="lock" id="lockBtn" class="act act-lock" title="Lock in place (R)">🔒<span>Lock</span><kbd>R</kbd></button>
+      <button data-action="decoy" id="decoyBtn" class="act act-decoy" title="Leave a decoy copy (G)">👥<span>Decoy</span><b class="n" id="decoyN">3</b><kbd>G</kbd></button>
+      <button data-action="burst" id="burstBtn" class="act act-burst" title="Burst into copies (V)">✨<span>Burst</span><b class="n" id="burstN">2</b><kbd>V</kbd></button>
+      <button data-action="paint" id="paintBtn" class="act act-paint" title="Paint yourself (E)">🎨<span>Paint</span><kbd>E</kbd></button>
+      <button data-action="taunt" id="tauntBtn" class="act act-taunt" title="Taunt (T)">♪<span>Taunt</span><kbd>T</kbd></button>
+      <button data-action="sniff" id="sniffBtn" class="act act-sniff" title="Sniff for hiders (Q)">👃<span>Sniff</span><kbd>Q</kbd></button>
       <button data-action="fire" id="fireBtn" class="act act-fire touch-only">💥<span>Splat</span></button>
       <button data-action="jump" id="jumpBtn" class="act act-jump touch-only">⤒<span>Jump</span></button>
     </div>
@@ -106,7 +106,6 @@
     </div>
   </div>
 
-  <div id="flash" class="hidden"></div>
   <div id="banner" class="hidden"><h2 id="bannerTitle"></h2><p id="bannerSub"></p></div>
   <div id="toast"></div>
 
@@ -256,7 +255,7 @@
       <div class="controls-help">
         <h3>Controls</h3>
         <p class="desk-only"><b>WASD</b> move · <b>Mouse</b> look (click to lock) · <b>Space</b> jump (high enough to climb onto furniture) · <b>1–9, 0</b> poses · <b>E</b> paint · <b>Z/X</b> turn · <b>T</b> taunt · <b>Click</b> splat · <b>Q</b> sniff · <b>Tab</b> scores</p>
-        <p class="desk-only"><b>Prop Blind:</b> aim at a thing and press <b>E</b> (or click) to become it · <b>R</b> lock in place · <b>G</b> decoy · <b>V</b> flash nearby seekers · <b>Z/X</b> turn</p>
+        <p class="desk-only"><b>Prop Blind:</b> aim at a thing and press <b>E</b> (or click) to become it · <b>R</b> lock in place · <b>G</b> decoy · <b>V</b> burst into copies · <b>Z/X</b> turn</p>
         <p class="touch-only-block">Left thumb: move. Drag the screen to look. As a seeker, tap a spot to splat it. In Prop Blind, tap a thing (or aim the dot and tap 🎭) to become it.</p>
       </div>
     </div>

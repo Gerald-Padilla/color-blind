@@ -97,7 +97,10 @@ export class Sfx {
     this.tone({ f: 2300, to: 1200, dur: 0.3, type: 'sine', vol: 0.22 * vol, delay: 0.26, pan });
   }
   poof() { this.noise({ dur: 0.18, vol: 0.35, freq: 1800, q: 0.6 }); this.tone({ f: 500, to: 900, dur: 0.12, type: 'sine', vol: 0.12 }); }
-  flash(vol = 1, pan = 0) { this.noise({ dur: 0.5, vol: 0.6 * vol, freq: 3000, q: 0.4, pan }); this.tone({ f: 2400, to: 300, dur: 0.5, type: 'sawtooth', vol: 0.1 * vol, pan }); }
+  burst(vol = 1, pan = 0) {
+    this.noise({ dur: 0.3, vol: 0.5 * vol, freq: 1400, q: 0.5, pan });
+    for (let i = 0; i < 4; i++) this.tone({ f: 500 + i * 220, to: 900 + i * 300, dur: 0.12, type: 'sine', vol: 0.1 * vol, delay: 0.04 + i * 0.05, pan });
+  }
   pop(vol = 1, pan = 0) { this.tone({ f: 300, to: 1200, dur: 0.1, type: 'square', vol: 0.15 * vol, pan }); this.noise({ dur: 0.15, vol: 0.4 * vol, freq: 900, pan }); }
   lock(on) { this.tone({ f: on ? 400 : 600, to: on ? 250 : 900, dur: 0.09, type: 'square', vol: 0.1 }); }
   sniff(level) {

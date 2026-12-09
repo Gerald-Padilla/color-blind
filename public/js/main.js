@@ -119,7 +119,11 @@ if (!clientId) {
 const POSE_SPEED = [1, 0.6, 0.45, 0.45, 0.35, 0.5, 0.3, 0.35, 0.8, 0.9];
 const JUMP_SPEED = 10.5; // ~2.3 m high: enough to hop onto counters, stalls and crates
 // Prop Blind
-const PROP_SPEED = 8.0; // hiders run a little faster than in Color Blind, to break away and re-hide
+const PROP_SPEED = 7.2; // a little slower than seekers (7.6), far quicker than Color Blind hiders
+const BURST_COPIES = 4; // copies a hider bursts into
+const SHOT_HIT_MS = 250; // seeker reload after a hit
+const SHOT_MISS_MS = 750; // ...and after a miss or a decoy
+const INTERP_MS = 130; // other players are drawn this far in the past, so they move at an even pace
 const CHANGE_MS = 5000; // during the hunt, how often a hider can turn into something else
 const REACH = 4.5; // how far from the hider a thing can be copied
 const PROP_CLIP = 0.75; // the solid part of a thing (the rest may sink into walls and furniture)
@@ -158,7 +162,8 @@ const S = {
   shape: null, // key of the thing I am (null = mannequin)
   lock: false,
   nextChange: 0,
-  stunUntil: 0,
+  flyIn: new Set(), // decoy ids that should fly out of a hider (a burst)
+  camY: null,
   target: null,
   decoys: new Map(), // id -> { group, world }
 };
@@ -515,7 +520,7 @@ function enterPhase(phase, prev) {
         sfx.go();
       } else if (amHiderAlive()) {
         if (S.mode !== 'walk') S.mode = 'walk';
-        if (propGame()) ui.banner('Seekers released!', `You whistle every 30 s. ${isTouch ? '🔒 Lock, 👥 decoy, ⚡ flash' : 'R lock · G decoy · V flash'} to stay alive.`, 3200);
+        if (propGame()) ui.banner('Seekers released!', `You whistle every 30 s. ${isTouch ? '🔒 Lock, 👥 decoy, ✨ burst' : 'R lock · G decoy · V burst'} to stay alive.`, 3200);
         else ui.banner('Seekers released!', 'Freeze! Moving leaves paint drips.', 2600);
         sfx.go();
       } else if (S.mode !== 'spectate') startSpectating();
@@ -582,7 +587,7 @@ function onSnap(ps) {
     if (id === S.me) continue;
     const P = S.players.get(id);
     if (!P) continue;
-    const [x, y, z, yaw, pose, mv, prop = ''] = ps[id];
+    const [x, y, z, yaw, pose, mv, prop = '', st = 0] = ps[id];
     if (!P.tgt) {
       P.tgt = { x, y, z, yaw, pose, mv, prop };
       P.av.root.position.set(x, y, z);
@@ -590,7 +595,35 @@ function onSnap(ps) {
       P.av.setPose(pose, true);
       refreshVisibility();
     } else Object.assign(P.tgt, { x, y, z, yaw, pose, mv, prop });
+    addSample(P, st, x, y, z, yaw);
   }
+}
+
+// Other players are replayed from a short buffer of their recent positions, timed by the sender's
+// own clock, so they glide at an even pace instead of lurching towards each new update.
+function addSample(P, st, x, y, z, yaw) {
+  const now = performance.now();
+  const b = P.buf || (P.buf = []);
+  let t = now;
+  if (st) {
+    if (st === P.lastSt) return; // the server re-sent the same update
+    if (st < (P.lastSt || 0)) {
+      b.length = 0; // they reloaded the page: their clock restarted
+      P.lat = undefined;
+    }
+    P.lastSt = st;
+    const lat = now - st;
+    if (P.lat === undefined || lat < P.lat) P.lat = lat;
+    else P.lat += (lat - P.lat) * 0.02;
+    t = st + P.lat;
+  }
+  const last = b[b.length - 1];
+  if (last) {
+    if (Math.hypot(x - last.x, z - last.z) > 8 || Math.abs(y - last.y) > 4) b.length = 0; // respawn: jump there
+    else if (t <= last.t) t = last.t + 1;
+  }
+  b.push({ t, x, y, z, yaw });
+  if (b.length > 30) b.shift();
 }
 
 // ---------------------------------------------------------------------------
@@ -638,20 +671,16 @@ function onFx(e) {
     fx.note(top);
     const [v, pan] = spatial(pos);
     sfx.whistle(v, pan);
-  } else if (e.type === 'stun') {
+  } else if (e.type === 'burst') {
     const P = S.players.get(e.id);
-    const pos = P ? P.av.root.position.clone().add(new THREE.Vector3(0, 0.4, 0)) : new THREE.Vector3(...e.point);
-    fx.flash(pos);
+    const pos = P ? P.av.root.position.clone() : new THREE.Vector3(...e.point);
+    pos.y += 0.4;
+    fx.burst(pos, '#ffffff', 36, 6);
+    fx.burst(pos, '#ffd60a', 18, 4);
     const [v, pan] = spatial(pos);
-    sfx.flash(v, pan);
-    if ((e.targets || []).includes(S.me)) {
-      const now = performance.now();
-      S.stunUntil = now + e.ms;
-      S.nextShot = Math.max(S.nextShot, now + e.ms);
-      S.shotDur = e.ms;
-      ui.flash(e.ms);
-    }
-    if (e.targets?.length) ui.feed(`⚡ <b>${esc(nameOf(e.id))}</b> flashed ${e.targets.length === 1 ? `<b>${esc(nameOf(e.targets[0]))}</b>` : `${e.targets.length} seekers`}!`);
+    sfx.burst(v, pan);
+    for (const id of e.ids || []) S.flyIn.add(id);
+    ui.feed(`✨ <b>${esc(nameOf(e.id))}</b> burst into ${(e.ids || []).length} copies!`);
   } else if (e.type === 'pop') {
     const D = S.decoys.get(e.decoy);
     const pos = D ? D.group.position.clone().add(new THREE.Vector3(0, 0.3, 0)) : new THREE.Vector3(...e.point);
@@ -830,12 +859,77 @@ function dropDecoy() {
   sfx.pose();
 }
 
-function flashSeekers() {
+// Burst into copies of the thing you are, flung out around you, to confuse the seekers.
+function burstClones() {
   if (!amPropHider() || S.mode !== 'walk') return;
-  if (S.room.phase !== 'seek') return ui.toast('Save the flash for the hunt');
-  if ((meInfo()?.stuns || 0) <= 0) return ui.toast('No flashes left this round');
+  if (S.room.phase !== 'seek') return ui.toast('Save the burst for the hunt');
+  if (!S.shape) return ui.toast('Become a thing first');
+  if ((meInfo()?.bursts || 0) <= 0) return ui.toast('No bursts left this round');
+  const spots = burstSpots();
+  if (spots.length < 2) return ui.toast('Not enough room to burst here');
   sendState(0, true);
-  socket.emit('stun');
+  socket.emit('burst', { prop: S.shape, spots });
+}
+
+// Landing spots for the copies: around the hider, on the floor (or furniture), never through a wall.
+const _bo = new THREE.Vector3();
+const _bd = new THREE.Vector3();
+function burstSpots() {
+  const def = thingDef(S.shape);
+  if (!def) return [];
+  const h = def.size[2];
+  const spots = [];
+  const base = Math.random() * Math.PI * 2;
+  for (let i = 0; i < BURST_COPIES * 4 && spots.length < BURST_COPIES; i++) {
+    const a = base + ((i % BURST_COPIES) / BURST_COPIES) * Math.PI * 2 + (Math.random() - 0.5) * 1.2;
+    const r = 2 + Math.random() * 3;
+    const x = S.pos.x + Math.sin(a) * r;
+    const z = S.pos.z + Math.cos(a) * r;
+    const f = normAngle(S.facing + (Math.random() - 0.5) * 1.6);
+    const [ex, ez] = extentsFor(0, f, S.shape);
+    if (Math.abs(x) > world.bounds - ex || Math.abs(z) > world.boundsZ - ez) continue;
+    _bo.set(S.pos.x, S.pos.y + 1.2, S.pos.z);
+    _bd.set(x - S.pos.x, 0, z - S.pos.z);
+    const len = _bd.length();
+    _bd.divideScalar(len);
+    if (world.rayHit(_bo, _bd, len + Math.max(ex, ez)) !== null) continue;
+    const y = groundBelow(x, z, ex, ez, S.pos.y + 0.6);
+    if (world.colliders.some((c) => overlapsBox(c, x, y, z, ex, ez, h))) continue;
+    if (spots.some((q) => Math.abs(q[0] - x) < ex * 2 + 0.2 && Math.abs(q[2] - z) < ez * 2 + 0.2)) continue;
+    spots.push([r2(x), r2(y), r2(z), r2(f)]);
+  }
+  return spots;
+}
+
+function groundBelow(x, z, ex, ez, maxY) {
+  let y = 0;
+  for (const c of world.colliders) {
+    if (c.maxY > y && c.maxY <= maxY && x + ex > c.minX && x - ex < c.maxX && z + ez > c.minZ && z - ez < c.maxZ) y = c.maxY;
+  }
+  return y;
+}
+
+// Copies from a burst fly out of the hider in an arc, spinning and growing to full size.
+function updateDecoys(dt) {
+  for (const D of S.decoys.values()) {
+    const f = D.fly;
+    if (!f) continue;
+    f.t += dt;
+    const u = Math.min(1, f.t / f.dur);
+    const e = 1 - (1 - u) * (1 - u);
+    const g = D.group;
+    g.position.lerpVectors(f.from, f.to, e);
+    g.position.y += Math.sin(u * Math.PI) * f.lift;
+    g.rotation.y = f.r + f.spin * (1 - e);
+    g.scale.setScalar(0.3 + 0.7 * e);
+    if (u >= 1) {
+      D.fly = null;
+      g.position.copy(f.to);
+      g.rotation.y = f.r;
+      g.scale.setScalar(1);
+      fx.burst(f.to.clone().setY(f.to.y + 0.2), '#ffffff', 8, 1.5);
+    }
+  }
 }
 
 // Show remote decoys (copies of things left behind by hiders).
@@ -855,7 +949,13 @@ function syncDecoys(list = []) {
     g.rotation.y = d.r;
     g.traverse((m) => { if (m.isMesh) m.userData.decoy = d.id; });
     scene.add(g);
-    S.decoys.set(d.id, { group: g, world });
+    const D = { group: g, world };
+    if (S.flyIn.delete(d.id) && Array.isArray(d.from)) {
+      D.fly = { from: new THREE.Vector3(...d.from), to: g.position.clone(), r: d.r, t: 0, dur: 0.4 + Math.random() * 0.2, spin: (Math.random() < 0.5 ? -1 : 1) * (3 + Math.random() * 4), lift: 0.8 + Math.random() * 0.8 };
+      g.position.copy(D.fly.from);
+      g.scale.setScalar(0.3);
+    }
+    S.decoys.set(d.id, D);
   }
 }
 
@@ -916,7 +1016,6 @@ function tryShoot(x, y) {
   if (!(S.room?.phase === 'seek' && amSeeker() && S.mode === 'walk')) return;
   const now = performance.now();
   if (now < S.nextShot) return;
-  if (now < S.stunUntil) return;
   if (x == null) ndc.set(0, 0);
   else {
     const r = canvas.getBoundingClientRect();
@@ -938,7 +1037,7 @@ function tryShoot(x, y) {
   sfx.shoot();
   const av = hit && hit.object.userData.avatar;
   const decoy = hit && hit.object.userData.decoy;
-  S.shotDur = av ? 500 : 1500;
+  S.shotDur = av ? SHOT_HIT_MS : SHOT_MISS_MS;
   S.nextShot = now + S.shotDur;
   if (!hit) {
     socket.emit('shoot', { target: null, point: null });
@@ -988,8 +1087,8 @@ input.on('action', (a) => {
     case 'decoy':
       dropDecoy();
       break;
-    case 'stun':
-      flashSeekers();
+    case 'burst':
+      burstClones();
       break;
     case 'taunt':
       taunt();
@@ -1219,19 +1318,25 @@ function updateLocal(dt) {
   const cy = Math.cos(S.yaw);
   const wx = -sy * mv.y + cy * mv.x;
   const wz = -cy * mv.y - sy * mv.x;
-  const k = Math.min(1, (S.onGround ? 12 : 6) * dt);
-  S.vel.x += (wx * speed - S.vel.x) * k;
-  S.vel.z += (wz * speed - S.vel.z) * k;
-  if (S.jumpQueued) {
-    if (S.onGround && !frozen) {
-      S.vel.y = JUMP_SPEED;
-      S.onGround = false;
-      sfx.jump();
+  // Small, even physics steps: the same feel at any frame rate, and no falling through floors on
+  // slow devices.
+  const n = Math.max(1, Math.ceil(dt / 0.034));
+  const step = dt / n;
+  for (let i = 0; i < n; i++) {
+    const k = Math.min(1, (S.onGround ? 12 : 6) * step);
+    S.vel.x += (wx * speed - S.vel.x) * k;
+    S.vel.z += (wz * speed - S.vel.z) * k;
+    if (S.jumpQueued) {
+      if (S.onGround && !frozen) {
+        S.vel.y = JUMP_SPEED;
+        S.onGround = false;
+        sfx.jump();
+      }
+      S.jumpQueued = false;
     }
-    S.jumpQueued = false;
+    S.vel.y -= 24 * step;
+    moveAndCollide(step);
   }
-  S.vel.y -= 24 * dt;
-  moveAndCollide(dt);
   S.moving = Math.hypot(S.vel.x, S.vel.z) > 0.6;
   if (firstPerson()) S.facing = S.yaw + Math.PI;
   else if (Math.hypot(wx, wz) > 0.1) turnTo(lerpAngle(S.facing, Math.atan2(wx, wz), Math.min(1, dt * 12)));
@@ -1282,10 +1387,15 @@ function updateCamera(dt) {
     return;
   }
   const h = heightFor(S.pose, S.shape);
-  _t.set(S.pos.x, S.pos.y + Math.min(h, 1.5) * 0.8 + 0.3, S.pos.z);
+  const ty = S.pos.y + Math.min(h, 1.5) * 0.8 + 0.3;
+  // Glide over steps, landings and pose changes instead of jolting with every ledge.
+  S.camY = S.camY === null || Math.abs(ty - S.camY) > 3 ? ty : S.camY + (ty - S.camY) * (1 - Math.exp(-dt * 12));
+  _t.set(S.pos.x, S.camY, S.pos.z);
   _d.set(Math.sin(S.yaw) * Math.cos(S.pitch), Math.sin(S.pitch), Math.cos(S.yaw) * Math.cos(S.pitch));
   let dist = S.camDist;
-  const hit = world.rayHit(_t, _d, dist + 0.3); // collider boxes: much cheaper than mesh raycasts
+  // Walls, tall things and anything overhead stop the camera; it may pass over chairs, bins and
+  // other low clutter, so it doesn't keep zooming in and out as you walk through a room.
+  const hit = world.rayHit(_t, _d, dist + 0.3, 1.2);
   if (hit !== null) dist = Math.max(0.5, hit - 0.25);
   // Pull in at once (never look through walls) but ease back out, so brushing past a prop
   // doesn't make the camera jump back and forth.
@@ -1295,20 +1405,38 @@ function updateCamera(dt) {
   camera.lookAt(_t);
 }
 
+const _rp = new THREE.Vector3();
 function updateRemotes(dt) {
-  const k = 1 - Math.exp(-dt * 14);
+  const rt = performance.now() - INTERP_MS;
+  const k = 1 - Math.exp(-dt * 30); // a light touch, only to hide small corrections
   const phase = S.room.phase;
   for (const [id, P] of S.players) {
     if (id === S.me || !P.tgt) continue;
     const r = P.av.root;
     const t = P.tgt;
-    if (Math.hypot(r.position.x - t.x, r.position.z - t.z) > 8) r.position.set(t.x, t.y, t.z);
-    else {
-      r.position.x += (t.x - r.position.x) * k;
-      r.position.y += (t.y - r.position.y) * k;
-      r.position.z += (t.z - r.position.z) * k;
+    const b = P.buf;
+    if (b && b.length) {
+      while (b.length > 2 && b[1].t <= rt) b.shift();
+      const a = b[0];
+      const c = b[1];
+      let yaw;
+      if (!c || rt <= a.t) {
+        _rp.set(a.x, a.y, a.z);
+        yaw = a.yaw;
+      } else if (rt < c.t) {
+        const u = (rt - a.t) / (c.t - a.t);
+        _rp.set(a.x + (c.x - a.x) * u, a.y + (c.y - a.y) * u, a.z + (c.z - a.z) * u);
+        yaw = lerpAngle(a.yaw, c.yaw, u);
+      } else {
+        // An update is late: keep going the same way for a moment.
+        const ahead = Math.min(rt - c.t, 60) / Math.max(16, c.t - a.t);
+        _rp.set(c.x + (c.x - a.x) * ahead, c.y, c.z + (c.z - a.z) * ahead);
+        yaw = c.yaw;
+      }
+      if (r.position.distanceToSquared(_rp) > 9) r.position.copy(_rp);
+      else r.position.lerp(_rp, k);
+      r.rotation.y = lerpAngle(r.rotation.y, yaw, k);
     }
-    r.rotation.y = lerpAngle(r.rotation.y, t.yaw, k);
     P.av.setPose(t.pose);
     setLook(P, t.prop);
     if (phase === 'seek' && P.info.role === 'hider' && P.info.alive && t.mv && r.visible && !propGame()) {
@@ -1323,9 +1451,9 @@ function updateRemotes(dt) {
 
 function sendState(now, force = false) {
   if (S.mode === 'spectate' || !socket.connected || !S.me) return;
-  if (!force && now - S.lastSend < 66) return;
+  if (!force && now - S.lastSend < 50) return;
   if (!force) S.lastSend = now;
-  const msg = { p: [r2(S.pos.x), r2(S.pos.y), r2(S.pos.z)], r: r2(normAngle(S.facing)), pose: S.pose, mv: S.moving ? 1 : 0, pr: propGame() ? S.shape || '' : '' };
+  const msg = { p: [r2(S.pos.x), r2(S.pos.y), r2(S.pos.z)], r: r2(normAngle(S.facing)), pose: S.pose, mv: S.moving ? 1 : 0, pr: propGame() ? S.shape || '' : '', t: Math.round(performance.now()) };
   if (force) socket.emit('state', msg);
   else socket.volatile.emit('state', msg);
 }
@@ -1369,7 +1497,7 @@ function updateHud(now) {
     become: becoming,
     lock: becoming && !!S.shape,
     decoy: propHider,
-    stun: propHider && seekNow,
+    burst: propHider && seekNow,
     taunt: (seekNow && amHiderAlive()) || s.phase === 'lobby',
     sniff: shooting,
     fire: shooting && isTouch,
@@ -1377,7 +1505,7 @@ function updateHud(now) {
     pose: !firstPerson() && S.mode === 'walk' && !(round && myRole() === 'spectator') && !S.shape,
   });
   ui.pose(S.pose);
-  if (prop) ui.abilities(me.decoys || 0, me.stuns || 0, S.lock);
+  if (prop) ui.abilities(me.decoys || 0, me.bursts || 0, S.lock);
   const changeLeft = seekNow ? Math.max(0, S.nextChange - now) : 0;
   if (becoming) ui.crosshair(input.locked || isTouch, changeLeft / CHANGE_MS);
   else ui.crosshair(shooting && (input.locked || isTouch), Math.max(0, (S.nextShot - now) / S.shotDur));
@@ -1400,7 +1528,7 @@ function updateHud(now) {
     else if (t) hint = t;
     else if (!isTouch && !input.locked && !input.lockUnavailable) hint = 'Click to aim, then point at a thing to copy it';
     else if (s.phase === 'hide') hint = isTouch ? 'Aim the dot at a thing (or tap it) to become it' : 'Aim at a thing, E to become it · Z/X turn · R lock';
-    else if (seekNow) hint = isTouch ? 'You whistle every 30 s · 🔒 lock · 👥 decoy · ⚡ flash' : 'You whistle every 30 s · R lock · G decoy · V flash · T taunt';
+    else if (seekNow) hint = isTouch ? 'You whistle every 30 s · 🔒 lock · 👥 decoy · ✨ burst' : 'You whistle every 30 s · R lock · G decoy · V burst · T taunt';
     else hint = isTouch ? 'Practise: aim at a thing and tap 🎭' : 'Practise: click, aim at any thing, press E to become it';
   } else if (s.phase === 'hide' && myRole() === 'hider') hint = isTouch ? 'Find a spot, then tap 🎨 Paint' : 'Find a spot, press E to paint · 1–0 to pose · Space to climb';
   else if (seekNow && amHiderAlive()) hint = 'Stay still! Moving leaves drips · Taunt for points';
@@ -1414,12 +1542,13 @@ function updateHud(now) {
 let last = performance.now();
 function frame(now) {
   const frameSecs = (now - last) / 1000;
-  const dt = Math.min(0.05, frameSecs);
+  const dt = Math.min(0.1, frameSecs);
   last = now;
   const t = now / 1000;
   if (S.room && S.me) {
     updateLocal(dt);
     updateRemotes(dt);
+    updateDecoys(dt);
     refreshVisibilityCheap();
     updateCamera(dt);
     updateTarget();

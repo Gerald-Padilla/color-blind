@@ -11,6 +11,43 @@ import { THINGS, buildThing, parseKey, turnedBox } from './things.js';
 const MAPS = { ...COLOR_MAPS, ...PROP_MAPS };
 
 // game: which mode the map belongs to (Color Blind or Prop Blind).
+// Ray vs box (slab test): entry distance, or -1 for a miss within `far`.
+function slab(o, d, c, far) {
+  let t0 = 0;
+  let t1 = far;
+  if (Math.abs(d.x) < 1e-9) {
+    if (o.x < c.minX || o.x > c.maxX) return -1;
+  } else {
+    let a = (c.minX - o.x) / d.x;
+    let b = (c.maxX - o.x) / d.x;
+    if (a > b) { const s = a; a = b; b = s; }
+    if (a > t0) t0 = a;
+    if (b < t1) t1 = b;
+    if (t0 > t1) return -1;
+  }
+  if (Math.abs(d.y) < 1e-9) {
+    if (o.y < c.minY || o.y > c.maxY) return -1;
+  } else {
+    let a = (c.minY - o.y) / d.y;
+    let b = (c.maxY - o.y) / d.y;
+    if (a > b) { const s = a; a = b; b = s; }
+    if (a > t0) t0 = a;
+    if (b < t1) t1 = b;
+    if (t0 > t1) return -1;
+  }
+  if (Math.abs(d.z) < 1e-9) {
+    if (o.z < c.minZ || o.z > c.maxZ) return -1;
+  } else {
+    let a = (c.minZ - o.z) / d.z;
+    let b = (c.maxZ - o.z) / d.z;
+    if (a > b) { const s = a; a = b; b = s; }
+    if (a > t0) t0 = a;
+    if (b < t1) t1 = b;
+    if (t0 > t1) return -1;
+  }
+  return t0;
+}
+
 export const MAP_LIST = [
   { id: 'courtyard', name: 'Courtyard', game: 'color' },
   { id: 'gallery', name: 'Art Gallery', floors: 2, game: 'color' },
@@ -618,25 +655,14 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
   // ---- queries (colliders are now in world units) ----
   // Distance along a ray to the first collider box (slab test), or null.
   // Used for camera collision: far cheaper than raycasting the meshes.
-  W.rayHit = (o, d, far) => {
+  // Distance along a ray to the first collider box (null if none within `far`). With minH, low
+  // floor-standing boxes (shorter than minH) are ignored. No allocations: this runs every frame.
+  W.rayHit = (o, d, far, minH = 0) => {
     let best = far;
     for (const c of W.colliders) {
-      let t0 = 0;
-      let t1 = best;
-      let hit = true;
-      for (const [oa, da, mn, mx] of [[o.x, d.x, c.minX, c.maxX], [o.y, d.y, c.minY, c.maxY], [o.z, d.z, c.minZ, c.maxZ]]) {
-        if (Math.abs(da) < 1e-9) {
-          if (oa < mn || oa > mx) { hit = false; break; }
-          continue;
-        }
-        let a = (mn - oa) / da;
-        let b = (mx - oa) / da;
-        if (a > b) [a, b] = [b, a];
-        if (a > t0) t0 = a;
-        if (b < t1) t1 = b;
-        if (t0 > t1) { hit = false; break; }
-      }
-      if (hit && t0 > 1e-4 && t0 < best) best = t0; // origin inside a box doesn't count
+      if (minH && c.minY < 0.5 && c.maxY - c.minY < minH) continue;
+      const t0 = slab(o, d, c, best);
+      if (t0 > 1e-4 && t0 < best) best = t0; // origin inside a box doesn't count
     }
     return best < far ? best : null;
   };
@@ -645,22 +671,8 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
     let best = null;
     let bestT = far;
     for (const c of W.things) {
-      let t0 = 0;
-      let t1 = bestT;
-      let hit = true;
-      for (const [oa, da, mn, mx] of [[o.x, d.x, c.minX, c.maxX], [o.y, d.y, c.minY, c.maxY], [o.z, d.z, c.minZ, c.maxZ]]) {
-        if (Math.abs(da) < 1e-9) {
-          if (oa < mn || oa > mx) { hit = false; break; }
-          continue;
-        }
-        let a = (mn - oa) / da;
-        let b = (mx - oa) / da;
-        if (a > b) [a, b] = [b, a];
-        if (a > t0) t0 = a;
-        if (b < t1) t1 = b;
-        if (t0 > t1) { hit = false; break; }
-      }
-      if (hit && t0 > 1e-4 && t0 < bestT) {
+      const t0 = slab(o, d, c, bestT);
+      if (t0 > 1e-4 && t0 < bestT) {
         bestT = t0;
         best = c;
       }

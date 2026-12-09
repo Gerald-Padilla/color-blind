@@ -88,7 +88,7 @@ export class Input {
       this.keys.add(e.code);
       const map = {
         Space: 'jump', KeyE: 'paint', KeyT: 'taunt', KeyQ: 'sniff', KeyF: 'fire', KeyZ: 'turnL', KeyX: 'turnR', KeyM: 'menu', KeyP: 'paint',
-        KeyR: 'lock', KeyG: 'decoy', KeyV: 'stun',
+        KeyR: 'lock', KeyG: 'decoy', KeyV: 'burst',
       };
       if (map[e.code]) {
         if (e.code === 'Space') e.preventDefault();

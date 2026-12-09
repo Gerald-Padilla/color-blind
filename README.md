@@ -10,7 +10,7 @@ A 3D paint-to-hide party game that runs in the browser. One person hosts, everyo
 The host picks the mode in the lobby:
 
 - **Color Blind**: paint your mannequin to blend into the scenery and strike a pose. Move slowly during the hunt, because you leave paint drips.
-- **Prop Blind**: turn into the everyday things around you (a chair, a lamp, a laundry basket, a fire extinguisher…) and hide in plain sight. Props run a little faster than seekers, so you can break away, change into something else and hide again. Inspired by Call of Duty's Prop Hunt, with its lock, decoy, flash and whistle rules (see [Prop Blind](#prop-blind) below).
+- **Prop Blind**: turn into the everyday things around you (a chair, a lamp, a laundry basket, a fire extinguisher…) and hide in plain sight. Props run much faster than Color Blind hiders (just a little slower than seekers), so you can break away, change into something else and hide again. Inspired by Call of Duty's Prop Hunt, with its lock, decoy and whistle rules plus a burst into copies (see [Prop Blind](#prop-blind) below).
 
 ### Color Blind maps
 
@@ -87,7 +87,7 @@ The same steps work on other Node.js hosts that support WebSockets (Railway, Fly
 | | Hiders | Seekers |
 |---|---|---|
 | Hide phase | Find a spot, press **Paint**, colour your mannequin, pick a pose | Blindfolded at the start point |
-| Hunt phase | Move slowly (you leave paint drips!). **Taunt** for bonus points | Splat suspicious spots. Misses cost a 1.5 s reload. **Sniff** says if a hider is hot, warm or cold |
+| Hunt phase | Move slowly (you leave paint drips!). **Taunt** for bonus points | Splat suspicious spots. A hit costs a 0.25 s reload, a miss 0.75 s. **Sniff** says if a hider is hot, warm or cold |
 
 **Painting tools:** Brush, Spray (speckles for grass/gravel), Fill, and **Pick**, which grabs the exact colour of anything you tap in the world. Use ◐− / ◐+ to darken or lighten a colour, and ⟲ ⟳ to turn yourself. Your character is one smooth figure (only the head is a separate piece), and you can paint anywhere on it. With the Brush or Spray selected every drag paints; use **✋ Move**, right-drag or two fingers to turn the camera.
 
@@ -106,17 +106,19 @@ The rounds, timers, roles and scoring are the same as Color Blind. What changes:
 | | Props (hiders) | Seekers |
 |---|---|---|
 | Hide phase | You start as a random small thing. Aim at any thing near you and press **Become** to turn into an exact copy of it (it also copies which way it faces). Change as often as you like | Blindfolded at the start point |
-| Hunt phase | Run (props are slightly faster than seekers), change into something else every 5 s, **Lock** in place, drop **Decoys**, **Flash** seekers, **Taunt**. You **whistle every 30 s**, so don't get too comfy | Splat things that look wrong: doubles, things that move, things in odd places. Misses (and decoys) cost a 1.5 s reload |
+| Hunt phase | Run (props are a little slower than seekers), change into something else every 5 s, **Lock** in place, drop **Decoys**, **Burst** into copies, **Taunt**. You **whistle every 30 s**, so don't get too comfy | Splat things that look wrong: doubles, things that move, things in odd places. Misses (and decoys) cost a 0.75 s reload |
 
 - **Lock** holds you perfectly still while you look around. Unlock to move or turn.
 - **Decoy** (3 per round) leaves a copy of your current thing where you stand. Seekers who splat one waste a shot.
-- **Flash** (2 per round) blinds every seeker within 8 m for 3 seconds: their screen goes white and they can't shoot.
+- **Burst** (2 per round) blows you apart into 4 copies of your current thing that fly out 2–5 m around you. You stay where you were, so slip away while the seekers guess which one is real. Each copy pops when splatted, like a decoy.
 - **Whistle**: every 30 s during the hunt, every prop still in play whistles. Seekers hear where it comes from.
 - Things don't pose: use **Z / X** to turn instead.
 
-The abilities follow Call of Duty's Prop Hunt ([Black Ops 6 guide](https://www.destructoid.com/black-ops-6-prop-hunt-guide-how-to-play-and-all-available-maps/), [Cold War mode guide](https://callofduty.com/blog/2020/12/black-ops-cold-war-prop-hunt-mode-spotlight-guide)), with a mild flash instead of a stun.
+The abilities follow Call of Duty's Prop Hunt ([Black Ops 6 guide](https://www.destructoid.com/black-ops-6-prop-hunt-guide-how-to-play-and-all-available-maps/), [Cold War mode guide](https://callofduty.com/blog/2020/12/black-ops-cold-war-prop-hunt-mode-spotlight-guide)), with a burst into copies instead of a stun.
 
 ### Controls
+
+On a computer, every button shows its keyboard shortcut.
 
 | Action | Keyboard / mouse | Touch |
 |---|---|---|
@@ -132,7 +134,7 @@ The abilities follow Call of Duty's Prop Hunt ([Black Ops 6 guide](https://www.d
 | Become a thing (Prop Blind) | Aim at it, then E or click | Tap the thing, or aim the dot and tap 🎭 |
 | Lock in place (Prop Blind) | R | 🔒 button |
 | Decoy (Prop Blind) | G | 👥 button |
-| Flash (Prop Blind) | V | ⚡ button |
+| Burst into copies (Prop Blind) | V | ✨ button |
 | Scores | Hold Tab | Menu |
 
 Slow device? The game lowers its resolution automatically when frames get slow, and switches to low graphics if that isn't enough. You can also set **Graphics** to low in the menu (☰).

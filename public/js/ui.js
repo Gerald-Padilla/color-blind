@@ -278,7 +278,7 @@ export class UI {
       $('becomeBtn').classList.toggle('hidden', !a.become);
       $('lockBtn').classList.toggle('hidden', !a.lock);
       $('decoyBtn').classList.toggle('hidden', !a.decoy);
-      $('stunBtn').classList.toggle('hidden', !a.stun);
+      $('burstBtn').classList.toggle('hidden', !a.burst);
       $('tauntBtn').classList.toggle('hidden', !a.taunt);
       $('sniffBtn').classList.toggle('hidden', !a.sniff);
       $('fireBtn').classList.toggle('hidden', !a.fire);
@@ -288,24 +288,13 @@ export class UI {
   }
 
   // Prop Blind: ability counts and the lock toggle.
-  abilities(decoys, stuns, locked) {
+  abilities(decoys, bursts, locked) {
     this.set('decoyN', 'decoyN', decoys, (el, v) => { el.textContent = v; el.parentElement.classList.toggle('empty', v <= 0); });
-    this.set('stunN', 'stunN', stuns, (el, v) => { el.textContent = v; el.parentElement.classList.toggle('empty', v <= 0); });
+    this.set('burstN', 'burstN', bursts, (el, v) => { el.textContent = v; el.parentElement.classList.toggle('empty', v <= 0); });
     this.set('lockBtn', 'lockOn', !!locked, (el, v) => {
       el.classList.toggle('on', v);
       el.firstChild.textContent = v ? '🔒' : '🔓';
     });
-  }
-
-  // A white-out that fades over `ms` (a Prop Blind flash).
-  flash(ms) {
-    const el = $('flash');
-    el.classList.remove('hidden', 'on');
-    el.style.setProperty('--ms', `${ms}ms`);
-    void el.offsetWidth;
-    el.classList.add('on');
-    clearTimeout(this.flashT);
-    this.flashT = setTimeout(() => el.classList.add('hidden'), ms + 100);
   }
 
   blindText(prop) {
