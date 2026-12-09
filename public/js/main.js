@@ -1,7 +1,8 @@
 // Color Blind — client entry point.
 import * as THREE from 'three';
 import { buildWorld, mapName } from './world.js';
-import { Avatar, POSES, HUE_COLORS, collisionExtents, makeBlaster } from './avatar.js';
+import { Avatar, POSES, HUE_COLORS, collisionExtents, makeBlaster, setAvatarPBR } from './avatar.js';
+import { RoomEnvironment } from '/vendor/three/examples/jsm/environments/RoomEnvironment.js';
 import { Input } from './input.js';
 import { Painter } from './painter.js';
 import { FX } from './fx.js';
@@ -32,10 +33,23 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: !lowSpec && DPR < 
 renderer.setPixelRatio(Math.min(DPR, 1.5));
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap; // cheaper than soft shadows
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+// Gentle tone mapping that keeps colours true (hiders match paint to the scenery).
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.05;
+// Computers get physically based materials, soft shadows and soft environment light; phones keep
+// the cheaper shading.
+const pbr = !lowSpec;
+setAvatarPBR(pbr);
+renderer.shadowMap.type = pbr ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
+if (pbr) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.5;
+  pmrem.dispose();
+}
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 400);
 scene.add(camera);
 let world = buildWorld(scene, 'courtyard', { lowSpec });
@@ -43,9 +57,12 @@ const fx = new FX(scene);
 const sfx = new Sfx();
 
 const viewBlaster = makeBlaster('#ffffff');
-viewBlaster.position.set(0.36, -0.34, -0.8);
+// Held close to the eye and scaled down to match (it looks the same), so it never pokes into a wall
+// or a prop when the seeker stands right next to one.
+const VIEW_K = 0.3;
+viewBlaster.position.set(0.36, -0.34, -0.8).multiplyScalar(VIEW_K);
 viewBlaster.rotation.set(0.06, Math.PI + 0.12, 0);
-viewBlaster.scale.setScalar(0.7);
+viewBlaster.scale.setScalar(0.7 * VIEW_K);
 viewBlaster.visible = false;
 camera.add(viewBlaster);
 
@@ -109,6 +126,7 @@ function watchPerf(frameSecs) {
 }
 let toastLater = () => {};
 applyGfx();
+warmShaders();
 let clientId = store.get('hs:cid');
 if (!clientId) {
   clientId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -119,7 +137,7 @@ if (!clientId) {
 const POSE_SPEED = [1, 0.6, 0.45, 0.45, 0.35, 0.5, 0.3, 0.35, 0.8, 0.9];
 const JUMP_SPEED = 10.5; // ~2.3 m high: enough to hop onto counters, stalls and crates
 // Prop Blind
-const PROP_SPEED = 7.2; // a little slower than seekers (7.6), far quicker than Color Blind hiders
+const PROP_SPEED = 6.4; // slower than seekers (7.6) so they can be caught, far quicker than Color Blind hiders
 const BURST_COPIES = 4; // copies a hider bursts into
 const SHOT_HIT_MS = 250; // seeker reload after a hit
 const SHOT_MISS_MS = 750; // ...and after a miss or a decoy
@@ -164,6 +182,8 @@ const S = {
   nextChange: 0,
   flyIn: new Set(), // decoy ids that should fly out of a hider (a burst)
   camY: null,
+  camT: new THREE.Vector3(),
+  camTSet: false,
   target: null,
   decoys: new Map(), // id -> { group, world }
 };
@@ -180,8 +200,13 @@ const nameOf = (id) => S.room?.players.find((p) => p.id === id)?.name || 'Someon
 const propGame = () => S.room?.settings?.game === 'prop';
 const amPropHider = () => propGame() && amHiderAlive();
 
+// Seekers (first person) use a fixed square box, 0.6 m across: it doesn't swing into walls as they
+// look around, and keeps the eye far enough from walls and props that you can't see through them.
+const SEEKER_HALF = 0.3;
+
 // Collision box and height for the mannequin in a pose, or for a thing (Prop Blind).
 function extentsFor(pose, facing, shape) {
+  if (firstPerson()) return [SEEKER_HALF, SEEKER_HALF];
   const def = shape && thingDef(shape);
   if (!def) return collisionExtents(pose, facing);
   const c = Math.abs(Math.cos(facing));
@@ -419,7 +444,15 @@ function ensureMap(mapId, mapSeed) {
   world = buildWorld(scene, id, { lowSpec, seed });
   painter.world = world;
   applyGfx();
+  warmShaders();
   return true;
+}
+
+// Compile every material of the new map in the background, so the first look at a room doesn't
+// stall while its shaders build.
+function warmShaders() {
+  if (renderer.extensions.has('KHR_parallel_shader_compile')) renderer.compileAsync(scene, camera).catch(() => {});
+  else renderer.compile(scene, camera); // no background compiling here: do it now, while the map loads
 }
 
 // Spawn entries are [x, z, y?, angle?]; ring spawns carry the angle from the ring centre.
@@ -1135,13 +1168,21 @@ function boxBlocked(x, y, z, ex, ez, h, skip) {
 // Returns [dx, dz], or null when the way out is too far (then the player is left to walk out on their own).
 function escapeFrom(c, ex, ez, h) {
   const { x, y, z } = S.pos;
+  // Never out through the far side: if the player's centre is on one side of a wall, they leave on
+  // that side (a bigger collision box, e.g. after turning seeker, could otherwise pop them through).
+  const cx = (c.minX + c.maxX) / 2;
+  const cz = (c.minZ + c.maxZ) / 2;
+  const outX = x < c.minX || x > c.maxX;
+  const outZ = z < c.minZ || z > c.maxZ;
+  const crosses = (o) => (o[0] !== 0 && outX && Math.sign(x + o[0] - cx) !== Math.sign(x - cx))
+    || (o[1] !== 0 && outZ && Math.sign(z + o[1] - cz) !== Math.sign(z - cz));
   const opts = [
     [c.minX - ex - 0.002 - x, 0],
     [c.maxX + ex + 0.002 - x, 0],
     [0, c.minZ - ez - 0.002 - z],
     [0, c.maxZ + ez + 0.002 - z],
-  ].sort((a, b) => Math.abs(a[0] + a[1]) - Math.abs(b[0] + b[1]));
-  if (Math.abs(opts[0][0] + opts[0][1]) > MAX_PUSH) return null;
+  ].filter((o) => !crosses(o)).sort((a, b) => Math.abs(a[0] + a[1]) - Math.abs(b[0] + b[1]));
+  if (!opts.length || Math.abs(opts[0][0] + opts[0][1]) > MAX_PUSH) return null;
   for (const o of opts) {
     if (Math.abs(o[0] + o[1]) > MAX_PUSH) break;
     if (!boxBlocked(x + o[0], y, z + o[1], ex, ez, h, c)) return o;
@@ -1382,15 +1423,30 @@ function updateCamera(dt) {
     return;
   }
   if (firstPerson()) {
-    camera.position.set(S.pos.x, S.pos.y + 1.4, S.pos.z); // eye level of the bigger round head
+    // Eye level of the bigger round head; eased over steps and landings so the view doesn't jolt.
+    const ey = S.pos.y + 1.4;
+    S.camY = S.camY === null || Math.abs(ey - S.camY) > 3 ? ey : S.camY + (ey - S.camY) * (1 - Math.exp(-dt * 18));
+    camera.position.set(S.pos.x, S.camY, S.pos.z);
     camera.rotation.set(S.fpPitch, S.yaw, 0, 'YXZ');
+    S.camTSet = false;
     return;
   }
   const h = heightFor(S.pose, S.shape);
   const ty = S.pos.y + Math.min(h, 1.5) * 0.8 + 0.3;
-  // Glide over steps, landings and pose changes instead of jolting with every ledge.
-  S.camY = S.camY === null || Math.abs(ty - S.camY) > 3 ? ty : S.camY + (ty - S.camY) * (1 - Math.exp(-dt * 12));
-  _t.set(S.pos.x, S.camY, S.pos.z);
+  // Follow a smoothed point: soaks up the small nudges from bumping into things, and glides over
+  // steps, landings and pose changes instead of jolting.
+  const T = S.camT;
+  if (!S.camTSet || Math.hypot(T.x - S.pos.x, T.y - ty, T.z - S.pos.z) > 3) {
+    T.set(S.pos.x, ty, S.pos.z);
+    S.camTSet = true;
+  } else {
+    const kh = 1 - Math.exp(-dt * 25);
+    T.x += (S.pos.x - T.x) * kh;
+    T.z += (S.pos.z - T.z) * kh;
+    T.y += (ty - T.y) * (1 - Math.exp(-dt * 12));
+  }
+  S.camY = T.y;
+  _t.copy(T);
   _d.set(Math.sin(S.yaw) * Math.cos(S.pitch), Math.sin(S.pitch), Math.cos(S.yaw) * Math.cos(S.pitch));
   let dist = S.camDist;
   // Walls, tall things and anything overhead stop the camera; it may pass over chairs, bins and
@@ -1401,11 +1457,34 @@ function updateCamera(dt) {
   // doesn't make the camera jump back and forth.
   S.camCur = dist < S.camCur ? dist : S.camCur + (dist - S.camCur) * Math.min(1, dt * 6);
   camera.position.copy(_t).addScaledVector(_d, S.camCur);
+  keepCameraClear(camera.position);
   if (camera.position.y < 0.15) camera.position.y = 0.15;
   camera.lookAt(_t);
 }
 
 const _rp = new THREE.Vector3();
+// Keep the third-person camera a little away from walls (so it can't peek through them at a
+// glancing angle) and above any low furniture it would otherwise end up inside.
+const CAM_PAD = 0.22;
+function keepCameraClear(p) {
+  for (const c of world.colliders) {
+    if (c.minY < 0.5 && c.maxY - c.minY < 1.2) {
+      if (p.y < c.maxY + 0.15 && p.x > c.minX - 0.1 && p.x < c.maxX + 0.1 && p.z > c.minZ - 0.1 && p.z < c.maxZ + 0.1) p.y = c.maxY + 0.15;
+      continue;
+    }
+    const dx = p.x - clamp(p.x, c.minX, c.maxX);
+    const dy = p.y - clamp(p.y, c.minY, c.maxY);
+    const dz = p.z - clamp(p.z, c.minZ, c.maxZ);
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 >= CAM_PAD * CAM_PAD || d2 < 1e-10) continue;
+    const d = Math.sqrt(d2);
+    const k = (CAM_PAD - d) / d;
+    p.x += dx * k;
+    p.y += dy * k;
+    p.z += dz * k;
+  }
+}
+
 function updateRemotes(dt) {
   const rt = performance.now() - INTERP_MS;
   const k = 1 - Math.exp(-dt * 30); // a light touch, only to hide small corrections

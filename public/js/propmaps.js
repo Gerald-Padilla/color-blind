@@ -14,7 +14,7 @@ const TAU = Math.PI * 2;
 // ----------------------------------------------------------------------------
 function outdoors(K, ground = '#7fb069', seed = 5) {
   const { THREE } = K;
-  const g = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), new THREE.MeshLambertMaterial({ color: ground }));
+  const g = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), K.col(ground));
   g.rotation.x = -Math.PI / 2;
   g.position.y = -0.03;
   g.receiveShadow = true;

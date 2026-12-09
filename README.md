@@ -10,7 +10,7 @@ A 3D paint-to-hide party game that runs in the browser. One person hosts, everyo
 The host picks the mode in the lobby:
 
 - **Color Blind**: paint your mannequin to blend into the scenery and strike a pose. Move slowly during the hunt, because you leave paint drips.
-- **Prop Blind**: turn into the everyday things around you (a chair, a lamp, a laundry basket, a fire extinguisher…) and hide in plain sight. Props run much faster than Color Blind hiders (just a little slower than seekers), so you can break away, change into something else and hide again. Inspired by Call of Duty's Prop Hunt, with its lock, decoy and whistle rules plus a burst into copies (see [Prop Blind](#prop-blind) below).
+- **Prop Blind**: turn into the everyday things around you (a chair, a lamp, a laundry basket, a fire extinguisher…) and hide in plain sight. Props run much faster than Color Blind hiders but noticeably slower than seekers (6.4 vs 7.6 m/s), so you can break away, change into something else and hide again. Inspired by Call of Duty's Prop Hunt, with its lock, decoy and whistle rules plus a burst into copies (see [Prop Blind](#prop-blind) below).
 
 ### Color Blind maps
 
@@ -106,7 +106,7 @@ The rounds, timers, roles and scoring are the same as Color Blind. What changes:
 | | Props (hiders) | Seekers |
 |---|---|---|
 | Hide phase | You start as a random small thing. Aim at any thing near you and press **Become** to turn into an exact copy of it (it also copies which way it faces). Change as often as you like | Blindfolded at the start point |
-| Hunt phase | Run (props are a little slower than seekers), change into something else every 5 s, **Lock** in place, drop **Decoys**, **Burst** into copies, **Taunt**. You **whistle every 30 s**, so don't get too comfy | Splat things that look wrong: doubles, things that move, things in odd places. Misses (and decoys) cost a 0.75 s reload |
+| Hunt phase | Run (props are slower than seekers: 6.4 vs 7.6 m/s), change into something else every 5 s, **Lock** in place, drop **Decoys**, **Burst** into copies, **Taunt**. You **whistle every 30 s**, so don't get too comfy | Splat things that look wrong: doubles, things that move, things in odd places. Misses (and decoys) cost a 0.75 s reload |
 
 - **Lock** holds you perfectly still while you look around. Unlock to move or turn.
 - **Decoy** (3 per round) leaves a copy of your current thing where you stand. Seekers who splat one waste a shot.
@@ -138,6 +138,10 @@ On a computer, every button shows its keyboard shortcut.
 | Scores | Hold Tab | Menu |
 
 Slow device? The game lowers its resolution automatically when frames get slow, and switches to low graphics if that isn't enough. You can also set **Graphics** to low in the menu (☰).
+
+On computers the game uses physically based materials (a soft sheen on tiles and polished floors), soft shadows, gentle tone mapping and a gradient sky. Phones keep the lighter shading. Characters always use the same shading as the world, so a well-painted hider still blends in.
+
+The seeker's camera keeps 0.3 m away from walls and props, so you can't see through them, and turning on the spot never pushes you around. The third-person camera stays clear of walls and rises over low furniture instead of ending up inside it.
 
 ## Project layout
 

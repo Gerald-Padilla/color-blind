@@ -6,7 +6,7 @@ import * as P from './props.js';
 // Shared: lawn and distant trees around the play area.
 function surroundings(K, seed = 99) {
   const { THREE } = K;
-  const outside = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), new THREE.MeshLambertMaterial({ color: '#7fb069' }));
+  const outside = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), K.col('#7fb069'));
   outside.rotation.x = -Math.PI / 2;
   outside.position.y = -0.03;
   outside.receiveShadow = true;

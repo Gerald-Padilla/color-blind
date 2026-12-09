@@ -189,24 +189,60 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
     boundsZ: 29.55,
   };
 
+  // Computers: physically based materials lit by a soft environment (set up in main.js), with
+  // finishes per surface. Phones keep the cheaper Lambert shading.
+  const pbr = !lowSpec;
+
   // ---- lighting ----
   const hemi = new THREE.HemisphereLight(0xffffff, 0xb9b2a6, 2.1);
   root.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff6e8, 1.55);
   sun.position.set(16, 34, 10);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(lowSpec ? 1024 : 1536, lowSpec ? 1024 : 1536);
+  sun.shadow.mapSize.set(lowSpec ? 1024 : 2048, lowSpec ? 1024 : 2048);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.03;
   root.add(sun);
   W.sun = sun;
   W.hemi = hemi;
+  // Sky: a gradient dome (deeper blue overhead, hazy at the horizon) that the fog fades into.
+  const skyMat = new THREE.ShaderMaterial({
+    uniforms: { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, bottom: { value: new THREE.Color() } },
+    vertexShader: `varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position.z = gl_Position.w;
+      }`,
+    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; varying vec3 vDir;
+      void main() {
+        float h = vDir.y;
+        vec3 c = h > 0.0 ? mix(horizon, top, pow(min(h * 1.5, 1.0), 0.7)) : mix(horizon, bottom, min(-h * 5.0, 1.0));
+        gl_FragColor = vec4(c, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), skyMat);
+  skyDome.frustumCulled = false;
+  skyDome.renderOrder = -1;
+  skyDome.matrixAutoUpdate = false;
+  skyDome.onBeforeRender = (_r, _s, cam) => skyDome.matrixWorld.setPosition(cam.position); // always around the viewer
+  root.add(skyDome);
   const sky = ({ bg = '#a7d8f5', fog = [55, 140], hemiSky = 0xffffff, hemiGround = 0xb9b2a6, hemiI = 2.1, sunI = 1.55, sunPos = [16, 34, 10], range = 36 } = {}) => {
-    scene.background = new THREE.Color(bg);
-    scene.fog = fog ? new THREE.Fog(bg, fog[0] * S, fog[1] * S) : null;
+    const base = new THREE.Color(bg);
+    const horizon = base.clone().lerp(new THREE.Color('#ffffff'), 0.3);
+    skyMat.uniforms.horizon.value.copy(horizon);
+    skyMat.uniforms.top.value.copy(base).offsetHSL(0, 0.08, -0.14);
+    skyMat.uniforms.bottom.value.copy(horizon).lerp(new THREE.Color(hemiGround), 0.3);
+    scene.background = horizon;
+    scene.fog = fog ? new THREE.Fog(horizon, fog[0] * S, fog[1] * S) : null;
     hemi.color.set(hemiSky);
     hemi.groundColor.set(hemiGround);
-    hemi.intensity = hemiI;
+    hemi.intensity = hemiI * (pbr ? 0.62 : 1); // the environment light makes up the rest
     sun.intensity = sunI;
     sun.position.set(...sunPos.map((v) => v * S));
     const sc = sun.shadow.camera;
@@ -217,22 +253,24 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
   sky();
 
   // ---- materials (created lazily, so each map only builds what it uses) ----
+  const Mat = pbr ? THREE.MeshStandardMaterial : THREE.MeshLambertMaterial;
+  const finish = (o = {}) => (pbr ? { roughness: 0.82, metalness: 0, ...o } : {});
   const texMat = (cv, tile = 2) => {
-    const m = new THREE.MeshLambertMaterial({ map: toTexture(cv, tile) });
+    const m = new Mat({ map: toTexture(cv, tile), ...finish() });
     m.userData.tile = tile;
     return m;
   };
   const colCache = new Map();
   const col = (hex) => {
     if (!colCache.has(hex)) {
-      const m = new THREE.MeshLambertMaterial({ color: hex });
+      const m = new Mat({ color: hex, ...finish() });
       m.userData.tile = 2;
       colCache.set(hex, m);
     }
     return colCache.get(hex);
   };
   const clampMat = (cv) => {
-    const m = new THREE.MeshLambertMaterial({ map: toTexture(cv, 1) });
+    const m = new Mat({ map: toTexture(cv, 1), ...finish() });
     m.map.wrapS = m.map.wrapT = THREE.ClampToEdgeWrapping;
     m.userData.tile = 1;
     return m;
@@ -345,13 +383,30 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
     ceilingTile: () => texMat(TX.tiles(['#f2f2ef', '#ededea'], '#c9c9c4', { n: 2, seed: 130, gap: 2 }), 1.2),
     roofTiles: () => texMat(TX.bricks(['#7a3b2e', '#6e3428', '#874434'], '#5a2a20', { rows: 10, cols: 4, seed: 131 }), 2),
   };
+  // Surface finishes (computers only): polished floors and tiles catch a soft sheen, metal shines.
+  const FINISHES = [
+    [/metal|steel|chrome|silver|alu|tin/i, 0.4, 0.15], // low metalness so a hider painted to match still blends in
+    [/glass|window|mirror|screen/i, 0.12, 0],
+    [/tile|laminate|vinyl|marble|ceramic|porcelain|lino|terrazzo|counter/i, 0.42, 0],
+    [/wood|oak|plank|parquet|floor/i, 0.62, 0],
+    [/grass|hedge|carpet|rug|velvet|fabric|cobble|asphalt|concrete|pavement/i, 0.95, 0],
+  ];
+  const tune = (k, m) => {
+    if (!pbr || !m.isMeshStandardMaterial) return m;
+    const f = FINISHES.find(([re]) => re.test(k));
+    if (f) {
+      m.roughness = f[1];
+      m.metalness = f[2];
+    }
+    return m;
+  };
   const matCache = new Map();
   const M = new Proxy({}, {
     get(_, k) {
       if (typeof k !== 'string') return undefined;
       if (!matCache.has(k)) {
         if (!LIB[k]) throw new Error(`Unknown material ${k}`);
-        matCache.set(k, LIB[k]());
+        matCache.set(k, tune(k, LIB[k]()));
       }
       return matCache.get(k);
     },
@@ -558,7 +613,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
     for (const kind of Object.keys(inst)) {
       const list = inst[kind];
       if (!list.length) continue;
-      const im = new THREE.InstancedMesh(geos[kind](), new THREE.MeshLambertMaterial({ color: '#ffffff' }), list.length);
+      const im = new THREE.InstancedMesh(geos[kind](), new Mat({ color: '#ffffff', ...finish({ roughness: 0.6 }) }), list.length);
       list.forEach(([x, y, z, w, h, d, color, rotY], i) => {
         q.setFromAxisAngle(up, rotY);
         m4.compose(p.set(x, y, z), q, s.set(w, h, d));

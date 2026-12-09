@@ -228,6 +228,12 @@ for (const p of POSES) p.vec = poseVector(p);
 // Collision box: half the visible width and half the visible depth, turned
 // with the player's facing. Pressing into a wall from any side sinks up to
 // half the body into it, so there is never a gap when hugging walls.
+let PBR = false;
+// Computers use physically based materials for the world; the mannequins must match.
+export function setAvatarPBR(v) {
+  PBR = !!v;
+}
+
 export function collisionExtents(i, facing) {
   const p = POSES[i] || POSES[0];
   const c = Math.abs(Math.cos(facing));
@@ -240,10 +246,11 @@ export function collisionExtents(i, facing) {
 // ---------------------------------------------------------------------------
 export function makeBlaster(color) {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, 0.42), new THREE.MeshLambertMaterial({ color: '#2b2d42' }));
-  const tank = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), new THREE.MeshLambertMaterial({ color }));
+  const mat = (o, finish) => (PBR ? new THREE.MeshStandardMaterial({ ...o, ...finish }) : new THREE.MeshLambertMaterial(o));
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, 0.42), mat({ color: '#2b2d42' }, { roughness: 0.45, metalness: 0.2 }));
+  const tank = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), mat({ color }, { roughness: 0.3, metalness: 0 }));
   tank.position.set(0, 0.16, -0.04);
-  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.2, 10), new THREE.MeshLambertMaterial({ color: '#8d99ae' }));
+  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.2, 10), mat({ color: '#8d99ae' }, { roughness: 0.35, metalness: 0.6 }));
   nozzle.rotation.x = Math.PI / 2;
   nozzle.position.set(0, 0.02, 0.3);
   g.add(body, tank, nozzle);
@@ -267,7 +274,8 @@ export class Avatar {
     this.tex.colorSpace = THREE.SRGBColorSpace;
     this.tex.generateMipmaps = false;
     this.tex.minFilter = THREE.LinearFilter;
-    this.material = new THREE.MeshLambertMaterial({ map: this.tex });
+    // Same shading as the world, so a well-painted hider really does blend in.
+    this.material = PBR ? new THREE.MeshStandardMaterial({ map: this.tex, roughness: 0.82, metalness: 0 }) : new THREE.MeshLambertMaterial({ map: this.tex });
 
     // skeleton (built in the rest pose, then bound)
     this.j = {};
