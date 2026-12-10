@@ -332,3 +332,73 @@ body.painting #actions, body.painting #poseBar, body.painting #stick, body.paint
   .act { height: 46px; }
   .act-fire { width: 70px; height: 70px; }
 }
+
+/* ===================== Color Splat ===================== */
+.mode[data-game="splat"] { grid-column: 1 / -1; }
+#settingsBox.splat .cb-only { display: none; }
+#settingsBox:not(.splat) .splat-only { display: none; }
+
+/* character picker */
+.char-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.char-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px 8px; border-radius: 14px; border: 2px solid transparent; color: var(--text); background: linear-gradient(160deg, var(--c), color-mix(in srgb, var(--c) 35%, #1b1530)); }
+.char-card img, .char-card .em { width: 100%; max-width: 92px; aspect-ratio: 1; object-fit: contain; }
+.char-card .em { display: flex; align-items: center; justify-content: center; font-size: 2.6rem; }
+.char-card b { font-size: 0.85rem; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); }
+.char-card small { font-size: 0.66rem; color: #fff; opacity: 0.85; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); }
+.char-card.on { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255, 202, 58, 0.35); }
+.char-card.taken { opacity: 0.5; }
+.char-card .who { position: absolute; top: 4px; left: 4px; right: 4px; font-size: 0.62rem; font-weight: 800; background: rgba(27, 21, 48, 0.85); border-radius: 8px; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.char-card:not(:disabled):hover { filter: brightness(1.1); }
+
+/* table HUD */
+#splatPods { position: absolute; top: calc(62px + var(--safe-t)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; background: var(--panel); padding: 6px 12px; border-radius: 999px; font-weight: 800; font-size: 0.9rem; max-width: 94vw; }
+#splatPods .pl { font-size: 0.7rem; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); }
+#splatPods .pc { padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); }
+#splatPods .dir { font-size: 1.1rem; opacity: 0.8; }
+#splatPods .flag { font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--ink); }
+#splatSeats { position: absolute; top: calc(56px + var(--safe-t)); left: 12px; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-width: 46vw; }
+#splatSeats li { display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "em nm st" "em its fx"; column-gap: 8px; align-items: center; background: var(--panel); border-left: 5px solid var(--c); padding: 5px 10px 5px 8px; border-radius: 12px; font-size: 0.82rem; }
+#splatSeats li.turn { box-shadow: 0 0 0 2px var(--accent), 0 0 16px rgba(255, 202, 58, 0.45); }
+#splatSeats li.out { opacity: 0.55; }
+#splatSeats .em { grid-area: em; font-size: 1.5rem; }
+#splatSeats .nm { grid-area: nm; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#splatSeats .nm small { font-size: 0.6rem; padding: 1px 4px; border-radius: 5px; background: rgba(255, 255, 255, 0.15); vertical-align: middle; }
+#splatSeats .st { grid-area: st; letter-spacing: 1px; }
+#splatSeats .st i { font-style: normal; color: rgba(255, 255, 255, 0.25); }
+#splatSeats .st i.on { color: var(--accent); }
+#splatSeats .its { grid-area: its; font-size: 0.8rem; min-height: 1em; }
+#splatSeats .fx { grid-area: fx; text-align: right; }
+#splatBar { position: absolute; left: 50%; bottom: calc(14px + var(--safe-b)); transform: translateX(-50%); width: min(760px, 96vw); background: var(--panel); border-radius: 18px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35); border: 2px solid transparent; }
+#splatBar.mine { border-color: var(--accent); }
+#splatPrompt { text-align: center; font-weight: 800; font-size: 0.95rem; }
+#splatTargets, #splatTray { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+#splatTargets:empty, #splatTray:empty { display: none; }
+#splatBar .tgt { display: flex; align-items: center; gap: 6px; padding: 9px 14px; border-radius: 12px; font-weight: 800; color: var(--ink); background: color-mix(in srgb, var(--c, #ff595e) 80%, #ffffff); box-shadow: 0 3px 0 rgba(0, 0, 0, 0.3); }
+#splatBar .tgt.self { --c: #ffffff; background: linear-gradient(135deg, #ff595e, #ffca3a); }
+#splatBar .tgt.cancel { background: rgba(255, 255, 255, 0.15); color: var(--text); }
+#splatBar .tgt:disabled, #splatBar .item:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+#splatBar .item { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; width: 84px; padding: 6px 4px 5px; border-radius: 12px; background: rgba(255, 255, 255, 0.1); color: var(--text); border: 2px solid transparent; }
+#splatBar .item i { font-style: normal; font-size: 1.5rem; line-height: 1.1; }
+#splatBar .item span { font-size: 0.68rem; font-weight: 700; white-space: nowrap; }
+#splatBar .item.on { border-color: var(--accent); background: rgba(255, 202, 58, 0.2); }
+#splatBar .item:not(:disabled):hover, #splatBar .tgt:not(:disabled):hover { filter: brightness(1.12); }
+#splatBar kbd { font: inherit; font-size: 0.62rem; font-weight: 800; line-height: 1; padding: 2px 4px 1px; border-radius: 5px; border: 1.5px solid currentColor; border-bottom-width: 3px; opacity: 0.7; }
+#splatBar .item kbd { position: absolute; top: 3px; right: 4px; }
+#splatBar .empty { font-size: 0.8rem; color: var(--muted); }
+body.touch #splatBar kbd { display: none; }
+/* no walking at the table */
+body.at-table #stick, body.at-table #poseBar, body.at-table #actions, body.at-table #crosshair, body.at-table #hint { display: none !important; }
+@media (max-width: 720px) {
+  .char-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  #splatSeats { top: calc(100px + var(--safe-t)); max-width: 52vw; }
+  #splatSeats li { font-size: 0.72rem; padding: 4px 8px 4px 6px; }
+  #splatSeats .em { font-size: 1.2rem; }
+  #splatPods { top: calc(56px + var(--safe-t)); font-size: 0.8rem; gap: 6px; padding: 5px 10px; }
+  #splatPods .pl { display: none; }
+  body.at-table #roleBadge { display: none; }
+  body.at-table #feed { top: calc(100px + var(--safe-t)); max-width: 50vw; }
+  body.at-table #feed .item { font-size: 0.75rem; padding: 5px 9px; }
+  #splatBar .item { width: 64px; }
+  #splatBar .item span { display: none; }
+  #splatBar .tgt { padding: 8px 10px; font-size: 0.85rem; }
+}

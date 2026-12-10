@@ -11,6 +11,7 @@ The host picks the mode in the lobby:
 
 - **Color Blind**: paint your mannequin to blend into the scenery and strike a pose. Move slowly during the hunt, because you leave paint drips.
 - **Prop Blind**: turn into the everyday things around you (a chair, a lamp, a laundry basket, a fire extinguisher…) and hide in plain sight. Props run much faster than Color Blind hiders but noticeably slower than seekers (6.4 vs 7.6 m/s), so you can break away, change into something else and hide again. Inspired by Call of Duty's Prop Hunt, with its lock, decoy and whistle rules plus a burst into copies (see [Prop Blind](#prop-blind) below).
+- **Color Splat**: a turn-based paint showdown for 2–6 players around a round table, with bots to fill empty seats. Pick one of eight colourful characters, then take turns firing the Splatter (at someone else or at yourself) and use items to tip the odds. Last one with clean stars wins the round. The turn and loading loop is inspired by Buckshot Roulette; the items, characters, room and look are Color Blind's own (see [Color Splat](#color-splat) below).
 
 ### Color Blind maps
 
@@ -34,6 +35,12 @@ Real-life places at real-life size, filled with about 70 kinds of everyday thing
 | **Roadside Diner** | Booths, counter and stools, jukebox, a kitchen and store room, restroom, car park, back alley with dumpsters, and a picnic area |
 
 The loose things (boxes, bins, plants, toys, tools, cushions…) are re-shuffled every round.
+
+### Color Splat map
+
+| Map | What's there |
+|---|---|
+| **Paint Studio** | A bright art studio with a palette-topped round table on a rainbow rug, easels, paintings, bookshelves, paint cans and bunting. Walk around it in the lobby; the game seats everyone at the table |
 
 ## Run it
 
@@ -97,7 +104,7 @@ The same steps work on other Node.js hosts that support WebSockets (Railway, Fly
 
 **Scoring:** Seekers get 100 per splat and +50 each if every hider is found. Hiders get 1 point per second survived during the hunt, +100 for surviving the round, and +15 per taunt.
 
-**Host settings:** game mode, map, hide time (default 2 minutes), hunt time, number of seekers (auto = 1 per 4 players), rounds, and an option where splatted hiders join the seekers. Seeker duty rotates so everyone gets a turn.
+**Host settings:** game mode, map, hide time (default 2 minutes), hunt time, number of seekers (auto = 1 per 4 players), rounds, and an option where splatted hiders join the seekers. Seeker duty rotates so everyone gets a turn. In Color Splat the hide, hunt and seeker settings are hidden and a **Bots** setting appears instead.
 
 ### Prop Blind
 
@@ -115,6 +122,47 @@ The rounds, timers, roles and scoring are the same as Color Blind. What changes:
 - Things don't pose: use **Z / X** to turn instead.
 
 The abilities follow Call of Duty's Prop Hunt ([Black Ops 6 guide](https://www.destructoid.com/black-ops-6-prop-hunt-guide-how-to-play-and-all-available-maps/), [Cold War mode guide](https://callofduty.com/blog/2020/12/black-ops-cold-war-prop-hunt-mode-spotlight-guide)), with a burst into copies instead of a stun.
+
+### Color Splat
+
+Up to 6 seats around the table. Humans sit first; the host's **Bots** setting (0–5, default 1) fills the rest, so you can play alone against bots. Anyone who joins after the round starts watches until the next one.
+
+**Characters:** pick one in the lobby. Each character can belong to only one player; bots take the free ones and are named after them.
+
+| Character | | |
+|---|---|---|
+| 🦊 **Tango** the Fox | 🫧 **Bloop** the Slime | 🐰 **Rosie** the Bunny |
+| 🤖 **Sprocket** the Robot | 🐸 **Moss** the Frog | 🐙 **Inky** the Octopus |
+| 🐻 **Cobalt** the Bear | 🐲 **Ember** the Dragon | |
+
+**A round:**
+
+1. Everyone starts with the same number of **clean stars** (2–4, random each round).
+2. The **Splatter** is loaded with 2–8 pods, some **paint** and some **duds** (always at least one of each). Everyone sees how many of each go in, but not the order.
+3. On your turn, use as many items as you like, then fire at anyone, yourself included. Paint wipes off one of their stars. A dud does nothing.
+4. Fire a dud at yourself and you **go again**. Anything else passes the turn.
+5. When the Splatter is empty it's loaded again, and everyone gets new items: 1 each in round 1 and 2 each after that, up to 6 held.
+6. Lose all your stars and you're painted out. The last one with clean stars wins the round.
+
+You have 30 seconds per turn. After that, the Splatter fires at a random opponent by itself.
+
+**Items:**
+
+| Item | What it does |
+|---|---|
+| 🔍 Peek Lens | See whether the next pod is paint or a dud. Only you see it |
+| 🧽 Sponge | Get one clean star back |
+| 🌀 Pump | Pop the next pod out without firing it. Everyone sees what it was |
+| 🖌️ Big Brush | Your next paint hit wipes off 2 stars |
+| 🍯 Glue Pot | Pick a player: they skip their next turn |
+| 🔄 Color Swap | Flip the next pod: paint becomes a dud, a dud becomes paint |
+| ☂️ Umbrella | Blocks the next paint pod that would hit you |
+| ↩️ Spinner | Reverse the turn order |
+| 🧲 Magnet | Pull a random item out of another player's tray |
+
+**Scoring:** +25 for every star you wipe off someone else, +10 each time you bravely fire a dud at yourself, and +100 for winning the round. Scores add up over the rounds.
+
+The turn-and-load loop follows Buckshot Roulette's rules as described in these guides: [casino.org](https://www.casino.org/blog/how-to-play-buckshot-roulette-rules-items-strategy/), [Wikipedia](https://en.wikipedia.org/wiki/Buckshot_Roulette), [Dot Esports](https://dotesports.com/indies/news/all-items-in-buckshot-roulette-listed), [Destructoid](https://www.destructoid.com/all-items-and-uses-in-buckshot-roulette/). Color Splat swaps the shotgun for a paint Splatter, the health charges for clean stars and the items for paint-themed ones, and seats up to 6 players instead of 2.
 
 ### Controls
 
@@ -135,6 +183,10 @@ On a computer, every button shows its keyboard shortcut.
 | Lock in place (Prop Blind) | R | 🔒 button |
 | Decoy (Prop Blind) | G | 👥 button |
 | Burst into copies (Prop Blind) | V | ✨ button |
+| Use an item (Color Splat) | 1–6 | Tap it in your tray |
+| Splat someone (Color Splat) | Click their button | Tap their button |
+| Splat yourself (Color Splat) | S | Tap **Splat yourself** |
+| Cancel picking a target (Color Splat) | Esc | Tap **Cancel** |
 | Scores | Hold Tab | Menu |
 
 Slow device? The game lowers its resolution automatically when frames get slow, and switches to low graphics if that isn't enough. You can also set **Graphics** to low in the menu (☰).
@@ -147,6 +199,7 @@ The seeker's camera keeps 0.3 m away from walls and props, so you can't see thro
 
 ```
 server.js            rooms, round flow, scoring, join links and QR codes (Express + Socket.IO)
+splat-game.js        Color Splat rules: seats, pods, turns, items, bots
 public/index.html    page layout: home, lobby, HUD, paint panel, overlays
 public/style.css     styling (desktop + phone)
 public/js/main.js    game loop, networking, movement, camera, splatting
@@ -154,6 +207,9 @@ public/js/world.js   building toolkit: lighting, materials, colliders, stairs, w
 public/js/maps.js    the four Color Blind maps
 public/js/propmaps.js the three Prop Blind maps (house, office, diner)
 public/js/things.js  the everyday things players can turn into (Prop Blind)
+public/js/splatmap.js the Color Splat paint studio and its table
+public/js/characters.js the eight Color Splat characters and their reactions
+public/js/splatview.js the Color Splat table: seats, the Splatter, camera, HUD and controls
 public/js/props.js   furniture and decorations, including framed procedural paintings
 public/js/avatar.js  the paintable human mannequin, its poses, disguises and collision size
 public/js/painter.js paint mode: tools, colour picker, undo

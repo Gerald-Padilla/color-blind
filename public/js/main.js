@@ -9,6 +9,8 @@ import { FX } from './fx.js';
 import { Sfx } from './audio.js';
 import { UI } from './ui.js';
 import { thingDef, thingName } from './things.js';
+import { setCharacterPBR, characterThumbs } from './characters.js';
+import { SplatView } from './splatview.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -41,6 +43,7 @@ renderer.toneMappingExposure = 1.05;
 // the cheaper shading.
 const pbr = !lowSpec;
 setAvatarPBR(pbr);
+setCharacterPBR(pbr);
 renderer.shadowMap.type = pbr ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
 const scene = new THREE.Scene();
@@ -198,6 +201,9 @@ const remaining = () => (S.room && S.room.phaseEnd ? Math.max(0, (S.room.phaseEn
 const myAvatar = () => S.players.get(S.me)?.av;
 const nameOf = (id) => S.room?.players.find((p) => p.id === id)?.name || 'Someone';
 const propGame = () => S.room?.settings?.game === 'prop';
+const splatGame = () => S.room?.settings?.game === 'splat';
+// Color Splat: the table takes over the camera, controls and HUD while a game is on.
+const atTable = () => splatGame() && !!S.room?.splat && ['play', 'results', 'final'].includes(S.room.phase);
 const amPropHider = () => propGame() && amHiderAlive();
 
 // Seekers (first person) use a fixed square box, 0.6 m across: it doesn't swing into walls as they
@@ -246,7 +252,17 @@ const ui = new UI({
     applyGfx();
   },
   menuOpened: () => input.exitLock(),
+  char: (i) => socket.emit('room:char', i),
+  thumbs: () => characterThumbs(),
 });
+const splatView = new SplatView({
+  scene, camera, sfx, fx, ui,
+  send: {
+    fire: (target) => socket.emit('splat:fire', { target }),
+    item: (slot, target, cb) => socket.emit('splat:item', { slot, target }, cb),
+  },
+});
+for (const ev of ['splat:load', 'splat:fire', 'splat:result', 'splat:item', 'splat:skip', 'splat:timeout']) socket.on(ev, (d) => splatView.on(ev, d));
 ui.setMuted(sfx.muted);
 toastLater = (m) => ui.toast(m);
 applyGfx();
@@ -411,6 +427,7 @@ function onState(s) {
     S.lock = false;
   }
   syncDecoys(propGame() ? s.decoys : []);
+  splatView.sync(s, S.me);
   const changed = !prev || prev.phase !== s.phase || prev.round !== s.round;
   if (changed) enterPhase(s.phase, prev);
   else {
@@ -558,14 +575,25 @@ function enterPhase(phase, prev) {
         sfx.go();
       } else if (S.mode !== 'spectate') startSpectating();
       break;
+    case 'play':
+      // Color Splat: everyone sits down at the table.
+      warmShaders();
+      closePaint(true);
+      fx.clear();
+      input.exitLock();
+      ui.setLobbyOpen(false);
+      sfx.start();
+      if (me?.role === 'player') ui.banner(`Color Splat · round ${S.room.round}`, `${S.room.splat?.max || 3} clean stars each. Last one standing wins!`, 3200);
+      else ui.banner('Round in progress', 'The table is full or the round started. Watch and join the next game.', 3200);
+      break;
     case 'results': {
       closePaint(true);
       if (S.mode === 'blind') S.mode = 'walk';
       input.exitLock();
       const r = S.room.result;
-      if (r) for (const id of r.survivors) S.players.get(id)?.av.setReveal(true);
+      if (r && r.survivors) for (const id of r.survivors) S.players.get(id)?.av.setReveal(true);
       ui.showResults(S.room, S.me);
-      const won = r && ((r.winner === 'hiders' && r.survivors.includes(S.me)) || (r.winner === 'seekers' && me?.role === 'seeker'));
+      const won = r && (r.game === 'splat' ? r.winner === S.me : (r.winner === 'hiders' && r.survivors.includes(S.me)) || (r.winner === 'seekers' && me?.role === 'seeker'));
       if (won) sfx.win();
       else sfx.lose();
       break;
@@ -599,6 +627,11 @@ function onMyRoleChange(before, now) {
 
 function refreshVisibility() {
   if (!S.room) return;
+  if (atTable()) {
+    for (const P of S.players.values()) P.av.root.visible = false;
+    viewBlaster.visible = false;
+    return;
+  }
   const viewerSeeker = amSeeker();
   const round = inRound();
   const fp = firstPerson();
@@ -1083,6 +1116,7 @@ function tryShoot(x, y) {
 input.on('gesture', () => sfx.unlock());
 input.on('tap', ({ x, y, mouse }) => {
   if (!S.room || S.mode === 'paint' || ui.menuOpen) return;
+  if (atTable()) return void splatView.tap(x, y);
   const shooting = S.room.phase === 'seek' && amSeeker();
   if (mouse && !input.lockUnavailable) {
     input.requestLock();
@@ -1095,6 +1129,7 @@ input.on('tap', ({ x, y, mouse }) => {
   }
 });
 input.on('fire-locked', () => {
+  if (atTable()) return;
   if (canBecome()) become(S.target);
   else tryShoot();
 });
@@ -1102,6 +1137,7 @@ input.on('wheel', (dy) => { S.camDist = clamp(S.camDist * (dy > 0 ? 1.1 : 0.9), 
 input.on('scores', (on) => { if (S.room) ui.scoreboard(on, S.room, S.me); });
 input.on('action', (a) => {
   if (!S.room) return;
+  if (atTable() && a !== 'menu' && a !== 'escape') return; // the table has its own keys
   if (a.startsWith('pose:')) return setPose(Number(a.slice(5)));
   switch (a) {
     case 'jump':
@@ -1540,7 +1576,7 @@ function sendState(now, force = false) {
 // ---------------------------------------------------------------------------
 // HUD
 // ---------------------------------------------------------------------------
-const PHASE_NAMES = { lobby: 'LOBBY', hide: 'HIDE', seek: 'HUNT', results: 'ROUND OVER', final: 'FINAL' };
+const PHASE_NAMES = { lobby: 'LOBBY', hide: 'HIDE', seek: 'HUNT', play: 'SPLAT', results: 'ROUND OVER', final: 'FINAL' };
 const fmt = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
 
 function updateHud(now) {
@@ -1549,6 +1585,7 @@ function updateHud(now) {
   if (!s || !me) return;
   const rem = remaining();
   const secs = Math.ceil(rem);
+  if (atTable()) return updateTableHud(s, me, secs);
   const round = inRound();
   ui.phase(PHASE_NAMES[s.phase] || '', s.phaseEnd ? fmt(secs) : '', round && secs <= 10);
   if (round && secs <= 5 && secs > 0 && secs !== S.lastBeep) {
@@ -1615,6 +1652,26 @@ function updateHud(now) {
   ui.hint(hint);
 }
 
+// Color Splat: whose turn it is and their clock; the table view draws the rest.
+function updateTableHud(s, me, secs) {
+  if (s.phase === 'play') {
+    const left = splatView.turnSeconds(S.offset);
+    const mine = s.splat.turn === S.me;
+    ui.phase(splatView.turnLabel() || 'SPLAT', left !== null ? fmt(left) : '', mine && left !== null && left <= 5);
+    if (mine && left !== null && left <= 5 && left > 0 && left !== S.lastBeep) {
+      S.lastBeep = left;
+      sfx.beep();
+    }
+    if (!mine || left === null || left > 5) S.lastBeep = -1;
+  } else ui.phase(PHASE_NAMES[s.phase] || '', s.phaseEnd ? fmt(secs) : '', false);
+  ui.hiders([]);
+  ui.role(me.role === 'player' ? (me.alive ? '🎯 AT THE TABLE' : '💥 PAINTED OUT') : '👀 WATCHING', me.role === 'player' && me.alive ? 'hider' : '');
+  ui.blind(false, 0);
+  ui.actions({ taunt: false, pose: false });
+  ui.crosshair(false, 0);
+  ui.hint('');
+}
+
 // ---------------------------------------------------------------------------
 // Main loop
 // ---------------------------------------------------------------------------
@@ -1624,7 +1681,11 @@ function frame(now) {
   const dt = Math.min(0.1, frameSecs);
   last = now;
   const t = now / 1000;
-  if (S.room && S.me) {
+  if (S.room && S.me && atTable()) {
+    splatView.update(dt, t);
+    splatView.updateCamera(camera, dt, t);
+    updateHud(now);
+  } else if (S.room && S.me) {
     updateLocal(dt);
     updateRemotes(dt);
     updateDecoys(dt);

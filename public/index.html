@@ -43,6 +43,7 @@
           <li><b>Seekers</b> are released after the hide timer. Splat anything suspicious. Misses cost you a reload.</li>
           <li>Moving during the hunt leaves paint drips. <b>Taunt</b> for bonus points, if you dare.</li>
           <li><b>Prop Blind</b> mode: turn into the everyday things around you (a chair, a lamp, a bin…), lock in place, drop decoys and burst into a cloud of copies. You whistle every 30 seconds, so keep an escape plan.</li>
+          <li><b>Color Splat</b> mode: pick a character and take a seat at the paint table. The splatter is loaded with paint pods and duds in a secret order. On your turn, splat someone (or dare to splat yourself: a dud means you go again). Use items to peek, swap or block. Last one with clean stars wins.</li>
         </ul>
       </details>
     </div>
@@ -93,6 +94,17 @@
     </div>
 
     <div id="stick" class="touch-only"><div id="knob"></div></div>
+
+    <!-- Color Splat: table info, seats, my items and who to splat -->
+    <div id="splatHud" class="hidden">
+      <div id="splatPods"></div>
+      <ul id="splatSeats"></ul>
+      <div id="splatBar" class="hidden">
+        <div id="splatPrompt"></div>
+        <div id="splatTargets"></div>
+        <div id="splatTray"></div>
+      </div>
+    </div>
   </div>
 
   <!-- seeker blindfold during the hide phase -->
@@ -141,7 +153,13 @@
       <div id="gameModes" class="modes" role="radiogroup" aria-label="Game mode">
         <button class="mode" data-game="color" role="radio" aria-checked="false"><span class="ic" aria-hidden="true">🎨</span><span class="txt"><b>Color Blind</b><small>Paint yourself to blend in</small></span></button>
         <button class="mode" data-game="prop" role="radio" aria-checked="false"><span class="ic" aria-hidden="true">📦</span><span class="txt"><b>Prop Blind</b><small>Turn into everyday things</small></span></button>
+        <button class="mode" data-game="splat" role="radio" aria-checked="false"><span class="ic" aria-hidden="true">🎯</span><span class="txt"><b>Color Splat</b><small>Paint showdown at the table</small></span></button>
       </div>
+    </div>
+
+    <div id="charBox" class="hidden">
+      <h3 class="section">Your character <span id="charNote" class="map-note"></span></h3>
+      <div id="charCards" class="char-cards" role="radiogroup" aria-label="Character"></div>
     </div>
 
     <div id="mapBox">
@@ -155,19 +173,22 @@
     <div id="settingsBox">
       <h3 class="section">Settings</h3>
       <div class="settings">
-        <label>Hide time
+        <label class="cb-only">Hide time
           <select id="setHide"><option value="30">30s</option><option value="45">45s</option><option value="60">60s</option><option value="90">90s</option><option value="120">2 min</option><option value="180">3 min</option></select>
         </label>
-        <label>Hunt time
+        <label class="cb-only">Hunt time
           <select id="setSeek"><option value="60">1 min</option><option value="90">1.5 min</option><option value="120">2 min</option><option value="150">2.5 min</option><option value="180">3 min</option><option value="240">4 min</option><option value="300">5 min</option></select>
         </label>
-        <label>Seekers
+        <label class="cb-only">Seekers
           <select id="setSeekers"><option value="0">Auto</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
         </label>
         <label>Rounds
           <select id="setRounds"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option><option value="10">10</option></select>
         </label>
-        <label class="check"><input type="checkbox" id="setInfect"> Splatted hiders join the seekers</label>
+        <label class="splat-only">Bots
+          <select id="setBots"><option value="0">None</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select>
+        </label>
+        <label class="check cb-only"><input type="checkbox" id="setInfect"> Splatted hiders join the seekers</label>
       </div>
     </div>
     <div class="lobby-foot">

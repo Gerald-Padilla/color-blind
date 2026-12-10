@@ -1,5 +1,6 @@
 // DOM side of the game: home screen, lobby, HUD and overlays.
 import { HUE_COLORS } from './avatar.js';
+import { CHARACTERS } from './characters.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -17,6 +18,7 @@ const MAP_CARDS = [
   { id: 'house', game: 'prop', name: 'Family House', icon: '🏡', meta: 'Kitchen · bedrooms · garage · yard', bg: 'linear-gradient(135deg, #79a85a, #c1693c)' },
   { id: 'office', game: 'prop', name: 'Office', icon: '🏢', meta: 'Desks · meeting room · break room', bg: 'linear-gradient(135deg, #5c6773, #2a7f7a)' },
   { id: 'diner', game: 'prop', name: 'Roadside Diner', icon: '🍔', meta: 'Booths · kitchen · car park', bg: 'linear-gradient(135deg, #b3202e, #f6a03c)' },
+  { id: 'studio', game: 'splat', name: 'Paint Studio', icon: '🎨', meta: 'Round table · up to 6 seats', bg: 'linear-gradient(135deg, #f15bb5, #00bbf9)' },
   { id: 'random', game: '*', name: 'Random', icon: '🎲', meta: 'A different map each round', bg: 'linear-gradient(135deg, #6a4c93, #1982c4)' },
 ];
 const mapLabel = (id) => (MAP_CARDS.find((m) => m.id === id) || MAP_CARDS[0]).name;
@@ -73,8 +75,15 @@ export class UI {
       seekers: Number($('setSeekers').value),
       rounds: Number($('setRounds').value),
       infect: $('setInfect').checked,
+      bots: Number($('setBots').value),
     });
-    for (const id of ['setHide', 'setSeek', 'setSeekers', 'setRounds', 'setInfect']) $(id).addEventListener('change', settings);
+    for (const id of ['setHide', 'setSeek', 'setSeekers', 'setRounds', 'setInfect', 'setBots']) $(id).addEventListener('change', settings);
+    // Color Splat character picker (portraits are rendered the first time it's shown)
+    $('charCards').innerHTML = CHARACTERS.map((c, i) => `<button class="char-card" data-char="${i}" role="radio" aria-checked="false" style="--c:${c.color}" title="${c.name} the ${c.kind}: ${c.blurb}"><span class="who hidden"></span><span class="em" aria-hidden="true">${c.emoji}</span><b>${c.name}</b><small>${c.kind}</small></button>`).join('');
+    $('charCards').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-char]');
+      if (b && !b.disabled) this.h.char(Number(b.dataset.char));
+    });
     $('mapCards').innerHTML = MAP_CARDS.map((m) => `<button class="map-card" data-map="${m.id}" role="radio" aria-checked="false" style="--bg:${m.bg}"><span class="ic" aria-hidden="true">${m.icon}</span><span class="txt"><b>${m.name}</b><small>${m.meta}</small></span></button>`).join('');
     $('gameModes').addEventListener('click', (e) => {
       const b = e.target.closest('[data-game]');
@@ -176,18 +185,21 @@ export class UI {
     const isHost = s.hostId === me;
     const inLobby = s.phase === 'lobby';
     const inRound = s.phase === 'hide' || s.phase === 'seek';
+    const atTable = s.phase === 'play';
     $('lobbyCode').textContent = s.code;
-    const online = s.players.filter((p) => p.connected).length;
+    const online = s.players.filter((p) => p.connected && !p.bot).length;
     $('playerCount').textContent = `${online}/12`;
-    const players = [...s.players].sort((a, b) => (b.id === s.hostId) - (a.id === s.hostId));
+    const players = [...s.players].sort((a, b) => (b.id === s.hostId) - (a.id === s.hostId) || a.bot - b.bot);
     $('playerList').innerHTML = players.map((p) => {
       const badges = [];
       if (p.id === s.hostId) badges.push('<span class="badge host">HOST</span>');
+      if (p.bot) badges.push('<span class="badge">BOT</span>');
       if (inRound && p.role === 'seeker') badges.push('<span class="badge">seeker</span>');
       if (inRound && p.role === 'hider') badges.push(`<span class="badge">${p.alive ? 'hiding' : 'splatted'}</span>`);
-      if (p.role === 'spectator') badges.push('<span class="badge">next round</span>');
+      if (atTable && p.role === 'player') badges.push(`<span class="badge">${p.alive ? 'at the table' : 'painted out'}</span>`);
+      if (p.role === 'spectator') badges.push(`<span class="badge">${atTable ? 'watching' : 'next round'}</span>`);
       if (!p.connected) badges.push('<span class="badge">offline</span>');
-      const kick = isHost && p.id !== me ? `<button class="kick" data-kick="${p.id}" data-name="${esc(p.name)}" title="Remove">✕</button>` : '';
+      const kick = isHost && p.id !== me && !p.bot ? `<button class="kick" data-kick="${p.id}" data-name="${esc(p.name)}" title="Remove">✕</button>` : '';
       return `<li class="${p.connected ? '' : 'off'}"><span class="blob" style="background:${HUE_COLORS[p.hue % HUE_COLORS.length]}"></span><span class="name">${esc(p.name)}${p.id === me ? ' <span class="muted">(you)</span>' : ''}</span>${badges.join('')}${kick}</li>`;
     }).join('');
     const st = s.settings;
@@ -206,7 +218,12 @@ export class UI {
     setSel('setSeek', st.seekTime);
     setSel('setSeekers', st.seekers);
     setSel('setRounds', st.rounds);
+    setSel('setBots', st.bots ?? 1);
     const game = st.game || 'color';
+    const splat = game === 'splat';
+    $('settingsBox').classList.toggle('splat', splat);
+    $('charBox').classList.toggle('hidden', !splat);
+    if (splat) this.renderChars(s, me);
     $('gameModes').querySelectorAll('[data-game]').forEach((b) => {
       const on = b.dataset.game === game;
       b.classList.toggle('on', on);
@@ -217,14 +234,16 @@ export class UI {
     $('mapCards').querySelectorAll('[data-map]').forEach((card) => {
       const on = card.dataset.map === chosen;
       const def = MAP_CARDS.find((m) => m.id === card.dataset.map);
-      card.classList.toggle('off', def.game !== '*' && def.game !== game);
+      card.classList.toggle('off', def.game === '*' ? splat : def.game !== game);
       card.classList.toggle('on', on);
       card.setAttribute('aria-checked', String(on));
       card.disabled = !isHost || !inLobby;
     });
-    $('practise').innerHTML = game === 'prop'
-      ? 'While you wait, aim at any thing and press <b>Become</b> (E) to practise.'
-      : 'While you wait, walk around and press <b>Paint</b> to practise.';
+    $('practise').innerHTML = splat
+      ? 'Pick a character above. Add bots to play with fewer friends.'
+      : game === 'prop'
+        ? 'While you wait, aim at any thing and press <b>Become</b> (E) to practise.'
+        : 'While you wait, walk around and press <b>Paint</b> to practise.';
     let note = !inLobby ? `Now playing: ${mapLabel(s.mapId)}` : isHost ? 'Tap a card to choose' : 'Chosen by the host';
     if (inLobby && chosen === 'random') note += ` · exploring ${mapLabel(s.mapId)}`;
     $('mapNote').textContent = note;
@@ -232,11 +251,48 @@ export class UI {
     $('setInfect').disabled = !isHost || !inLobby;
     $('settingsBox').classList.toggle('hidden', !inLobby);
     $('startBtn').classList.toggle('hidden', !(isHost && inLobby));
-    $('startBtn').disabled = online < 2;
-    $('startBtn').textContent = online < 2 ? 'Waiting for players…' : `Start game (${online} players)`;
+    if (splat) {
+      const bots = Math.max(0, Math.min(st.bots ?? 0, 6 - Math.min(online, 6)));
+      const seats = Math.min(6, online) + bots;
+      $('startBtn').disabled = seats < 2;
+      $('startBtn').textContent = seats < 2 ? 'Add a bot or invite a friend' : `Start game (${Math.min(6, online)} player${online === 1 ? '' : 's'}${bots ? ` + ${bots} bot${bots === 1 ? '' : 's'}` : ''})`;
+    } else {
+      $('startBtn').disabled = online < 2;
+      $('startBtn').textContent = online < 2 ? 'Waiting for players…' : `Start game (${online} players)`;
+    }
     $('waitHost').classList.toggle('hidden', isHost || !inLobby);
     document.body.classList.toggle('is-host', isHost);
     $('mLobby').classList.toggle('hidden', !isHost || inLobby);
+  }
+
+  // Color Splat: which characters are taken, and by whom.
+  renderChars(s, me) {
+    if (!this.thumbsDone) {
+      const urls = this.h.thumbs();
+      this.thumbsDone = true;
+      $('charCards').querySelectorAll('[data-char]').forEach((b, i) => {
+        if (!urls[i]) return;
+        const img = document.createElement('img');
+        img.src = urls[i];
+        img.alt = '';
+        b.querySelector('.em').replaceWith(img);
+      });
+    }
+    const canPick = s.phase === 'lobby' || s.phase === 'final';
+    const mine = s.players.find((p) => p.id === me)?.char ?? -1;
+    $('charCards').querySelectorAll('[data-char]').forEach((b) => {
+      const i = Number(b.dataset.char);
+      const owner = s.players.find((p) => p.char === i && p.connected && !p.bot && p.id !== me);
+      const on = mine === i;
+      b.classList.toggle('on', on);
+      b.classList.toggle('taken', !!owner);
+      b.setAttribute('aria-checked', String(on));
+      b.disabled = !canPick || !!owner;
+      const who = b.querySelector('.who');
+      who.textContent = on ? 'You' : owner ? owner.name : '';
+      who.classList.toggle('hidden', !on && !owner);
+    });
+    $('charNote').textContent = mine >= 0 ? `${CHARACTERS[mine].name} the ${CHARACTERS[mine].kind}` : 'Tap one (or get a random one)';
   }
 
   // ---------------------------------------------------------------- HUD
@@ -378,6 +434,18 @@ export class UI {
     const r = s.result || { winner: 'hiders', survivors: [], caught: [] };
     const byId = new Map(s.players.map((p) => [p.id, p]));
     const nm = (id) => esc(byId.get(id)?.name || 'someone');
+    if (r.game === 'splat') {
+      const w = r.winner;
+      const em = (id) => CHARACTERS[byId.get(id)?.char]?.emoji || '🎨';
+      $('resultTitle').textContent = !w ? '🎨 Round over' : w === me ? '🏆 You win the round!' : `🏆 ${byId.get(w)?.name || 'Someone'} wins the round!`;
+      $('resultSub').textContent = w === me ? 'Last one with clean stars. +100 points!' : 'Last one with clean stars takes the round.';
+      const outs = r.out.slice().reverse().map((id) => `<div>${em(id)} ${nm(id)}${id === me ? ' <span class="muted">(you)</span>' : ''}</div>`).join('') || '<div class="muted">nobody</div>';
+      $('resultLists').innerHTML = `<div class="col"><h4>Still clean</h4>${w ? `<div>${em(w)} ${nm(w)} 🏆</div>` : '<div class="muted">nobody</div>'}</div><div class="col"><h4>Painted out</h4>${outs}</div>`;
+      $('resultScores').innerHTML = this.scoreRows(s, me);
+      $('resultNext').textContent = s.round < s.settings.rounds ? `Round ${s.round + 1} of ${s.settings.rounds} starts soon. Everyone gets fresh stars.` : 'Final scores coming up…';
+      $('results').classList.remove('hidden');
+      return;
+    }
     const meP = byId.get(me);
     const iWon = meP && ((r.winner === 'hiders' && r.survivors.includes(me)) || (r.winner === 'seekers' && meP.role === 'seeker'));
     const prop = s.settings && s.settings.game === 'prop';

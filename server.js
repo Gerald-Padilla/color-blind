@@ -99,14 +99,16 @@ const links = new Map(); // socket.id -> { code, pid }
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MAX_PLAYERS = 12;
 const HUES = 12;
-// Two game modes, each with its own maps.
+// Three game modes, each with its own maps.
 // color: paint your mannequin to blend in. prop: turn into everyday things (prop hunt).
+// splat: a turn-based paint showdown around a table (see splat-game.js).
 const GAMES = {
   color: ['courtyard', 'gallery', 'mansion', 'market'],
   prop: ['house', 'office', 'diner'],
+  splat: ['studio'],
 };
-const DEFAULT_SETTINGS = { game: 'color', hideTime: 120, seekTime: 150, seekers: 0, rounds: 3, infect: false, map: 'courtyard' };
-const LIMITS = { hideTime: [20, 240], seekTime: [30, 600], seekers: [0, 5], rounds: [1, 20] };
+const DEFAULT_SETTINGS = { game: 'color', hideTime: 120, seekTime: 150, seekers: 0, rounds: 3, infect: false, map: 'courtyard', bots: 1 };
+const LIMITS = { hideTime: [20, 240], seekTime: [30, 600], seekers: [0, 5], rounds: [1, 20], bots: [0, 5] };
 const SHOT_RANGE = 72; // maps are scaled up, so seekers can shoot further
 const SHOT_HIT_MS = 250; // seeker reload after a hit
 const SHOT_MISS_MS = 750; // ...and after a miss or a decoy
@@ -131,7 +133,7 @@ function roundMap(room) {
   if (room.settings.map !== 'random') return room.settings.map;
   const maps = mapsFor(room);
   const others = maps.filter((m) => m !== room.mapId);
-  return others[crypto.randomInt(others.length)];
+  return others.length ? others[crypto.randomInt(others.length)] : maps[0];
 }
 
 function makeCode() {
@@ -180,6 +182,8 @@ function createRoom() {
     mapSeed: crypto.randomInt(1, 2 ** 31 - 1), // decides where the giant toys go
     players: new Map(),
     decoys: [],
+    bots: [], // Color Splat computer players (only while a game runs)
+    splat: null, // Color Splat table state
     nextWhistle: 0,
     result: null,
     caught: [],
@@ -222,9 +226,10 @@ function addPlayer(room, socket, name, clientId) {
     nextSniff: 0,
     nextTaunt: 0,
     lastPaint: 0,
+    char: -1, // Color Splat character (-1: pick one for me)
     dropTimer: null,
   };
-  if (room.phase === 'hide' || room.phase === 'seek') {
+  if (room.phase === 'hide' || room.phase === 'seek' || room.phase === 'play') {
     p.role = 'spectator';
     p.alive = false;
   }
@@ -245,7 +250,8 @@ function publicState(room) {
     mapSeed: room.mapSeed,
     decoys: room.decoys,
     result: room.result,
-    players: [...room.players.values()].map((p) => ({
+    splat: splat.view(room),
+    players: [...room.players.values(), ...room.bots].map((p) => ({
       id: p.id,
       name: p.name,
       hue: p.hue,
@@ -253,12 +259,16 @@ function publicState(room) {
       alive: p.alive,
       score: p.score,
       connected: p.connected,
-      spawn: p.spawn,
-      decoys: p.decoys,
-      bursts: p.bursts,
+      spawn: p.spawn || 0,
+      decoys: p.decoys || 0,
+      bursts: p.bursts || 0,
+      char: p.char,
+      bot: !!p.bot,
     })),
   };
 }
+
+const splat = require('./splat-game')({ io, broadcast, setPhase });
 
 function broadcast(room) {
   io.to(room.code).emit('room:state', publicState(room));
@@ -287,6 +297,7 @@ function removePlayer(room, pid) {
   }
   ensureHost(room);
   checkRoundEnd(room);
+  splat.leave(room, pid);
   io.to(room.code).emit('player:left', { id: pid });
   broadcast(room);
 }
@@ -303,6 +314,7 @@ function toLobby(room, notice) {
   setPhase(room, 'lobby', 0);
   room.mapId = lobbyMap(room);
   room.decoys = [];
+  splat.reset(room);
   for (const p of room.players.values()) {
     p.role = 'none';
     p.alive = true;
@@ -319,10 +331,25 @@ function startGame(room) {
     p.timesSeeker = 0;
   }
   room.round = 0;
+  if (room.settings.game === 'splat') splat.makeBots(room, room.settings.bots);
   startRound(room);
 }
 
+// Humans plus bots at a Color Splat table.
+function splatSeats(room) {
+  return Math.min(splat.SEATS, connectedPlayers(room).length + (room.settings.bots || 0));
+}
+
 function startRound(room) {
+  if (room.settings.game === 'splat') {
+    room.round += 1;
+    room.mapId = roundMap(room);
+    if (!splat.startRound(room)) {
+      room.round -= 1;
+      toLobby(room, 'Color Splat needs 2 players: add a bot or invite a friend.');
+    }
+    return;
+  }
   const active = connectedPlayers(room);
   if (active.length < 2) return toLobby(room, 'Need at least 2 players to play.');
   room.round += 1;
@@ -434,6 +461,11 @@ setInterval(() => {
   }
 }, 250);
 
+// Color Splat: scheduled moves, bots and turn timers.
+setInterval(() => {
+  for (const room of rooms.values()) if (room.splat) splat.tick(room);
+}, 100);
+
 // Position snapshots, ~20 Hz
 const r2 = (n) => Math.round(n * 100) / 100;
 setInterval(() => {
@@ -534,6 +566,7 @@ io.on('connection', (socket) => {
     if (d.seekTime !== undefined) s.seekTime = Math.round(num(d.seekTime, ...LIMITS.seekTime, s.seekTime));
     if (d.seekers !== undefined) s.seekers = Math.round(num(d.seekers, ...LIMITS.seekers, s.seekers));
     if (d.rounds !== undefined) s.rounds = Math.round(num(d.rounds, ...LIMITS.rounds, s.rounds));
+    if (d.bots !== undefined) s.bots = Math.round(num(d.bots, ...LIMITS.bots, s.bots));
     if (d.infect !== undefined) s.infect = !!d.infect;
     if (d.game !== undefined && GAMES[d.game] && d.game !== s.game) {
       s.game = d.game;
@@ -564,8 +597,37 @@ io.on('connection', (socket) => {
     const { room, p } = ctxOf(socket);
     if (!room || room.hostId !== p.id) return;
     if (room.phase !== 'lobby' && room.phase !== 'final') return;
-    if (connectedPlayers(room).length < 2) return socket.emit('notice', 'Need at least 2 players to start.');
+    if (room.settings.game === 'splat') {
+      if (splatSeats(room) < 2) return socket.emit('notice', 'Color Splat needs 2 players: add a bot or invite a friend.');
+    } else if (connectedPlayers(room).length < 2) return socket.emit('notice', 'Need at least 2 players to start.');
     startGame(room);
+  });
+
+  // Color Splat: pick a character (in the lobby; each one can only be taken once).
+  socket.on('room:char', (c) => {
+    const { room, p } = ctxOf(socket);
+    if (!room || (room.phase !== 'lobby' && room.phase !== 'final')) return;
+    const i = Number(c);
+    if (!Number.isInteger(i) || i < -1 || i >= splat.CHARACTERS.length) return;
+    const owner = [...room.players.values()].find((q) => q.id !== p.id && q.connected && q.char === i);
+    if (i >= 0 && owner) return socket.emit('notice', `${owner.name} already picked ${splat.CHARACTERS[i]}.`);
+    p.char = i;
+    broadcast(room);
+  });
+
+  // Color Splat: splat someone (or yourself) on your turn.
+  socket.on('splat:fire', (d) => {
+    const { room, p } = ctxOf(socket);
+    if (!room || !room.splat || !d) return;
+    splat.fire(room, p.id, String(d.target || ''));
+  });
+
+  // Color Splat: use an item from your tray. The answer carries a Peek Lens result (only for you).
+  socket.on('splat:item', (d, ack) => {
+    const { room, p } = ctxOf(socket);
+    const reply = typeof ack === 'function' ? ack : () => {};
+    if (!room || !room.splat || !d) return reply({ ok: false });
+    reply(splat.useItem(room, p.id, Math.round(num(d.slot, 0, 9, -1)), d.target ? String(d.target) : null));
   });
 
   socket.on('game:lobby', () => {
@@ -707,6 +769,8 @@ io.on('connection', (socket) => {
     p.connected = false;
     p.socketId = null;
     ensureHost(room);
+    // Color Splat: don't keep the table waiting on someone who dropped out.
+    if (room.splat && room.splat.turn === p.id && room.splat.turnEnd) room.splat.turnEnd = Math.min(room.splat.turnEnd, Date.now() + 6000);
     const grace = room.phase === 'lobby' ? 30000 : 90000;
     clearTimeout(p.dropTimer);
     p.dropTimer = setTimeout(() => removePlayer(room, p.id), grace);

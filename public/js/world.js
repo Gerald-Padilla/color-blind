@@ -6,9 +6,10 @@ import * as THREE from 'three';
 import { TX, toTexture, sampleTexture, rng } from './textures.js';
 import { MAPS as COLOR_MAPS } from './maps.js';
 import { PROP_MAPS } from './propmaps.js';
+import { SPLAT_MAPS } from './splatmap.js';
 import { THINGS, buildThing, parseKey, turnedBox } from './things.js';
 
-const MAPS = { ...COLOR_MAPS, ...PROP_MAPS };
+const MAPS = { ...COLOR_MAPS, ...PROP_MAPS, ...SPLAT_MAPS };
 
 // game: which mode the map belongs to (Color Blind or Prop Blind).
 // Ray vs box (slab test): entry distance, or -1 for a miss within `far`.
@@ -56,6 +57,7 @@ export const MAP_LIST = [
   { id: 'house', name: 'Family House', game: 'prop' },
   { id: 'office', name: 'Office', game: 'prop' },
   { id: 'diner', name: 'Roadside Diner', game: 'prop' },
+  { id: 'studio', name: 'Paint Studio', game: 'splat' },
 ];
 export const mapName = (id) => (MAP_LIST.find((m) => m.id === id) || MAP_LIST[0]).name;
 
@@ -102,10 +104,10 @@ const FACING_ORDER = ['+z', '+x', '-z', '-x'];
 // Maps are built at real-world size, then scaled up so furniture and props
 // feel oversized next to the players (a "big world" look, not realistic).
 // Prop Blind maps stay at real-life size: players turn into the things in them.
-const MAP_SCALE = { courtyard: 1.0, gallery: 1.2, mansion: 1.3, market: 1.2, house: 1, office: 1, diner: 1 };
+const MAP_SCALE = { courtyard: 1.0, gallery: 1.2, mansion: 1.3, market: 1.2, house: 1, office: 1, diner: 1, studio: 1 };
 // Extra size for furniture and props on top of the map scale, so rooms feel
 // cramped with cover (bigger than the room scale = less open floor).
-const PROP_SCALE = { courtyard: 1.8, gallery: 1.75, mansion: 1.72, market: 1.75, house: 1, office: 1, diner: 1 };
+const PROP_SCALE = { courtyard: 1.8, gallery: 1.75, mansion: 1.72, market: 1.75, house: 1, office: 1, diner: 1, studio: 1 };
 
 // Merge every static mesh into one mesh per material (and shadow setting):
 // hundreds of draw calls become a few dozen. Multi-material boxes are split
