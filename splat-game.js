@@ -20,6 +20,7 @@ const AWAY_MS = 6000; // the same for a player who dropped out
 const FIRE_MS = 1100; // aim and cock the hammer before the shot
 const AFTER_MS = 1400; // pause to see what happened
 const DEATH_MS = 1700; // and a little longer when someone is slain, to see them fall
+const REPLAY_MS = 5200; // the shot that ends a round is replayed in slow motion before the results
 const LOAD_MS = 3800; // rounds are shown on the table, loaded and the cylinder spun
 const SKIP_MS = 1600;
 const ITEM_MS = 950;
@@ -120,6 +121,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       swapped: false, // the next pod was flipped by a Color Swap
       turn: null, dir: 1, turnEnd: 0, brush: false,
       glued: {}, umbrella: {},
+      haunted: {}, // the slain who have already made the torches gutter this round (once each)
       busy: 0, loadNo: 0, shotNo: 0,
       known: {}, // bots: what they found out about the next pod
       queue: [],
@@ -262,10 +264,14 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
         delete s.glued[target];
         delete s.umbrella[target];
       }
-      const wait = AFTER_MS + (out ? DEATH_MS : 0);
+      const final = out && aliveSeats(s).length <= 1; // this shot ends the round
+      const wait = AFTER_MS + (out ? DEATH_MS : 0) + (final ? REPLAY_MS : 0);
       s.busy = now() + wait + 400;
-      emit(room, 'splat:result', { by: id, at: target, paint: pod, dmg, blocked, out, big, self, no: s.shotNo });
+      emit(room, 'splat:result', { by: id, at: target, paint: pod, dmg, blocked, out, big, self, final, no: s.shotNo });
       broadcast(room);
+      // a slain bot's ghost sometimes makes the torches gutter, a while later
+      const t = seated(room, target);
+      if (out && !final && t && t.bot && rand(100) < 55) later(room, 6000 + rand(14000), () => haunt(room, target));
       later(room, wait, () => nextTurn(room, id, self && !pod));
     });
     return true;
@@ -353,6 +359,17 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       });
     }
     return res;
+  }
+
+  // The slain haunt the table: once a round each, a cold gust makes every flame in the crypt gutter.
+  // (It changes nothing in the game.)
+  function haunt(room, id) {
+    const s = room.splat;
+    if (!s || room.phase !== 'play' || !s.seats.includes(id) || alive(s, id) || s.haunted[id]) return false;
+    s.haunted[id] = true;
+    emit(room, 'splat:haunt', { id });
+    broadcast(room);
+    return true;
   }
 
   // ---------------------------------------------------------------- bot brains
@@ -447,9 +464,9 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       loaded: s.loaded, spent: s.spent, left: s.pods.length, swapped: s.swapped,
       turn: s.turn, dir: s.dir, turnEnd: s.turnEnd, brush: s.brush,
       glued: Object.keys(s.glued), umbrella: Object.keys(s.umbrella),
-      busy: s.busy > now(), loadNo: s.loadNo, who: s.who,
+      busy: s.busy > now(), loadNo: s.loadNo, who: s.who, haunted: Object.keys(s.haunted),
     };
   }
 
-  return { SEATS, CHARACTERS, ITEMS, makeBots, startRound, fire, useItem, tick, leave, reset, view };
+  return { SEATS, CHARACTERS, ITEMS, makeBots, startRound, fire, useItem, haunt, tick, leave, reset, view };
 };

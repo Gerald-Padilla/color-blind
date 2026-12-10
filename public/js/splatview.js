@@ -3,7 +3,7 @@
 // only shows them and sends choices. (Messages still say "splat", "paint" and "dud": a live round is
 // a "paint" pod and a blank a "dud", from when this mode was Color Splat.)
 import * as THREE from 'three';
-import { Character, CHARACTERS, DIE_LAND } from './characters.js';
+import { Character, CHARACTERS, DIE_LAND, ghostGeometry } from './characters.js';
 import { TABLE } from './splatmap.js';
 
 export const ITEM_INFO = {
@@ -69,12 +69,13 @@ function labelSprite(w = 320, h = 128, scale = 1) {
 }
 
 // A chat line as a speech bubble: up to three wrapped lines, the last one cut short with … if needed.
-function drawBubble(cv, text) {
+// ghost: a whisper from the dead (pale, see-through, in italics).
+function drawBubble(cv, text, ghost = false) {
   const g = cv.getContext('2d');
   const W = cv.width;
   const H = cv.height;
   g.clearRect(0, 0, W, H);
-  g.font = `600 30px system-ui, ${EMOJI_FONT}`;
+  g.font = `${ghost ? 'italic ' : ''}600 30px ${ghost ? SERIF : 'system-ui'}, ${EMOJI_FONT}`;
   const maxW = W - 56;
   const lines = [];
   let line = '';
@@ -106,8 +107,8 @@ function drawBubble(cv, text) {
   const h = lines.length * lh + 22;
   const x = (W - w) / 2;
   const y = H - 22 - h;
-  g.fillStyle = '#1c1411';
-  g.strokeStyle = '#8a6a30';
+  g.fillStyle = ghost ? 'rgba(18,30,58,0.62)' : '#1c1411';
+  g.strokeStyle = ghost ? 'rgba(160,196,255,0.75)' : '#8a6a30';
   g.lineWidth = 5;
   roundRect(g, x, y, w, h, 22);
   g.fill();
@@ -121,7 +122,7 @@ function drawBubble(cv, text) {
   g.fill();
   g.stroke();
   g.fillRect(W / 2 - 12, y + h - 6, 24, 6);
-  g.fillStyle = '#efe3c8';
+  g.fillStyle = ghost ? '#dbe8ff' : '#efe3c8';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   lines.forEach((l, i) => g.fillText(l, W / 2, y + 11 + lh * (i + 0.5)));
@@ -314,6 +315,40 @@ const STAIN_MAT = new THREE.MeshStandardMaterial({ color: BLOOD, roughness: 0.2,
 const POOL_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 const POOL_MAT = new THREE.MeshStandardMaterial({ map: POOL_TEX, transparent: true, depthWrite: false, roughness: 0.15, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
 const BEAM_GEO = new THREE.CylinderGeometry(0.005, 0.005, 1, 6).translate(0, 0.5, 0).rotateX(Math.PI / 2);
+
+// Ghosts: the slain drift round the table as pale, glowing outlines, fading out below the waist.
+const GHOST_AT = DIE_LAND + 1.3; // seconds after the shot (with the soul rising out of the body)
+const GHOST_HEAD = 1.28; // head height in a ghost's own space
+const GHOST_R = SEAT_R + 0.62; // how far from the middle they drift
+const GHOST_VERT = `
+varying vec3 vN;
+varying vec3 vV;
+varying float vY;
+void main() {
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vY = wp.y;
+  vec4 mv = viewMatrix * wp;
+  vN = normalize(normalMatrix * normal);
+  vV = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}`;
+const GHOST_FRAG = `
+uniform vec3 uColor;
+uniform float uOp;
+uniform float uBase;
+varying vec3 vN;
+varying vec3 vV;
+varying float vY;
+void main() {
+  float rim = 1.0 - abs(dot(normalize(vN), normalize(vV)));
+  float a = (0.16 + 0.84 * pow(rim, 1.7)) * uOp * smoothstep(uBase, uBase + 0.55, vY);
+  gl_FragColor = vec4(uColor * (0.7 + 0.8 * rim), a);
+}`;
+const clamp01 = (k) => Math.max(0, Math.min(1, k));
+const lerp = (a, b, k) => a + (b - a) * k;
+// Final-shot replay timeline (seconds of real time from its start).
+const RP_FIRE = 0.75;
+const RP_END = 4.4;
 
 // ---------------------------------------------------------------- the revolver
 // A six-shooter from simple shapes: blued steel, a wooden grip, brass fittings. Forward (the
@@ -515,6 +550,17 @@ export class SplatView {
     this.pools = [];
     this.bleeders = []; // the wounded keep bleeding for a while
     this.deathCam = null; // you were just slain: the camera rises over your body
+    this.aim = null; // { by, at }: someone is aiming
+    this.aimCam = null; // you're aiming: the camera comes in over your shoulder
+    this.timeScale = 1; // below 1 in slow motion
+    this.clock = 0; // the table's own time (slows down with it)
+    this.slow = null; // { t }: slow motion for the last round in the cylinder
+    this.replay = null; // the shot that ended the round, played again
+    this.podHold = null; // the cylinder as it was before the shot now being aimed (shown until it goes off)
+    this.snuffWant = 0; // chandelier candles that should be out (one per death)
+    this.snuffHold = 0;
+    this.ambOn = false;
+    this.touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
     this.label = labelSprite(400, 128, 1.4);
     this.label.position.set(0, TOP + 0.85, 0);
     this.label.visible = false;
@@ -550,6 +596,10 @@ export class SplatView {
     this.deathCam = null;
     this.showDead(false);
     document.body.classList.remove('dead-view');
+    this.endMoments();
+    this.sfx.heart?.(0);
+    this.sfx.ambience?.(false);
+    this.ambOn = false;
     this.recoil = 0;
     const flash = this.world()?.flash;
     if (flash) flash.intensity = 0;
@@ -602,12 +652,19 @@ export class SplatView {
       for (const seat of this.seats.values()) {
         seat.ch.clearSplats();
         seat.ch.setOut(false);
+        this.dropGhost(seat);
       }
       this.clearStains();
       this.deathCam = null;
       this.showDead(false);
+      this.endMoments();
       this.targeting = null;
+      this.world()?.crypt?.relight();
     }
+    this.snuffWant = s.out.length;
+    if (this.replay && room.phase !== 'play') this.finishReplay(); // the results are in: stop the replay
+    // the shot being aimed hasn't gone off yet: keep showing the cylinder as it was (see startAim)
+    if (this.podHold && !this.aim && !s.busy) this.podHold = null;
 
     // seats, laid out evenly around the table
     const n = s.seats.length;
@@ -645,14 +702,16 @@ export class SplatView {
       this.targeting = k >= 0 ? { slot: k, item: this.targeting.item } : null;
     }
 
-    this.gun.userData.tips.forEach((m, i) => { m.visible = i < s.left; });
-    this.hellfire = !!s.brush;
+    const P = this.podHold || s;
+    this.gun.userData.tips.forEach((m, i) => { m.visible = i < P.left; });
+    this.hellfire = !!P.brush;
     if (s.turn !== prevTurn) this.onTurn(s.turn);
     if (room.phase === 'results' && room.result?.winner) {
       const w = this.seats.get(room.result.winner);
       if (w && !w.cheered) {
         w.cheered = true;
         w.ch.flinch('cheer');
+        this.voice(room.result.winner, 'laugh', 0.9);
         this.focus = w.root.position.clone().setY(1.2);
       }
     } else for (const seat of this.seats.values()) seat.cheered = false;
@@ -676,10 +735,16 @@ export class SplatView {
     glue.visible = false;
     root.add(glue);
     this.group.add(root);
-    return { id, char, ch, root, tag, umbrella, glue, tokens: [], tagKey: '', angle: 0 };
+    const seat = { id, char, ch, root, tag, umbrella, glue, tokens: [], tagKey: '', angle: 0, glanceAt: 2 + Math.random() * 6, glanceT: 0, ghost: null, hauntT: 0 };
+    // a nervous swallow, now and then, when they wipe their brow
+    ch.onFidget = (kind) => {
+      if (kind === 'wipe' && ch.nerves > 0.5 && Math.random() < 0.6) this.voice(id, 'gulp', 0.7);
+    };
+    return seat;
   }
 
   removeSeat(seat) {
+    this.dropGhost(seat);
     if (seat.bubble) seat.bubble.material.map.dispose();
     for (const t of seat.tokens) t.mesh.removeFromParent();
     seat.ch.dispose();
@@ -687,6 +752,7 @@ export class SplatView {
 
   // A chat line from someone at the table pops up over their character for a few seconds.
   // Not over your own: it would sit right in front of your camera (you see it in the chat anyway).
+  // The dead talk as ghosts: their lines are whispers, over the ghost drifting round the table.
   say(id, text) {
     const seat = this.active && id !== this.me && this.seats.get(id);
     if (!seat) return;
@@ -695,10 +761,13 @@ export class SplatView {
       // same size on screen however far across the table they sit, with the tail's tip just over their head
       seat.bubble.material.sizeAttenuation = false;
       seat.bubble.center.set(0.5, 0.02);
-      seat.bubble.position.y = seat.ch.headY + 0.42;
-      seat.root.add(seat.bubble);
     }
-    drawBubble(seat.bubble.userData.cv, text);
+    const ghost = this.isGhost(id) && seat.ghost ? seat.ghost : null;
+    const holder = ghost || seat.root;
+    if (seat.bubble.parent !== holder) holder.add(seat.bubble);
+    seat.bubble.position.y = ghost ? GHOST_HEAD + 0.22 : seat.ch.headY + 0.42;
+    drawBubble(seat.bubble.userData.cv, text, !!ghost);
+    if (ghost) this.sfx.whisper?.(this.panOf(ghost.position));
     seat.bubble.material.map.needsUpdate = true;
     seat.bubble.material.opacity = 1;
     seat.bubble.visible = true;
@@ -776,10 +845,13 @@ export class SplatView {
   on(ev, d) {
     if (!this.active || !this.s) return;
     switch (ev) {
-      case 'splat:load': return this.showLoad(d);
+      case 'splat:load':
+        this.podHold = null;
+        return this.showLoad(d);
       case 'splat:fire': return this.startAim(d);
       case 'splat:result': return this.showResult(d);
       case 'splat:item': return this.showItem(d);
+      case 'splat:haunt': return this.showHaunt(d);
       case 'splat:skip':
         this.ui.feed(`⛓️ <b>${esc(this.name(d.id))}</b> ${d.id === this.me ? 'are' : 'is'} in shackles: turn lost`);
         this.seats.get(d.id)?.ch.flinch('hit');
@@ -796,7 +868,7 @@ export class SplatView {
     this.restGun(id);
     this.focus = null;
     if (id === this.me && this.room?.phase === 'play') {
-      this.sfx.heartbeat(0.9);
+      this.buzz([40, 70, 40]);
       this.ui.banner('Your turn', 'Use items if you like, then pull the trigger.', 1800);
     }
   }
@@ -926,23 +998,15 @@ export class SplatView {
     return seat.ch.head.getWorldPosition(new THREE.Vector3());
   }
 
-  // The shooter picks up the revolver, aims and thumbs the hammer back.
+  // The shooter picks up the revolver, aims and thumbs the hammer back. The one it points at
+  // shrinks back and gasps. If it's you aiming, the camera comes in over your shoulder.
   startAim(d) {
     const by = this.seats.get(d.by);
     if (!by) return;
-    const self = d.by === d.at;
-    const p = by.root.position;
-    const inward = new THREE.Vector3(-p.x, 0, -p.z).normalize();
-    const target = this.headPoint(d.at);
-    if (self) {
-      // to the temple, on the side your own camera sits
-      const side = new THREE.Vector3(inward.z, 0, -inward.x);
-      this.blWant.pos.copy(target).addScaledVector(side, 0.3 + 0.315 * GUN_SCALE).addScaledVector(inward, 0.06).setY(target.y + 0.06);
-    } else this.blWant.pos.copy(p).addScaledVector(inward, 0.58).setY(1.12);
-    this._dummy.position.copy(this.blWant.pos);
-    this._dummy.lookAt(target);
-    this.blWant.quat.copy(this._dummy.quaternion);
-    this.blWant.wobble = 1;
+    // the cylinder strip and the gun keep showing the rounds as they were until the shot goes off
+    const s = this.s;
+    this.podHold = { loaded: { ...s.loaded }, spent: { ...s.spent }, swapped: s.swapped, brush: s.brush, left: s.left };
+    const target = this.aimGun(by, d.at);
     by.ch.setAiming(true);
     this.aim = { by: d.by, at: d.at };
     this.focus = target.clone();
@@ -952,11 +1016,32 @@ export class SplatView {
       this.spinCyl(TAU / 6, 0.14);
       this.sfx.cock();
     }, 0.35);
-    if (d.at === this.me) {
-      this.sfx.heartbeat(1);
-      this.tween(0.01, null, () => this.sfx.heartbeat(1.15), 0.6);
-      if (!self) this.ui.toast(`🔫 ${this.name(d.by)} is aiming at you!`);
+    if (d.by !== d.at) {
+      this.seats.get(d.at)?.ch.setCower(true);
+      this.tween(0.01, null, () => this.voice(d.at, 'gasp', 0.9), 0.15);
     }
+    if (d.by === this.me) this.aimCam = { self: d.by === d.at, at: d.at };
+    if (d.at === this.me) {
+      this.buzz(30);
+      if (d.by !== d.at) this.ui.toast(`🔫 ${this.name(d.by)} is aiming at you!`);
+    }
+  }
+
+  // Where the revolver goes to point at `atId`: to the temple if you're shooting yourself (on the
+  // side your own camera sits), else held out over the table. Returns the target's head.
+  aimGun(by, atId) {
+    const p = by.root.position;
+    const inward = new THREE.Vector3(-p.x, 0, -p.z).normalize();
+    const target = this.headPoint(atId);
+    if (by.id === atId) {
+      const side = new THREE.Vector3(inward.z, 0, -inward.x);
+      this.blWant.pos.copy(target).addScaledVector(side, 0.3 + 0.315 * GUN_SCALE).addScaledVector(inward, 0.06).setY(target.y + 0.06);
+    } else this.blWant.pos.copy(p).addScaledVector(inward, 0.58).setY(1.12);
+    this._dummy.position.copy(this.blWant.pos);
+    this._dummy.lookAt(target);
+    this.blWant.quat.copy(this._dummy.quaternion);
+    this.blWant.wobble = 1;
+    return target;
   }
 
   showResult(d) {
@@ -965,42 +1050,27 @@ export class SplatView {
     this.blWant.wobble = 0;
     this.hammerWant = 0;
     this.pending.delete(d.at);
+    // the shot goes off: now the cylinder strip loses its round
+    this.podHold = null;
+    if (this.s) this.gun.userData.tips.forEach((m, i) => { m.visible = i < this.s.left; });
+    this.renderHud();
     if (!by || !at) return;
-    this.gun.updateMatrixWorld(true);
-    const tip = this.gun.localToWorld(this.gun.userData.tip.clone());
-    const to = this.headPoint(d.at);
-    const dir = to.clone().sub(tip).normalize();
-    if (d.paint) {
-      this.sfx.gunshot(1, this.panOf(tip));
-      this.muzzle(tip, dir);
-      this.beam(tip, to);
-      this.recoil = 1;
-      this.shake = Math.max(this.shake, d.at === this.me ? 0.9 : 0.4);
-      if (d.blocked) {
-        this.wardFlash(to);
-        this.sfx.ricochet();
-      } else {
-        this.bleed(to, dir, at, d.dmg, d.out);
-        at.ch.flinch('hit');
-        if (d.at === this.me) {
-          this.hurtFlash();
-          this.bloodScreen(d.out || d.dmg > 1);
-        }
+    // the last round in the cylinder, and it's live: everything slows right down for a moment
+    const last = !!d.paint && !d.blocked && this.s?.left === 0;
+    if (last) this.slowMo();
+    this.shotFx(d, last);
+    if (d.paint && !d.blocked) {
+      if (d.out) this.snuffHold = performance.now() + 1800; // a candle goes out as the soul rises
+      if (d.at === this.me) {
+        this.hurtFlash();
+        this.bloodScreen(d.out || d.dmg > 1);
+        this.buzz(d.out ? [200, 70, 320] : [90, 40, 150]);
         if (d.out) {
-          at.ch.die();
-          this.tween(0.01, null, () => this.sfx.toll(), 0.4);
-          this.tween(0.01, null, () => this.landed(at), DIE_LAND);
-          if (d.at === this.me) {
-            this.deathCam = { t: 0, dur: 4.8 }; // (frame time, so it keeps pace with the fall)
-            this.tween(0.01, null, () => this.showDead(true), 0.75);
-          }
+          this.deathCam = { t: 0, dur: 4.8 }; // (table time, so it keeps pace with the fall)
+          this.tween(0.01, null, () => this.showDead(true), 0.75);
         }
-      }
-    } else {
-      this.sfx.click(1.2);
-      this.puff(tip, dir, 2, 0.45);
-      if (d.self) at.ch.flinch('dud');
-    }
+      } else this.buzz(35);
+    } else if (!d.paint && d.at === this.me) this.buzz(12);
     // what happened, for the feed
     const shooter = `<b>${esc(this.name(d.by))}</b>`;
     const victim = d.self ? (d.by === this.me ? 'yourself' : 'themselves') : `<b>${esc(this.name(d.at))}</b>`;
@@ -1016,8 +1086,276 @@ export class SplatView {
       this.aim = null;
       this.restGun(this.s?.turn);
     }, 1.1);
-    this.tween(0.1, null, () => { this.focus = null; }, d.out ? 2.4 : 1.1);
+    this.tween(0.1, null, () => {
+      this.focus = null;
+      this.aimCam = null;
+    }, d.out ? 2.4 : 1.1);
     this.busyUntil = performance.now() + 1200;
+    // the shot that ends the round is shown again, slowly, once everyone has seen the fall
+    if (d.final) {
+      clearTimeout(this.replayTimer);
+      this.replayTimer = setTimeout(() => this.startReplay(d), 2900);
+    }
+  }
+
+  // The shot itself: the bang (or the click), the flash and smoke, the chandelier set swinging, the
+  // blood, the cries, and a fall if it kills. Shared by the real shot and its replay (`slow`).
+  shotFx(d, slow = false, replay = false) {
+    const by = this.seats.get(d.by);
+    const at = this.seats.get(d.at);
+    if (!by || !at) return;
+    this.gun.updateMatrixWorld(true);
+    const tip = this.gun.localToWorld(this.gun.userData.tip.clone());
+    const to = this.headPoint(d.at);
+    const dir = to.clone().sub(tip).normalize();
+    at.ch.setCower(false);
+    if (d.paint) {
+      this.sfx.gunshot(1, this.panOf(tip), slow);
+      this.muzzle(tip, dir);
+      this.beam(tip, to);
+      this.recoil = 1;
+      this.shake = Math.max(this.shake, d.at === this.me ? 0.9 : 0.4);
+      this.world()?.crypt?.kick(dir.x, dir.z, 1);
+      this.tween(0.01, null, () => this.sfx.creak?.(0.6, 0, null, 0), 0.5);
+      if (d.blocked) {
+        this.wardFlash(to);
+        this.sfx.ricochet();
+        this.tween(0.01, null, () => this.voice(d.at, 'sigh', 0.8), 0.4);
+      } else {
+        this.bleed(to, dir, at, d.dmg, d.out);
+        at.ch.flinch('hit');
+        this.tween(0.01, null, () => this.voice(d.at, d.out ? 'cry' : 'groan', 0.95), 0.08);
+        if (d.out) {
+          at.ch.die();
+          this.tween(0.01, null, () => this.sfx.toll(), 0.4);
+          this.tween(0.01, null, () => this.landed(at), DIE_LAND);
+        }
+      }
+    } else {
+      this.sfx.click(1.2);
+      this.puff(tip, dir, 2, 0.45);
+      if (d.self) at.ch.flinch('dud');
+      // relief: a breath out (a nervous laugh, sometimes, from someone who just shot themselves)
+      this.tween(0.01, null, () => this.voice(d.at, d.self && Math.random() < 0.35 ? 'laugh' : 'sigh', 0.75), 0.35);
+    }
+    if (replay && d.paint) this.buzz(60);
+  }
+
+  // A character's voice, from where they sit (pitched to suit them).
+  voice(id, kind, vol = 1) {
+    const seat = this.seats.get(id);
+    if (!seat || !this.sfx.voice) return;
+    this.sfx.voice(kind, this.charOf(id).voice || 1, this.panOf(seat.ch.head.getWorldPosition(_p2)), vol);
+  }
+
+  // Phones buzz with the gunfire (harder when it's you).
+  buzz(pattern) {
+    if (!this.touch || !navigator.vibrate) return;
+    try {
+      navigator.vibrate(pattern);
+    } catch { /* not allowed yet */ }
+  }
+
+  // ---------------------------------------------------------------- big moments
+  // The last live round: time slows to a crawl for a moment, then catches up.
+  slowMo() {
+    this.slow = { start: performance.now() };
+    this.sfx.slowmo?.();
+    document.body.classList.add('slowmo');
+  }
+
+  // Back to normal: no slow motion, no replay, no letterbox.
+  endMoments() {
+    clearTimeout(this.replayTimer);
+    if (this.replay) this.pending.delete(this.replay.d.at);
+    this.replay = null;
+    this.slow = null;
+    this.timeScale = 1;
+    this.aimCam = null;
+    this.podHold = null;
+    this.cinema(false);
+    document.body.classList.remove('slowmo', 'replay');
+  }
+
+  // How fast the table's time runs this frame. (Slow motion and the replay keep to the wall clock,
+  // so a slow device still gets them done in time for the results.)
+  updateTimeScale() {
+    if (this.replay) return this.updateReplay();
+    if (this.slow) {
+      const k = (performance.now() - this.slow.start) / 1000;
+      this.timeScale = k < 0.75 ? 0.22 : lerp(0.22, 1, smooth(clamp01((k - 0.75) / 0.6)));
+      if (k > 1.35) {
+        this.slow = null;
+        this.timeScale = 1;
+        document.body.classList.remove('slowmo');
+      }
+    } else this.timeScale = 1;
+  }
+
+  // The final shot, again: black bars, the shooter aiming once more, the bang in slow motion from
+  // low beside the table, the fall, then back to black before the results.
+  startReplay(d) {
+    if (!this.active || this.room?.phase !== 'play') return;
+    const by = this.seats.get(d.by);
+    const at = this.seats.get(d.at);
+    if (!by || !at) return;
+    this.slow = null;
+    document.body.classList.remove('slowmo');
+    this.showDead(false);
+    this.replay = { d, t: 0, start: performance.now(), fired: false, closing: false };
+    this.cinema(true);
+    this.cineFade(true, true);
+    this.tween(0.01, null, () => this.cineFade(false), 0); // (next frame: the scene is set by then)
+    // set the scene back as it was a moment before the shot
+    this.pending.add(d.at);
+    at.ch.setOut(false);
+    at.ch.clearSplats();
+    if (at.ghost) at.ghostOp = 0;
+    const target = this.aimGun(by, d.at);
+    by.ch.setAiming(true);
+    by.ch.aiming = 1;
+    if (d.by !== d.at) at.ch.setCower(true);
+    this.gunPos.copy(this.blWant.pos);
+    this.gunQuat.copy(this.blWant.quat);
+    this.hammerWant = 1;
+    this.gun.userData.hammer.rotation.x = -0.62;
+    this.aim = { by: d.by, at: d.at };
+    this.focus = target.clone();
+    this.replay.head = target.clone();
+    this.replay.gun = this.blWant.pos.clone();
+    this.snapCam = true;
+    this.sfx.heartbeat?.(0.9, 0.1);
+  }
+
+  updateReplay() {
+    const r = this.replay;
+    r.t = (performance.now() - r.start) / 1000;
+    const t = r.t;
+    // slow before the shot, slowest just after it, then catching up while they fall
+    if (t < RP_FIRE) this.timeScale = 0.35;
+    else if (t < RP_FIRE + 0.8) this.timeScale = 0.12;
+    else if (t < RP_FIRE + 1.9) this.timeScale = lerp(0.12, 0.55, (t - RP_FIRE - 0.8) / 1.1);
+    else this.timeScale = lerp(0.55, 1, clamp01((t - RP_FIRE - 1.9) / 0.7));
+    if (!r.fired && t >= RP_FIRE) {
+      r.fired = true;
+      this.blWant.wobble = 0;
+      this.hammerWant = 0;
+      this.shotFx(r.d, true, true);
+      this.tween(0.1, null, () => {
+        this.seats.get(r.d.by)?.ch.setAiming(false);
+        this.aim = null;
+        this.restGun(null);
+      }, 1.1);
+    }
+    if (!r.closing && t >= RP_END - 0.35) {
+      r.closing = true;
+      this.cineFade(true);
+    }
+    if (t >= RP_END) this.finishReplay();
+  }
+
+  finishReplay() {
+    const r = this.replay;
+    if (!r) return;
+    const at = this.seats.get(r.d.at);
+    this.pending.delete(r.d.at);
+    this.replay = null;
+    this.timeScale = 1;
+    this.focus = null;
+    this.aim = null;
+    if (at && at.ch.dieT < 0) at.ch.setOut(true); // (if it was cut short before the shot, they lie where they fell)
+    this.snapCam = true;
+    this.cinema(false);
+    this.cineFade(false);
+  }
+
+  // Letterbox bars and a caption for the replay.
+  cinema(on) {
+    this.cineEl?.classList.toggle('on', !!on);
+    document.body.classList.toggle('replay', !!on);
+  }
+
+  // Fade the picture to black (instant: cut to it).
+  cineFade(black, instant = false) {
+    const el = this.cineEl?.querySelector('.fade');
+    if (!el) return;
+    if (instant) {
+      el.style.transition = 'none';
+      el.style.opacity = black ? '1' : '0';
+      void el.offsetWidth;
+      el.style.transition = '';
+    } else el.style.opacity = black ? '1' : '0';
+  }
+
+  // ---------------------------------------------------------------- ghosts
+  isGhost(id) {
+    return !!this.s && this.s.seats.includes(id) && !(this.s.hp[id] > 0);
+  }
+
+  makeGhost(seat) {
+    const m = new THREE.Mesh(ghostGeometry(seat.char), new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color('#a9c4f2') }, uOp: { value: 0 }, uBase: { value: 0 } },
+      vertexShader: GHOST_VERT,
+      fragmentShader: GHOST_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }));
+    m.renderOrder = 5;
+    m.visible = false;
+    seat.ghost = m;
+    seat.ghostAng = seat.angle;
+    seat.ghostOp = 0;
+    seat.ghostPh = Math.random() * 10;
+    seat.ghostDir = Math.random() < 0.5 ? -1 : 1;
+    this.group.add(m);
+  }
+
+  dropGhost(seat) {
+    if (!seat.ghost) return;
+    if (seat.bubble?.parent === seat.ghost) {
+      seat.root.add(seat.bubble);
+      seat.bubble.visible = false;
+    }
+    seat.ghost.removeFromParent();
+    seat.ghost.material.dispose();
+    seat.ghost = null;
+    seat.hauntT = 0;
+  }
+
+  // A ghost drifts slowly round the table, bobbing, facing in; it fades in as the soul leaves the
+  // body, flares when it haunts, and fades when the camera comes close (so it never blocks the view).
+  updateGhost(seat, dead, dt, t) {
+    const g = seat.ghost;
+    seat.ghostOp = dead ? Math.min(1, seat.ghostOp + dt / 1.6) : Math.max(0, seat.ghostOp - dt / 0.5);
+    seat.ghostAng += dt * 0.045 * seat.ghostDir;
+    seat.hauntT = Math.max(0, seat.hauntT - dt);
+    const y = 0.32 + Math.sin(t * 0.9 + seat.ghostPh) * 0.07;
+    g.position.set(Math.cos(seat.ghostAng) * GHOST_R, y, Math.sin(seat.ghostAng) * GHOST_R);
+    g.rotation.set(0, Math.atan2(-g.position.x, -g.position.z), Math.sin(t * 0.7 + seat.ghostPh) * 0.05);
+    const haunt = seat.hauntT > 0 ? Math.sin((seat.hauntT / 2.2) * Math.PI) : 0;
+    g.scale.setScalar(1 + haunt * 0.08);
+    const near = clamp01((this.camera.position.distanceTo(_p.copy(g.position).setY(y + GHOST_HEAD - 0.3)) - 1.3) / 1.5);
+    const u = g.material.uniforms;
+    u.uOp.value = smooth(seat.ghostOp) * (0.48 + haunt * 1.1) * near;
+    u.uBase.value = y + 0.45;
+    g.visible = seat.ghostOp > 0.001 && seat.id !== this.me;
+  }
+
+  // The slain can make the torches gutter, once a round.
+  haunt() {
+    if (!this.isGhost(this.me) || this.room?.phase !== 'play' || this.s.haunted?.includes(this.me)) return;
+    this.send.haunt?.();
+  }
+
+  showHaunt(d) {
+    const seat = this.seats.get(d.id);
+    this.world()?.crypt?.flicker(2.2);
+    this.sfx.gust?.();
+    if (seat) seat.hauntT = 2.2;
+    for (const s of this.seats.values()) if (s.id !== d.id && this.s.hp[s.id] > 0) s.ch.flinch('dud');
+    const who = d.id === this.me ? 'Your ghost' : `<b>${esc(this.name(d.id))}</b>'s ghost`;
+    this.ui.feed(`👻 A cold wind… ${who} made every flame in the crypt gutter`);
   }
 
   showItem(d) {
@@ -1408,7 +1746,7 @@ export class SplatView {
   // "You are dead": big for a few seconds when you're slain.
   showDead(on) {
     const el = this.deadEl;
-    if (!el) return;
+    if (!el || (on && this.replay)) return; // (not over the replay)
     clearTimeout(this.deadT);
     el.classList.toggle('show', !!on);
     if (on) {
@@ -1455,8 +1793,18 @@ export class SplatView {
     this.tweens.push({ t: -delay, dur, step, end });
   }
 
-  update(dt, t) {
+  update(rdt, rt) {
     if (!this.active) return;
+    if (!this.ambOn && this.sfx.ctx) {
+      this.ambOn = true; // the crypt's own sounds, while you're at the table
+      this.sfx.ambience?.(true);
+    }
+    // slow motion: the table runs on its own clock (rt is real time, for nothing that slows)
+    this.updateTimeScale();
+    const dt = rdt * this.timeScale;
+    this.sdt = dt;
+    this.clock += dt;
+    const t = this.clock;
     this.tweens = this.tweens.filter((tw) => {
       tw.t += dt;
       if (tw.t < 0) return true;
@@ -1518,21 +1866,81 @@ export class SplatView {
     this.updateDrops(dt);
     this.updateBleeding(dt);
 
-    // everyone looks at the action: the target being aimed at, else whoever's turn it is
+    this.updateCandles();
+    this.updateNerves(rdt);
+
+    // everyone looks at the action: the target being aimed at, else whoever's turn it is; and now
+    // and then the ones waiting steal a look at the revolver
     const turnSeat = this.s?.turn ? this.seats.get(this.s.turn) : null;
     const look = this.focus || (turnSeat ? turnSeat.ch.head.getWorldPosition(new THREE.Vector3()) : null);
     for (const [id, seat] of this.seats) {
       if (look && !(seat === turnSeat && !this.focus)) seat.ch.lookAt(look);
       else seat.ch.lookAhead();
+      if (!this.focus && seat !== turnSeat && this.s?.hp[id] > 0) {
+        if (seat.glanceT > 0) {
+          seat.glanceT -= dt;
+          seat.ch.lookAt(this.gun.position);
+        } else if ((seat.glanceAt -= dt * (0.6 + seat.ch.nerves)) <= 0) {
+          seat.glanceT = 0.6 + Math.random() * 0.7;
+          seat.glanceAt = 3 + Math.random() * 7;
+        }
+      }
       seat.ch.update(dt, t);
       if (seat.umbrella.visible) seat.umbrella.rotation.y += dt * 0.6;
       // a chat bubble takes the name tag's place for a moment (the seat list still shows names and stars)
       seat.tag.visible = id !== this.me && !seat.bubble?.visible;
+      // the slain rise as ghosts once their soul has left the body
+      const dead = this.isGhost(id) && !this.pending.has(id) && seat.ch.dieT >= GHOST_AT;
+      if (dead && !seat.ghost) this.makeGhost(seat);
+      if (seat.ghost) this.updateGhost(seat, dead, dt, t);
     }
     this.updateTimerHud();
   }
 
-  // Camera: over your own shoulder if you're at the table, else a slow orbit.
+  // How scared everyone is: more as the cylinder empties and the odds of a live round grow, more on
+  // their own turn, a lot with a gun pointed at them. It drives their fidgeting and your heartbeat.
+  updateNerves(rdt) {
+    const s = this.s;
+    if (!s) return;
+    const P = this.podHold || s;
+    const lp = Math.max(0, P.loaded.paint - P.spent.paint);
+    const ld = Math.max(0, P.loaded.dud - P.spent.dud);
+    const n = lp + ld;
+    let pl = n ? lp / n : 0;
+    if (P.swapped) pl = 1 - pl;
+    const play = this.room?.phase === 'play';
+    const base = !play || !n ? 0.1 : 0.12 + pl * 0.4 + (n <= 2 ? 0.2 : 0);
+    const k = 1 - Math.exp(-rdt * 2.5);
+    for (const [id, seat] of this.seats) {
+      const hp = s.hp[id] || 0;
+      const aimed = this.aim?.at === id ? (this.aim.by === id ? 0.45 : 0.6) : 0;
+      const want = hp > 0 ? clamp01(base + (s.turn === id ? 0.22 : 0) + aimed + (hp === 1 ? 0.12 : 0)) : 0;
+      seat.ch.nerves += (want - seat.ch.nerves) * k;
+    }
+    // your heart, under the crypt sounds: faster as the cylinder empties, pounding when a gun is on you
+    const mine = this.seats.get(this.me);
+    if (mine && s.hp[this.me] > 0 && play) {
+      const nv = mine.ch.nerves;
+      this.sfx.heart?.(58 + nv * 80, 0.18 + nv * 0.62);
+    } else this.sfx.heart?.(0);
+  }
+
+  // A chandelier candle goes out for every death at the table (a moment after it, as the soul leaves).
+  updateCandles() {
+    const crypt = this.world()?.crypt;
+    if (!crypt) return;
+    const now = performance.now();
+    if (now < this.snuffHold || crypt.lit() <= 8 - Math.min(8, this.snuffWant)) return;
+    const p = crypt.snuff();
+    if (p) {
+      this.puff(p, _dir.set(0, 0.3, 0), 4, 0.6);
+      this.sfx.snuff?.(this.panOf(p));
+    }
+    this.snuffHold = now + 400;
+  }
+
+  // Camera: over your own shoulder if you're at the table (in close while you aim, over your body
+  // when you're slain, drifting with your ghost after), else a slow orbit; the replay has its own.
   updateCamera(camera, dt, t) {
     const mine = this.seats.get(this.me);
     const want = new THREE.Vector3();
@@ -1540,20 +1948,36 @@ export class SplatView {
     // 0 on wide screens, 1 on a phone held upright: pull back and widen the lens so the whole table fits
     const tall = Math.max(0, Math.min(1, (1.25 - camera.aspect) / 0.75));
     // a narrower lens at the table: less stretching of the characters near the camera
-    const fov = Math.round(55 + tall * 20);
+    const fov = Math.round(55 + tall * 20) - (this.replay ? 8 : 0);
     if (camera.fov !== fov) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
+    let speed = 4;
     const dc = this.deathCam;
-    if (dc && (dc.t += dt) > dc.dur) this.deathCam = null;
-    if (mine && this.deathCam) {
+    if (dc && (dc.t += this.sdt ?? dt) > dc.dur) this.deathCam = null;
+    const ghost = mine?.ghost && !(this.s?.hp[this.me] > 0) ? mine.ghost : null;
+    if (this.replay) {
+      this.replayCam(want, look, tall);
+      speed = 5;
+    } else if (mine && this.deathCam) {
       // you were just slain: the camera floats up over your own body on the floor
       const body = mine.ch.bodyPoint(new THREE.Vector3());
       const k = Math.min(1, dc.t / dc.dur);
       const inward = new THREE.Vector3(-body.x, 0, -body.z).normalize();
       want.copy(body).addScaledVector(inward, 1.6 - k * 0.3).setY(2.1 + k * 1.1);
       look.copy(body).lerp(new THREE.Vector3(0, TOP, 0), 0.18);
+    } else if (ghost) {
+      // a ghost yourself: the view drifts slowly round the table with you, high over everyone
+      const a = mine.ghostAng;
+      const r = 3.3 + tall * 1.3;
+      want.set(Math.cos(a) * r, 2.8 + tall * 0.7 + (ghost.position.y - 0.32), Math.sin(a) * r);
+      look.set(0, TOP + 0.05, 0);
+      if (this.focus) look.lerp(this.focus, 0.4);
+      speed = 2;
+    } else if (mine && this.aimCam) {
+      this.aimView(mine, want, look, tall);
+      speed = 5;
     } else if (mine) {
       const p = mine.root.position;
       const out = new THREE.Vector3(p.x, 0, p.z).normalize();
@@ -1566,7 +1990,7 @@ export class SplatView {
       want.set(Math.cos(a) * r, 3.3 + tall * 0.8, Math.sin(a) * r);
       if (this.focus) look.lerp(this.focus, 0.3);
     }
-    const k = this.snapCam ? 1 : 1 - Math.exp(-dt * 4);
+    const k = this.snapCam ? 1 : 1 - Math.exp(-dt * speed);
     this.snapCam = false;
     this.camPos.lerp(want, k);
     this.camLook.lerp(look, k);
@@ -1578,6 +2002,46 @@ export class SplatView {
       camera.position.y += (Math.random() - 0.5) * this.shake * 0.12;
     }
     camera.lookAt(this.camLook);
+  }
+
+  // You're pulling the trigger: in close over your shoulder, down the barrel at them (or, with the
+  // gun to your own head, round in front of your face).
+  aimView(mine, want, look, tall) {
+    const ac = this.aimCam;
+    const head = mine.ch.head.getWorldPosition(new THREE.Vector3());
+    const p = mine.root.position;
+    const inward = new THREE.Vector3(-p.x, 0, -p.z).normalize();
+    const side = new THREE.Vector3(inward.z, 0, -inward.x);
+    if (ac.self) {
+      want.copy(head).addScaledVector(inward, 0.95 + tall * 0.5).addScaledVector(side, 0.7).setY(head.y + 0.08);
+      look.copy(head).addScaledVector(side, 0.18);
+    } else {
+      want.copy(head).addScaledVector(inward, -0.62 - tall * 0.5).addScaledVector(side, 0.42).setY(head.y + 0.2 + tall * 0.2);
+      look.copy(this.headPoint(ac.at)).lerp(this.gun.position, 0.15);
+    }
+  }
+
+  // The replay: low beside the table, side-on to the shot, drifting along it towards the one hit
+  // and following them down (shooting yourself: in front of your face).
+  replayCam(want, look, tall) {
+    const r = this.replay;
+    const k = smooth(clamp01(r.t / RP_END));
+    const fall = smooth(clamp01((r.t - RP_FIRE) / 2.2));
+    const at = this.seats.get(r.d.at);
+    const body = at ? at.ch.bodyPoint(new THREE.Vector3()) : r.head.clone();
+    if (r.d.by !== r.d.at) {
+      const line = new THREE.Vector3().subVectors(r.head, r.gun).setY(0).normalize();
+      const side = new THREE.Vector3(-line.z, 0, line.x);
+      const mid = r.gun.clone().lerp(r.head, 0.5);
+      want.copy(mid).addScaledVector(side, 1.3 + tall * 0.9 - 0.2 * k).addScaledVector(line, -0.45 + 0.9 * k).setY(TOP + 0.34 + 0.5 * fall + tall * 0.2);
+      look.copy(r.gun).lerp(r.head, 0.35 + 0.35 * clamp01(r.t / RP_FIRE)).lerp(body, fall * 0.8);
+    } else {
+      const p = at ? at.root.position : r.head;
+      const inward = new THREE.Vector3(-p.x, 0, -p.z).normalize();
+      const side = new THREE.Vector3(inward.z, 0, -inward.x);
+      want.copy(r.head).addScaledVector(inward, 1.0 + tall * 0.6 - 0.15 * k).addScaledVector(side, 0.4).setY(r.head.y - 0.12 + 0.6 * fall);
+      look.copy(r.head).lerp(body, fall * 0.8);
+    }
   }
 
   // Which seat is under the pointer (for picking a target for an item).
@@ -1657,6 +2121,7 @@ export class SplatView {
       e.preventDefault();
       this.useSlot(Number(m[1]) - 1);
     } else if (e.code === 'KeyS') this.fire(this.me);
+    else if (e.code === 'KeyH') this.haunt();
     else if (e.code === 'Escape' && this.targeting) {
       this.targeting = null;
       this.renderHud();
@@ -1678,6 +2143,13 @@ export class SplatView {
     this.deadEl.id = 'deadTag';
     this.deadEl.innerHTML = '<div class="dt-skull">☠</div><div class="dt-title">You are dead</div><div class="dt-sub">Your last candle has gone out. Watch the rest of the round.</div>';
     document.body.appendChild(this.deadEl);
+    this.cineEl = document.createElement('div');
+    this.cineEl.id = 'cinema';
+    this.cineEl.innerHTML = '<div class="fade"></div><div class="cap">⟲ The final shot</div>';
+    document.body.appendChild(this.cineEl);
+    this.veilEl = document.createElement('div');
+    this.veilEl.id = 'slowVeil';
+    document.body.appendChild(this.veilEl);
     $('splatTray').addEventListener('click', (e) => {
       const b = e.target.closest('[data-slot]');
       if (b) this.useSlot(Number(b.dataset.slot));
@@ -1689,6 +2161,7 @@ export class SplatView {
         this.targeting = null;
         return this.renderHud();
       }
+      if (b.dataset.target === 'haunt') return this.haunt();
       if (this.targeting) this.chooseTarget(b.dataset.target);
       else this.fire(b.dataset.target);
     });
@@ -1725,12 +2198,13 @@ export class SplatView {
     const seated = s.seats.includes(me);
     const can = this.myTurn;
 
-    // pods left
-    const lp = s.loaded.paint - s.spent.paint;
-    const ld = s.loaded.dud - s.spent.dud;
+    // rounds left (as they were before the shot being aimed, until it goes off)
+    const P = this.podHold || s;
+    const lp = P.loaded.paint - P.spent.paint;
+    const ld = P.loaded.dud - P.spent.dud;
     const flags = [];
-    if (s.swapped) flags.push('<span class="flag swap">🔮 next round hexed</span>');
-    if (s.brush) flags.push('<span class="flag brush">🔥 Hellfire loaded</span>');
+    if (P.swapped) flags.push('<span class="flag swap">🔮 next round hexed</span>');
+    if (P.brush) flags.push('<span class="flag brush">🔥 Hellfire loaded</span>');
     const nl = Math.max(0, lp);
     const nd = Math.max(0, ld);
     const rounds = nl + nd
@@ -1768,7 +2242,11 @@ export class SplatView {
     const others = s.seats.filter((id) => id !== me && s.hp[id] > 0);
     if (!play) prompt = '';
     else if (!seated) prompt = '👀 Watching the table';
-    else if (!(s.hp[me] > 0)) prompt = '<span class="dead-pill">☠ You are dead</span> Watch the rest of the round…';
+    else if (!(s.hp[me] > 0)) {
+      const can = !s.haunted?.includes(me);
+      prompt = '<span class="dead-pill">☠ You are dead</span> You drift round the table as a ghost. Your chat is a whisper.';
+      if (can) targets = '<button class="tgt haunt" data-target="haunt">👻 Make the torches gutter<kbd>H</kbd></button>';
+    }
     else if (s.turn === me) {
       if (this.targeting) {
         const info = ITEM_INFO[this.targeting.item];

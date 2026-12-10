@@ -1,17 +1,18 @@
 // Black Roulette characters: eight grim regulars of the crypt table.
 // Each is built from simple shapes on the same rig (body, head, two arms, eyes), so the table can
-// animate any of them: idle, blink, aim, flinch when shot, and fall off the stool when slain.
+// animate any of them: idle, fidget (more when the cylinder runs low), blink, aim, cower when a gun
+// points at them, flinch when shot, and fall off the stool when slain. `voice` pitches their cries.
 import * as THREE from 'three';
 
 export const CHARACTERS = [
-  { name: 'Mortis', kind: 'Skeleton', emoji: '💀', color: '#cfc6b0', blurb: 'Nothing left to lose but bones' },
-  { name: 'Vesper', kind: 'Vampire', emoji: '🧛', color: '#9b1422', blurb: 'Old money, older thirst' },
-  { name: 'Morrow', kind: 'Plague Doctor', emoji: '⚗️', color: '#8a6440', blurb: 'Prescribes lead, by the round' },
-  { name: 'Agatha', kind: 'Witch', emoji: '🧙', color: '#5f8a46', blurb: 'Reads the cylinder like tea leaves' },
-  { name: 'Grim', kind: 'Hooded One', emoji: '🌑', color: '#5a2f73', blurb: 'Nobody has seen the face. Nobody.' },
-  { name: 'Gristle', kind: 'Ghoul', emoji: '🧟', color: '#7d8f4a', blurb: "Died once already. Didn't take." },
-  { name: 'Cinder', kind: 'Imp', emoji: '😈', color: '#d0391f', blurb: 'Small, horned and hungry for chaos' },
-  { name: 'Sable', kind: 'Dark Knight', emoji: '⚔️', color: '#6c7384', blurb: 'Sworn to the table. Forever.' },
+  { name: 'Mortis', voice: 0.95, kind: 'Skeleton', emoji: '💀', color: '#cfc6b0', blurb: 'Nothing left to lose but bones' },
+  { name: 'Vesper', voice: 0.85, kind: 'Vampire', emoji: '🧛', color: '#9b1422', blurb: 'Old money, older thirst' },
+  { name: 'Morrow', voice: 0.8, kind: 'Plague Doctor', emoji: '⚗️', color: '#8a6440', blurb: 'Prescribes lead, by the round' },
+  { name: 'Agatha', voice: 1.3, kind: 'Witch', emoji: '🧙', color: '#5f8a46', blurb: 'Reads the cylinder like tea leaves' },
+  { name: 'Grim', voice: 0.68, kind: 'Hooded One', emoji: '🌑', color: '#5a2f73', blurb: 'Nobody has seen the face. Nobody.' },
+  { name: 'Gristle', voice: 0.74, kind: 'Ghoul', emoji: '🧟', color: '#7d8f4a', blurb: "Died once already. Didn't take." },
+  { name: 'Cinder', voice: 1.55, kind: 'Imp', emoji: '😈', color: '#d0391f', blurb: 'Small, horned and hungry for chaos' },
+  { name: 'Sable', voice: 0.72, kind: 'Dark Knight', emoji: '⚔️', color: '#6c7384', blurb: 'Sworn to the table. Forever.' },
 ];
 
 const SEAT_Y = 0.5; // stool height
@@ -319,6 +320,8 @@ const _n = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 0, 1);
 const _axis = new THREE.Vector3();
+const FIDGETS = ['drum', 'wipe', 'rub', 'shift', 'neck'];
+const FIDGET_DUR = { drum: 1.6, wipe: 1.4, rub: 1.3, shift: 1.8, neck: 1.3 };
 const paintMats = new Map();
 
 export class Character {
@@ -350,6 +353,19 @@ export class Character {
     this.dieT = -1; // seconds into the death fall (-1: alive)
     this.fallDir = new THREE.Vector3(0, 0, -1); // which way the body falls (local, away from the table)
     this.side = 1;
+    this.nerves = 0; // 0..1, set by the table: how scared they are right now
+    this.breath = Math.random() * 10;
+    this.fidget = null; // { kind, t, dur, arm }
+    this.fidgetAt = 2 + Math.random() * 5;
+    this.onFidget = null; // (kind) => {}: lets the table play a sound
+    this.cower = 0; // 0..1 shrinking back from a gun pointed at them
+    this.cowerWant = 0;
+    this.turnAway = Math.random() < 0.5 ? -1 : 1;
+  }
+
+  // A gun is pointing at them (or not any more).
+  setCower(on) {
+    this.cowerWant = on ? 1 : 0;
   }
 
   // Head height above the root (for name tags and aiming).
@@ -388,6 +404,9 @@ export class Character {
       this.outWant = 0;
       this.out = 0;
       this.dieT = -1;
+      this.cower = 0;
+      this.cowerWant = 0;
+      this.fidget = null;
       this.body.quaternion.identity();
       this.body.position.set(0, SEAT_Y, 0);
       this.head.rotation.set(0, 0, 0);
@@ -469,13 +488,24 @@ export class Character {
     this.aiming += (this.aimWant - this.aiming) * k;
     this.out += (this.outWant - this.out) * (1 - Math.exp(-dt * 4));
     this.lookYaw += (this.lookWant - this.lookYaw) * (1 - Math.exp(-dt * 5));
+    this.cower += (this.cowerWant - this.cower) * (1 - Math.exp(-dt * (this.cowerWant ? 10 : 3)));
     const ph = this.phase;
-    const breathe = Math.sin(t * 2.1 + ph);
+    const nv = this.nerves;
+    this.breath += dt * (2.1 + nv * 2.4); // breathing quickens with fear
+    const breathe = Math.sin(this.breath);
     if (this.dieT >= 0) return this.updateDeath(dt);
-    this.body.position.set(0, SEAT_Y + breathe * 0.008 - this.out * 0.06, 0);
+    const c = this.cower;
+    const live = 1 - this.out;
+    this.body.position.set(0, SEAT_Y + breathe * (0.008 + nv * 0.006) - this.out * 0.06 - c * 0.03, -c * 0.06);
     this.body.scale.set(1 + breathe * 0.012, 1 - breathe * 0.01, 1);
-    this.body.rotation.set(this.out * 0.32, 0, 0);
-    this.head.rotation.set(this.out * 0.45, this.lookYaw * (1 - this.out), Math.sin(t * 0.9 + ph) * 0.05 * (1 - this.out));
+    this.body.rotation.set(this.out * 0.32 - c * 0.2, 0, 0);
+    // shrinking back from a gun: chin down, face turned away; a shiver when they're scared
+    const shiver = nv > 0.55 ? (nv - 0.55) / 0.45 : 0;
+    this.head.rotation.set(
+      this.out * 0.45 + c * 0.28,
+      this.lookYaw * live * (1 - c) + this.turnAway * 0.5 * c,
+      Math.sin(t * 0.9 + ph) * 0.05 * live + Math.sin(t * 43 + ph) * 0.012 * shiver * live,
+    );
 
     // reactions
     let hop = 0;
@@ -498,21 +528,63 @@ export class Character {
     }
     this.body.position.y += hop;
 
-    // arms: rest on the table, come up to hold the revolver, flop when slain
+    // fidgeting while they wait, more often the more scared they are: drumming fingers, wiping
+    // the brow, wringing hands, shifting on the stool, rolling the neck
+    let fid = this.fidget;
+    const free = !this.react && this.aimWant === 0 && this.aiming < 0.1 && c < 0.05 && this.out < 0.05;
+    if (fid) {
+      fid.t += dt;
+      if (fid.t >= fid.dur || !free) fid = this.fidget = null;
+    } else if (free) {
+      this.fidgetAt -= dt * (0.5 + nv * 1.8);
+      if (this.fidgetAt <= 0) {
+        this.fidgetAt = 3 + Math.random() * 6;
+        const kind = FIDGETS[Math.floor(Math.random() * FIDGETS.length)];
+        fid = this.fidget = { kind, t: 0, dur: FIDGET_DUR[kind], arm: Math.random() < 0.5 ? 0 : 1 };
+        this.onFidget?.(kind);
+      }
+    }
+    const fk = fid ? Math.min(1, fid.t / fid.dur) : 0;
+    const fe = fid ? Math.sin(Math.PI * fk) : 0;
+    if (fid?.kind === 'shift') {
+      this.body.position.x += Math.sin(fk * Math.PI * 2) * 0.03;
+      this.body.rotation.z += Math.sin(fk * Math.PI * 2) * 0.06;
+    } else if (fid?.kind === 'neck') {
+      this.head.rotation.z += Math.sin(fk * Math.PI * 2) * 0.28 * fe;
+      this.head.rotation.x += 0.12 * fe;
+    } else if (fid?.kind === 'wipe') this.head.rotation.x += 0.18 * fe;
+
+    // arms: rest on the table, come up to hold the revolver, up in front of the face when a gun
+    // points at them, flop when slain
     const cheer = this.react && this.react.kind === 'cheer' ? 1 : 0;
     this.arms.forEach((a, i) => {
       const s = i === 0 ? -1 : 1;
       const rest = -1.05;
       const hold = -1.45;
-      a.rotation.x = rest + (hold - rest) * this.aiming + this.out * 0.9 - cheer * 1.9 + Math.sin(t * 1.7 + ph + i) * 0.03;
-      a.rotation.z = s * (-0.18 + this.aiming * 0.22 - cheer * 0.5);
+      let x = rest + (hold - rest) * this.aiming + this.out * 0.9 - cheer * 1.9 + Math.sin(t * 1.7 + ph + i) * 0.03;
+      let z = s * (-0.18 + this.aiming * 0.22 - cheer * 0.5);
+      x += (-2.2 - x) * c;
+      z += (-s * 0.5 - z) * c;
+      if (fid) {
+        const mine = fid.arm === i;
+        if (fid.kind === 'drum' && mine) x -= 0.07 * Math.abs(Math.sin(fid.t * 15)) * Math.min(1, fe * 4);
+        else if (fid.kind === 'wipe' && mine) {
+          x += (-2.6 - x) * fe;
+          z += (-s * 0.75 - z) * fe;
+        } else if (fid.kind === 'rub') {
+          z += -s * 0.3 * fe;
+          x += Math.sin(fid.t * 17 + i * Math.PI) * 0.06 * fe;
+        }
+      }
+      a.rotation.x = x;
+      a.rotation.z = z;
     });
 
-    // blink (closed while painted out)
+    // blink (closed while painted out); the scared blink more
     this.blinkAt -= dt;
     if (this.blinkAt <= 0) {
       this.blinkT = 0.13;
-      this.blinkAt = 2 + Math.random() * 4;
+      this.blinkAt = (2 + Math.random() * 4) * (1 - nv * 0.6);
     }
     this.blinkT = Math.max(0, this.blinkT - dt);
     const open = this.out > 0.5 ? 0.12 : this.blinkT > 0 ? 0.12 : 1;
@@ -549,6 +621,41 @@ export class Character {
     this.clearSplats();
     this.root.removeFromParent();
   }
+}
+
+// A character's shape as one merged geometry (no stool, arms hanging loose), for drawing the
+// slain as ghosts: one draw call each, however many parts the character has.
+const ghostGeos = new Map();
+export function ghostGeometry(index) {
+  if (ghostGeos.has(index)) return ghostGeos.get(index);
+  const c = new Character(index, { withStool: false });
+  c.arms.forEach((a, i) => a.rotation.set(-0.45, 0, (i === 0 ? -1 : 1) * 0.3));
+  c.head.rotation.set(0.1, 0, 0);
+  c.root.updateMatrixWorld(true);
+  const pos = [];
+  const nor = [];
+  c.root.traverse((o) => {
+    if (!o.isMesh || !o.geometry.attributes.normal) return;
+    const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld);
+    pos.push(g.attributes.position.array);
+    nor.push(g.attributes.normal.array);
+    g.dispose();
+  });
+  const join = (parts) => {
+    const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    for (const p of parts) {
+      out.set(p, o);
+      o += p.length;
+    }
+    return out;
+  };
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(join(pos), 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(join(nor), 3));
+  geo.computeBoundingSphere();
+  ghostGeos.set(index, geo);
+  return geo;
 }
 
 // Portraits of every character for the lobby picker, as data URLs. Uses its own small

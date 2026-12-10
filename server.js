@@ -647,6 +647,13 @@ io.on('connection', (socket) => {
     reply(splat.useItem(room, p.id, Math.round(num(d.slot, 0, 9, -1)), d.target ? String(d.target) : null, want));
   });
 
+  // Black Roulette: the slain make the torches gutter (once a round).
+  socket.on('splat:haunt', () => {
+    const { room, p } = ctxOf(socket);
+    if (!room || !room.splat) return;
+    splat.haunt(room, p.id);
+  });
+
   socket.on('game:lobby', () => {
     const { room, p } = ctxOf(socket);
     if (!room || room.hostId !== p.id) return;

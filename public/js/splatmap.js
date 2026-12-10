@@ -349,18 +349,20 @@ function crypt(K) {
   const flames = [];
   const flameMat = new THREE.SpriteMaterial({ map: tex(flameTex()), blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   const haloMat = new THREE.SpriteMaterial({ map: tex(glowTex()), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0.5 });
-  const flame = (x, y, z, s = 1, halo = true) => {
+  const flame = (x, y, z, s = 1, halo = true, parent = K.root) => {
     const f = new THREE.Sprite(flameMat);
     f.center.set(0.5, 0.12);
     f.position.set(x, y, z);
-    K.root.add(f);
-    flames.push({ s: f, w: 0.16 * s, h: 0.32 * s, p: rand() * 10 });
+    parent.add(f);
+    const entry = { s: f, w: 0.16 * s, h: 0.32 * s, p: rand() * 10 };
+    flames.push(entry);
     if (halo) {
       const g = new THREE.Sprite(haloMat);
       g.position.set(x, y + 0.08 * s, z);
       g.scale.setScalar(0.9 * s);
-      K.root.add(g);
+      parent.add(g);
     }
+    return entry;
   };
   const light = (x, y, z, color, intensity, dist) => {
     const l = new THREE.PointLight(color, intensity, dist, 2);
@@ -370,8 +372,46 @@ function crypt(K) {
     return l;
   };
 
+  const rod = (a, b, rad, m, parent = null) => {
+    const d = new THREE.Vector3().subVectors(b, a);
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, d.length(), 6), m);
+    mesh.position.copy(a).addScaledVector(d, 0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+    if (parent) parent.add(mesh);
+    else K.add(mesh, { pick: false, cast: false });
+    return mesh;
+  };
+
+  // The chandelier: an iron ring of candles on three chains, high over the table, with the lamp
+  // that lights the table hanging in it. It all hangs from the vault and swings (a gunshot sets it
+  // going, and the shadows sway with it); a candle goes out for every death at the table.
+  const CH = 3.7;
+  const PIVOT = 9; // where the chain is fixed to the vault
+  const swing = new THREE.Group();
+  swing.position.y = PIVOT;
+  K.root.add(swing); // (a group, so it stays out of the merged scenery and can move)
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.03, 8, 40).rotateX(Math.PI / 2), iron);
+  ring.position.y = CH - PIVOT;
+  swing.add(ring);
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * TAU + 0.5;
+    rod(new THREE.Vector3(Math.cos(a) * 0.62, CH - PIVOT, Math.sin(a) * 0.62), new THREE.Vector3(0, CH + 1.6 - PIVOT, 0), 0.012, iron, swing);
+  }
+  rod(new THREE.Vector3(0, CH + 1.6 - PIVOT, 0), new THREE.Vector3(0, 0, 0), 0.02, iron, swing);
+  const waxGeo = new THREE.CylinderGeometry(0.03, 0.035, 0.14, 8);
+  const chandles = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU;
+    const x = Math.cos(a) * 0.62;
+    const z = Math.sin(a) * 0.62;
+    const c = new THREE.Mesh(waxGeo, wax);
+    c.position.set(x, CH + 0.09 - PIVOT, z);
+    swing.add(c);
+    chandles.push({ f: flame(x, CH + 0.16 - PIVOT, z, 0.45, false, swing), lit: true });
+  }
+
   const lamp = new THREE.SpotLight('#ffb36b', 34, 10, 0.68, 0.65, 2);
-  lamp.position.set(0, 4.3, 0);
+  lamp.position.set(0, 4.3 - PIVOT, 0);
   lamp.target.position.set(0, 0, 0);
   lamp.castShadow = true;
   lamp.shadow.mapSize.set(lowSpec ? 512 : 1024, lowSpec ? 512 : 1024);
@@ -379,40 +419,58 @@ function crypt(K) {
   lamp.shadow.normalBias = 0.02;
   lamp.shadow.camera.near = 1;
   lamp.shadow.camera.far = 7;
-  K.root.add(lamp, lamp.target);
+  swing.add(lamp); // it swings with the chandelier, but keeps pointing at the table
+  K.root.add(lamp.target);
   W.keyLight = lamp;
   // the muzzle flash lights the room for a blink (the table moves it to the gun and fires it)
   const flash = new THREE.PointLight('#ffb060', 0, 7, 2);
   flash.position.set(0, 1.2, 0);
   K.root.add(flash);
   W.flash = flash;
-  lights.push({ l: lamp, base: 34, p: 3, soft: true });
+  const LAMP = 34;
+  const lampL = { l: lamp, base: LAMP, p: 3, soft: true };
+  lights.push(lampL);
 
-  // the chandelier: an iron ring of candles on three chains, high over the table
-  const CH = 3.7;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.03, 8, 40).rotateX(Math.PI / 2), iron);
-  ring.position.y = CH;
-  K.add(ring, { pick: false, cast: false });
-  const rod = (a, b, rad, m) => {
-    const d = new THREE.Vector3().subVectors(b, a);
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, d.length(), 6), m);
-    mesh.position.copy(a).addScaledVector(d, 0.5);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
-    K.add(mesh, { pick: false, cast: false });
-    return mesh;
+  // swinging: a pendulum (angles about x and z, and how fast they change)
+  const pend = { ax: 0, az: 0, vx: 0, vz: 0 };
+  const W2 = 9.8 / (PIVOT - CH); // (its natural frequency, squared)
+  let gutter = 0; // seconds left of the torches guttering (a ghost's doing)
+  let gutterDur = 1;
+  const _wp = new THREE.Vector3();
+  // What the table can do to the room.
+  W.crypt = {
+    // Push the chandelier so its bottom swings towards (dx, dz), by `power` (1: a gunshot).
+    kick(dx, dz, power = 1) {
+      const l = Math.hypot(dx, dz) || 1;
+      pend.vz += (dx / l) * 0.075 * power;
+      pend.vx -= (dz / l) * 0.075 * power;
+    },
+    // Put out one candle (returns where it was, for a wisp of smoke), or null if none are lit.
+    snuff() {
+      const lit = chandles.filter((c) => c.lit);
+      if (!lit.length) return null;
+      const c = lit[Math.floor(Math.random() * lit.length)];
+      c.lit = false;
+      c.f.s.visible = false;
+      lampL.base = LAMP * (0.6 + 0.4 * (lit.length - 1) / chandles.length);
+      return c.f.s.getWorldPosition(_wp).clone();
+    },
+    lit: () => chandles.filter((c) => c.lit).length,
+    // every candle burning again (a new round)
+    relight() {
+      for (const c of chandles) {
+        c.lit = true;
+        c.f.s.visible = true;
+      }
+      lampL.base = LAMP;
+    },
+    // a cold gust: every flame gutters for a moment
+    flicker(sec = 1.8) {
+      gutter = sec;
+      gutterDur = sec;
+      this.kick(Math.random() - 0.5, Math.random() - 0.5, 0.6);
+    },
   };
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * TAU + 0.5;
-    rod(new THREE.Vector3(Math.cos(a) * 0.62, CH, Math.sin(a) * 0.62), new THREE.Vector3(0, CH + 1.6, 0), 0.012, iron);
-  }
-  rod(new THREE.Vector3(0, CH + 1.6, 0), new THREE.Vector3(0, 9, 0), 0.02, iron);
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * TAU;
-    const x = Math.cos(a) * 0.62;
-    const z = Math.sin(a) * 0.62;
-    K.cyl(x, z, 0.03, 0.035, 0.14, wax, { y: CH + 0.02, seg: 8, collide: false, cast: false });
-    flame(x, CH + 0.16, z, 0.45, false);
-  }
 
   // wall torches: an iron bracket, a wooden haft and a live flame
   const torch = (x, z, facing) => {
@@ -605,11 +663,24 @@ function crypt(K) {
   // ---- every frame: flames flicker, lights breathe with them, embers rise, runes pulse ----
   const flick = (t, p) => 0.8 + 0.1 * Math.sin(t * 9.3 + p) + 0.06 * Math.sin(t * 23.1 + p * 2.3) + 0.05 * Math.sin(t * 3.7 + p * 0.7);
   W.tick = (dt, t) => {
+    // the chandelier swings (damped), with a slow draft that never quite stops
+    pend.vx += (-W2 * pend.ax - 0.32 * pend.vx) * dt;
+    pend.vz += (-W2 * pend.az - 0.32 * pend.vz) * dt;
+    pend.ax = Math.max(-0.16, Math.min(0.16, pend.ax + pend.vx * dt));
+    pend.az = Math.max(-0.16, Math.min(0.16, pend.az + pend.vz * dt));
+    swing.rotation.set(pend.ax + Math.sin(t * 0.83) * 0.004, 0, pend.az + Math.sin(t * 0.61 + 1) * 0.004);
+    // a ghost's gust: flames shrink and stutter, the light dips
+    let g = 1;
+    if (gutter > 0) {
+      gutter = Math.max(0, gutter - dt);
+      const s = Math.sin(Math.PI * (1 - gutter / gutterDur));
+      g = 1 - s * (0.5 + 0.35 * Math.sin(t * 37) * Math.sin(t * 13.3));
+    }
     for (const f of flames) {
-      const k = flick(t, f.p);
+      const k = flick(t, f.p) * g;
       f.s.scale.set(f.w * (0.85 + 0.15 * k), f.h * k, 1);
     }
-    for (const L of lights) L.l.intensity = L.base * (L.soft ? 0.94 + 0.06 * flick(t * 0.6, L.p) : flick(t, L.p));
+    for (const L of lights) L.l.intensity = L.base * (L.soft ? (0.45 + 0.55 * g) * (0.94 + 0.06 * flick(t * 0.6, L.p)) : g * flick(t, L.p));
     glowMat.opacity = 0.42 + 0.16 * Math.sin(t * 1.3);
     for (let i = 0; i < N; i++) {
       life[i] -= dt;

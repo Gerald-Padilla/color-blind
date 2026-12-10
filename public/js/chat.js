@@ -78,13 +78,14 @@ export class Chat {
     this.close();
   }
 
-  // m: { id, name, hue, text, at }
+  // m: { id, name, hue, text, at, ghost? } (ghost: said by someone slain at the table: a whisper)
   add(m, old = false) {
     const li = document.createElement('li');
     if (m.id === this.me) li.className = 'me';
     if (old) li.classList.add('old');
+    if (m.ghost) li.classList.add('ghost');
     const who = document.createElement('b');
-    who.textContent = m.name;
+    who.textContent = m.ghost ? `👻 ${m.name}` : m.name;
     who.style.color = HUE_COLORS[(m.hue || 0) % HUE_COLORS.length];
     const text = document.createElement('span');
     text.textContent = m.text;

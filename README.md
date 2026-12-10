@@ -40,7 +40,7 @@ The loose things (boxes, bins, plants, toys, tools, cushions…) are re-shuffled
 
 | Map | What's there |
 |---|---|
-| **The Crypt** | A dark stone vault lit by wall torches, a brazier and a candle chandelier, with coffins, a sarcophagus, skull piles, cobwebs, a hanging cage and drifting embers. In the middle stands a round table carved with glowing runes. Walk around it in the lobby; the game seats everyone at the table |
+| **The Crypt** | A dark stone vault lit by wall torches, a brazier and a swinging candle chandelier, with coffins, a sarcophagus, skull piles, cobwebs, a hanging cage and drifting embers. In the middle stands a round table carved with glowing runes. Walk around it in the lobby; the game seats everyone at the table |
 
 ## Run it
 
@@ -138,11 +138,11 @@ Up to 6 seats around the table. Humans sit first; the host's **Bots** setting (0
 **A round:**
 
 1. Everyone starts with the same number of **candles** (lives): 2–4, random each round.
-2. The **revolver** is loaded with 2–6 rounds, some **live** and some **blanks** (always at least one of each). Everyone sees how many of each go in, but not the order: the rounds stand on the table, go into the cylinder one by one, and the cylinder is spun. The **In the cylinder** strip at the top shows what's left as cartridges: brass with a copper bullet for each live round, a crimped nickel case for each blank.
+2. The **revolver** is loaded with 2–6 rounds, some **live** and some **blanks** (always at least one of each). Everyone sees how many of each go in, but not the order: the rounds stand on the table, go into the cylinder one by one, and the cylinder is spun. The **In the cylinder** strip at the top shows what's left as cartridges: brass with a copper bullet for each live round, a crimped nickel case for each blank. A round leaves the strip when the shot goes off, not when the trigger is pulled.
 3. On your turn, use as many items as you like, then shoot anyone, yourself included. A live round snuffs out one of their candles. A blank only clicks.
 4. Shoot yourself with a blank and you **go again**. Anything else passes the turn.
 5. When the revolver is empty it's loaded again, and everyone gets new items: 1 each in round 1 and 2 each after that, up to 6 held.
-6. Lose your last candle and you're slain: you fall off your stool and lie on the floor for the rest of the round. The last one alive wins the round.
+6. Lose your last candle and you're slain: you fall off your stool, and your ghost drifts round the table for the rest of the round. The last one alive wins the round.
 
 You have 30 seconds per turn. After that, the revolver goes off at a random opponent by itself.
 
@@ -164,19 +164,27 @@ After you use an item, your buttons come back about a second later, so you can u
 
 **Scoring:** +25 for every candle you snuff out on someone else, +10 each time you bravely shoot yourself with a blank, and +100 for winning the round. Scores add up over the rounds.
 
-**Look and sound:** the crypt is kept as dark as it can be while staying playable, lit mostly by torches, candles and one lamp over the table. The hammer cocks before every shot. A live round gives a muzzle flash, smoke, recoil and a screen shake. A Ward makes the shot ricochet instead.
+**Look and sound:** the crypt is kept as dark as it can be while staying playable, lit mostly by torches, candles and one lamp hanging in the chandelier over the table. The hammer cocks before every shot. A live round gives a muzzle flash, smoke, recoil and a screen shake, and sets the chandelier swinging, so the shadows sway. A Ward makes the shot ricochet instead.
+
+**At the table:** the characters get nervous as the cylinder empties and the odds of a live round grow. They breathe faster, drum their fingers, wipe their brow, wring their hands, shift on their stools and steal looks at the revolver. Whoever the gun points at shrinks back with their hands up and gasps. They groan when hit, cry out when slain, sigh with relief at a blank, and the winner gives a low laugh; each character has their own voice pitch.
+
+**Your shot:** when you pull the trigger the camera comes in over your shoulder and down the barrel (or round in front of your face, with the gun to your own head). If it's the last round in the cylinder and it's live, time slows to a crawl for a moment. On a phone, the gunfire buzzes (harder when it's you), and so does the start of your turn.
+
+**The final shot:** the shot that ends a round is replayed in slow motion from low beside the table, between black bars, before the results.
 
 **Blood:** whoever is hit bleeds: a burst of red mist, blood on their character, and a spray of drops that land on the table and floor (fast ones smear into streaks). A pool spreads on the table in front of them, they keep dripping for a few seconds, and the blood runs over the table's edge onto the floor. It all stays until the round ends. When you're the one shot, your screen flashes red and blood splatters across the edges of it and runs down. The blood is stylised, with no gore beyond that.
 
-**Death:** a slain player is thrown back by the shot, topples off their stool and hits the floor with a thud. A pool of blood spreads out from under them and their soul drifts up and fades. The game waits a moment longer after a death so everyone sees it. If it's you, the camera floats up over your body, **YOU ARE DEAD** fills the screen, the crypt loses its colour for the rest of the round, and a "You are dead" tag stays on your bar while you watch.
+**Death:** a slain player is thrown back by the shot, topples off their stool and hits the floor with a thud. A pool of blood spreads out from under them, their soul drifts up, and one of the chandelier's eight candles goes out (the room gets a little darker with every death). The game waits a moment longer after a death so everyone sees it. If it's you, the camera floats up over your body, **YOU ARE DEAD** fills the screen, the crypt loses its colour for the rest of the round, and a "You are dead" tag stays on your bar while you watch.
 
-Every sound is made in code: the gunshot, the dry click of a blank, the cylinder spinning, rounds being chambered, a heartbeat when the gun points at you, a body hitting the floor, blood dripping, and a bell when someone dies.
+**Ghosts:** the slain rise as pale, glowing ghosts that drift slowly round the table (they fade when they float close to your camera). If you're dead, your view drifts high round the table with your ghost. A ghost's chat is a whisper: it shows in italics with a 👻 in the chat and over the ghost, with a hushed whisper sound. Once a round, each ghost can make every flame in the crypt gutter in a cold gust (**H**, or tap **Make the torches gutter**). It changes nothing in the game; slain bots sometimes do it too.
+
+Every sound is made in code: the gunshot, the dry click of a blank, the cylinder spinning, rounds being chambered, a body hitting the floor, blood dripping, a bell when someone dies, and the characters' voices. Under it all the crypt has its own sounds: wind moaning through the vault, a low drone, torches crackling, water dripping somewhere and chains creaking. Your heartbeat sits under that too, faster as the cylinder empties and pounding when a gun points at you.
 
 The turn-and-load loop follows Buckshot Roulette's rules as described in these guides: [casino.org](https://www.casino.org/blog/how-to-play-buckshot-roulette-rules-items-strategy/), [Wikipedia](https://en.wikipedia.org/wiki/Buckshot_Roulette), [Dot Esports](https://dotesports.com/indies/news/all-items-in-buckshot-roulette-listed), [Destructoid](https://www.destructoid.com/all-items-and-uses-in-buckshot-roulette/). Black Roulette swaps the shotgun for a six-chamber revolver, the health charges for candles and the items for its own, and seats up to 6 players instead of 2. The dark gothic look (crypt, characters, items, HUD) is original to this game.
 
 ### Chat
 
-Everyone in the room can chat: in the lobby, during rounds and on the results screens. Press **Enter** (or tap 💬) to type, **Enter** to send and **Esc** to close. New messages pop up at the bottom left for a few seconds, and the 💬 button counts the ones you haven't seen. At the Black Roulette table, other players' messages also appear as speech bubbles over their characters. In the hide-and-seek modes there are no bubbles, so chatting never gives away a hiding spot.
+Everyone in the room can chat: in the lobby, during rounds and on the results screens. Press **Enter** (or tap 💬) to type, **Enter** to send and **Esc** to close. New messages pop up at the bottom left for a few seconds, and the 💬 button counts the ones you haven't seen. At the Black Roulette table, other players' messages also appear as speech bubbles over their characters (as whispers over their ghost once they're slain). In the hide-and-seek modes there are no bubbles, so chatting never gives away a hiding spot.
 
 Players who join late see the last 40 messages. Messages are plain text, up to 120 characters. Each player can send 5 in a row, then about one every 1.5 seconds, so nobody can flood the room.
 
@@ -203,6 +211,7 @@ On a computer, every button shows its keyboard shortcut.
 | Shoot someone (Black Roulette) | Click their 🔫 button | Tap their 🔫 button |
 | Shoot yourself (Black Roulette) | S | Tap **Shoot yourself** |
 | Cancel picking a target (Black Roulette) | Esc | Tap **Cancel** |
+| Make the torches gutter, as a ghost (Black Roulette) | H | Tap **Make the torches gutter** |
 | Chat | Enter, type, Enter to send (Esc closes) | 💬 button |
 | Scores | Hold Tab | Menu |
 
@@ -216,7 +225,7 @@ The seeker's camera keeps 0.3 m away from walls and props, so you can't see thro
 
 ```
 server.js            rooms, round flow, scoring, chat, join links and QR codes (Express + Socket.IO)
-splat-game.js        Black Roulette rules: seats, rounds in the revolver, turns, items, bots
+splat-game.js        Black Roulette rules: seats, rounds in the revolver, turns, items, haunting, bots
 public/index.html    page layout: home, lobby, HUD, paint panel, overlays
 public/style.css     styling (desktop + phone)
 public/js/main.js    game loop, networking, movement, camera, splatting
@@ -224,16 +233,16 @@ public/js/world.js   building toolkit: lighting, materials, colliders, stairs, w
 public/js/maps.js    the four Color Blind maps
 public/js/propmaps.js the three Prop Blind maps (house, office, diner)
 public/js/things.js  the everyday things players can turn into (Prop Blind)
-public/js/splatmap.js the Black Roulette crypt, its lighting and its table
-public/js/characters.js the eight Black Roulette characters and their reactions
-public/js/splatview.js the Black Roulette table: seats, the revolver and rounds, gunshots, blood and deaths, camera, HUD and controls
+public/js/splatmap.js the Black Roulette crypt, its lighting (the swinging chandelier) and its table
+public/js/characters.js the eight Black Roulette characters, their nerves and reactions, and their ghosts
+public/js/splatview.js the Black Roulette table: seats, the revolver and rounds, gunshots, blood and deaths, ghosts, slow motion and the replay, camera, HUD and controls
 public/js/chat.js    room chat: the 💬 button, the message log and the typing box
 public/js/props.js   furniture and decorations, including framed procedural paintings
 public/js/avatar.js  the paintable human mannequin, its poses, disguises and collision size
 public/js/painter.js paint mode: tools, colour picker, undo
 public/js/input.js   keyboard, mouse, joystick and touch look
 public/js/fx.js      splats, drips, bursts, taunt notes
-public/js/audio.js   synthesized sound effects
+public/js/audio.js   synthesized sound effects, voices and the crypt's ambience
 ```
 
 No image or audio files are needed: every texture and sound is generated in code.

@@ -520,3 +520,21 @@ body.roulette .act-paint { background: linear-gradient(135deg, #5a0d0a, #2a0605)
 #scene { transition: filter 1.6s 0.6s; }
 body.dead-view #scene { filter: grayscale(0.8) brightness(0.85) contrast(1.08); }
 .dead-pill { display: inline-block; padding: 2px 10px; margin-right: 6px; border-radius: 999px; background: #5a0806; color: #f2d9a0; border: 1px solid #c8352b; font-family: Georgia, "Times New Roman", serif; letter-spacing: 1px; text-transform: uppercase; font-size: 0.85rem; }
+/* the last live round: slow motion darkens the edges */
+#slowVeil { position: fixed; inset: 0; pointer-events: none; z-index: 6; opacity: 0; transition: opacity 0.5s; background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 45%, rgba(10, 0, 0, 0.7) 100%); }
+body.slowmo #slowVeil { opacity: 1; transition: opacity 0.15s; }
+/* the final shot, replayed: black bars, a caption, the HUD out of the way */
+#cinema { position: fixed; inset: 0; pointer-events: none; z-index: 18; }
+#cinema::before, #cinema::after { content: ""; position: absolute; left: 0; right: 0; height: 0; background: #000; transition: height 0.5s ease; }
+#cinema::before { top: 0; }
+#cinema::after { bottom: 0; }
+#cinema.on::before, #cinema.on::after { height: 11vh; }
+#cinema .cap { position: absolute; left: 0; right: 0; top: 3.6vh; z-index: 1; text-align: center; font-family: Georgia, "Times New Roman", serif; font-size: clamp(0.8rem, 2.2vw, 1.15rem); letter-spacing: 0.3em; text-transform: uppercase; color: #c9a24a; opacity: 0; transition: opacity 0.4s; }
+#cinema.on .cap { opacity: 0.9; transition: opacity 0.6s 0.3s; }
+#cinema .fade { position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity 0.35s; }
+body.replay #splatHud, body.replay #feed { opacity: 0; transition: opacity 0.3s; }
+body.replay.dead-view #scene { filter: none; transition: none; }
+/* the slain: haunt once, whisper in the chat */
+body.roulette #splatBar .tgt.haunt { color: #dbe8ff; background: linear-gradient(180deg, rgba(60, 90, 150, 0.55), rgba(16, 24, 48, 0.9)); border-color: rgba(160, 196, 255, 0.5); }
+#chatLog li.ghost { font-style: italic; font-family: Georgia, "Times New Roman", serif; color: #dbe8ff; background: rgba(36, 56, 104, 0.55); }
+#chatLog li.ghost b { color: #a8c8ff !important; }

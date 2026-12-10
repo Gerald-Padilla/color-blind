@@ -266,9 +266,10 @@ const splatView = new SplatView({
   send: {
     fire: (target) => socket.emit('splat:fire', { target }),
     item: (slot, target, item, cb) => socket.emit('splat:item', { slot, target, item }, cb),
+    haunt: () => socket.emit('splat:haunt'),
   },
 });
-for (const ev of ['splat:load', 'splat:fire', 'splat:result', 'splat:item', 'splat:skip', 'splat:timeout']) socket.on(ev, (d) => splatView.on(ev, d));
+for (const ev of ['splat:load', 'splat:fire', 'splat:result', 'splat:item', 'splat:skip', 'splat:timeout', 'splat:haunt']) socket.on(ev, (d) => splatView.on(ev, d));
 
 const chat = new Chat({
   send: (text) => socket.emit('chat', text),
@@ -278,7 +279,8 @@ const chat = new Chat({
 socket.on('chat:history', (list) => chat.history(list));
 socket.on('chat', (m) => {
   if (!m || typeof m.text !== 'string') return;
-  chat.add(m);
+  // the slain at the Black Roulette table speak as ghosts
+  chat.add(atTable() && splatView.isGhost(m.id) ? { ...m, ghost: true } : m);
   // at the Black Roulette table everyone's seat is known, so the line also pops up over their character
   if (atTable()) splatView.say(m.id, m.text);
 });
