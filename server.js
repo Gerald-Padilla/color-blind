@@ -654,6 +654,27 @@ io.on('connection', (socket) => {
     splat.haunt(room, p.id);
   });
 
+  socket.on('splat:emote', (d) => {
+    const { room, p } = ctxOf(socket);
+    if (!room || !room.splat || !d || typeof d.kind !== 'string') return;
+    splat.emote(room, p.id, d.kind);
+  });
+
+  // Where a seated player is looking round from their seat: passed on to the others (their
+  // character's head turns), at most ~10 times a second.
+  socket.on('splat:look', (d) => {
+    const { room, p } = ctxOf(socket);
+    if (!room || !room.splat || !room.splat.seats.includes(p.id) || !d) return;
+    const y = Number(d.y);
+    const pp = Number(d.p);
+    if (!Number.isFinite(y) || !Number.isFinite(pp)) return;
+    const t = Date.now();
+    if (t - (socket.data.lookAt || 0) < 90) return;
+    socket.data.lookAt = t;
+    const clamp = (v, a) => Math.max(-a, Math.min(a, v));
+    socket.to(room.code).emit('splat:look', { id: p.id, y: Math.round(clamp(y, 1.3) * 100) / 100, p: Math.round(clamp(pp, 0.7) * 100) / 100 });
+  });
+
   socket.on('game:lobby', () => {
     const { room, p } = ctxOf(socket);
     if (!room || room.hostId !== p.id) return;

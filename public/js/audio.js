@@ -1,7 +1,23 @@
 // Tiny synthesized sound effects (no audio files needed).
+// Where a sound takes `pan` it can be a number (-1 left .. 1 right) or a place in the world
+// ({ x, y, z }): then it's heard from there, relative to the listener (see listen()). In the crypt
+// the stone walls answer every sound (see room()).
+const setXYZ = (node, pre, x, y, z) => {
+  if (node[pre + 'X']) {
+    node[pre + 'X'].value = x;
+    node[pre + 'Y'].value = y;
+    node[pre + 'Z'].value = z;
+    return true;
+  }
+  return false;
+};
+
 export class Sfx {
   constructor() {
     this.ctx = null;
+    this.verbIn = null; // the reverb's input while in a stone room
+    this.hrtf = !(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+    this.places = null; // where the room's own sounds come from: { torches: [], chain: {x,y,z} }
     this.muted = false;
     try { this.muted = localStorage.getItem('hs:muted') === '1'; } catch { /* ignore */ }
   }
@@ -29,14 +45,83 @@ export class Sfx {
 
   out(pan = 0, to = null) {
     if (!this.ctx) return null;
+    const c = this.ctx;
     const bus = to || this.master;
-    if (pan && this.ctx.createStereoPanner) {
-      const p = this.ctx.createStereoPanner();
-      p.pan.value = Math.max(-1, Math.min(1, pan));
-      p.connect(bus);
-      return p;
+    let node = null;
+    if (pan && typeof pan === 'object') {
+      // a place in the world: heard from where it is
+      node = c.createPanner();
+      node.panningModel = this.hrtf ? 'HRTF' : 'equalpower';
+      node.distanceModel = 'inverse';
+      node.refDistance = 3;
+      node.rolloffFactor = 0.6;
+      if (!setXYZ(node, 'position', pan.x, pan.y, pan.z)) node.setPosition(pan.x, pan.y, pan.z);
+    } else if (pan && c.createStereoPanner) {
+      node = c.createStereoPanner();
+      node.pan.value = Math.max(-1, Math.min(1, pan));
     }
-    return bus;
+    // in a stone room a little of everything goes to the reverb
+    if (this.verbIn) {
+      if (!node) node = c.createGain();
+      node.connect(this.verbIn);
+    }
+    if (!node) return bus;
+    node.connect(bus);
+    return node;
+  }
+
+  // Where the ears are: a position and the way they face (for sounds placed in the world).
+  listen(p, f) {
+    const L = this.ctx?.listener;
+    if (!L) return;
+    if (setXYZ(L, 'position', p.x, p.y, p.z)) {
+      setXYZ(L, 'forward', f.x, f.y, f.z);
+      setXYZ(L, 'up', 0, 1, 0);
+    } else {
+      L.setPosition(p.x, p.y, p.z);
+      L.setOrientation(f.x, f.y, f.z, 0, 1, 0);
+    }
+  }
+
+  // A stone room: every sound rings on in a dark, long reverb (on), or dies away dry (off).
+  room(on) {
+    if (!this.ctx) return;
+    const c = this.ctx;
+    if (!this.verb) {
+      if (!on) return;
+      const conv = c.createConvolver();
+      conv.buffer = this.impulse(2.6);
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2300;
+      const wet = c.createGain();
+      wet.gain.value = 0;
+      const send = c.createGain();
+      send.gain.value = 0.6;
+      send.connect(conv).connect(lp).connect(wet).connect(this.master);
+      this.verb = { send, wet };
+    }
+    this.verb.wet.gain.setTargetAtTime(on ? 0.55 : 0, c.currentTime, 0.4);
+    this.verbIn = on ? this.verb.send : null;
+  }
+
+  // The room's answer to a hand clap: a few early echoes off near walls, then a fading wash.
+  impulse(sec) {
+    const c = this.ctx;
+    const len = Math.floor(c.sampleRate * sec);
+    const buf = c.createBuffer(2, len, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        const t = i / c.sampleRate;
+        d[i] = t < 0.014 ? 0 : (Math.random() * 2 - 1) * Math.exp(-t * 3.1) * Math.min(1, (t - 0.014) / 0.03);
+      }
+      for (let k = 0; k < 7; k++) {
+        const at = Math.floor(c.sampleRate * (0.012 + Math.random() * 0.07));
+        d[at] += (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.4);
+      }
+    }
+    return buf;
   }
 
   tone({ f = 440, to = null, dur = 0.15, type = 'sine', vol = 0.3, delay = 0, pan = 0, bus = null } = {}) {
@@ -113,7 +198,7 @@ export class Sfx {
     this.noise({ dur: 0.45 * d, vol: 0.9 * vol, freq: 1100 * f, q: 0.3, pan });
     this.noise({ dur: 0.9 * d, vol: 0.85 * vol, freq: 220 * f, q: 0.7, type: 'lowpass', pan });
     this.tone({ f: 120 * f, to: 30 * f, dur: 0.5 * d, type: 'sine', vol: 0.6 * vol, pan });
-    this.noise({ dur: 0.55 * d, vol: 0.22 * vol, freq: 520 * f, q: 0.4, delay: 0.17 * d, pan: -pan });
+    this.noise({ dur: 0.55 * d, vol: 0.22 * vol, freq: 520 * f, q: 0.4, delay: 0.17 * d, pan: typeof pan === 'number' ? -pan : 0 });
     this.noise({ dur: 0.7 * d, vol: 0.11 * vol, freq: 380 * f, q: 0.4, delay: 0.36 * d, pan });
   }
   // The hammer falls on a blank: just a dry click.
@@ -146,9 +231,72 @@ export class Sfx {
     this.tone({ f: 62, to: 40, dur: 0.15, type: 'sine', vol: 0.55 * vol, delay, bus });
     this.tone({ f: 56, to: 36, dur: 0.17, type: 'sine', vol: 0.4 * vol, delay: delay + gap, bus });
   }
-  ricochet() {
-    this.noise({ dur: 0.08, vol: 0.4, freq: 2600, q: 1 });
-    this.tone({ f: 3300, to: 800, dur: 0.42, type: 'triangle', vol: 0.1, delay: 0.02 });
+  ricochet(pan = 0) {
+    this.noise({ dur: 0.08, vol: 0.4, freq: 2600, q: 1, pan });
+    this.tone({ f: 3300, to: 800, dur: 0.42, type: 'triangle', vol: 0.1, delay: 0.02, pan });
+  }
+  // a bullet biting into stone: a sharp crack and grit falling
+  chip(pan = 0, delay = 0) {
+    this.noise({ dur: 0.05, vol: 0.45, freq: 3600, q: 0.8, delay, pan });
+    this.tone({ f: 1900, to: 700, dur: 0.05, type: 'square', vol: 0.06, delay, pan });
+    for (let i = 0; i < 6; i++) this.noise({ dur: 0.012, vol: 0.07, freq: 5000 + Math.random() * 3000, q: 2, delay: delay + 0.06 + Math.random() * 0.4, pan });
+  }
+  // the hanging cage knocked: iron bars jangling, the chain groaning
+  rattle(pan = 0) {
+    for (let i = 0; i < 7; i++) this.noise({ dur: 0.05, vol: 0.2 * (1 - i * 0.1), freq: 2400 + (i % 3) * 800, q: 5, delay: i * 0.07 + Math.random() * 0.03, pan });
+    this.tone({ f: 1250, to: 1210, dur: 0.6, type: 'triangle', vol: 0.03, pan });
+    this.creak(0.7, 0, null, 0.15);
+  }
+  // spent shells dropped on the table: a little bright tumble on wood
+  shells(n = 2, pan = 0) {
+    for (let i = 0; i < n; i++) {
+      let t = i * 0.09 + Math.random() * 0.05;
+      let gap = 0.09;
+      for (let b = 0; b < 4; b++) {
+        const f = 3200 + Math.random() * 1600;
+        this.tone({ f, to: f * 0.92, dur: 0.05, type: 'sine', vol: 0.07 * (1 - b * 0.22), delay: t, pan });
+        t += gap;
+        gap *= 0.62;
+      }
+    }
+  }
+  // dust and grit sifting down from the vault
+  sift(pan = 0) {
+    this.breath({ dur: 1.4, vol: 0.05, freq: 5200, to: 3000, q: 0.8, attack: 0.2, pan });
+    for (let i = 0; i < 8; i++) this.noise({ dur: 0.01, vol: 0.05, freq: 6000, q: 2, delay: 0.1 + Math.random() * 1.1, pan });
+  }
+  // bats bursting out of the rafters: wings, then squeaks
+  bats(n = 4, pan = 0) {
+    for (let i = 0; i < 40; i++) this.noise({ dur: 0.025, vol: 0.09 * Math.sin((Math.PI * i) / 40), freq: 700 + Math.random() * 500, q: 0.8, delay: i * 0.045 + Math.random() * 0.02, pan });
+    for (let i = 0; i < n * 2; i++) {
+      const f = 6200 + Math.random() * 2600;
+      this.tone({ f, to: f * 1.25, dur: 0.035, type: 'sine', vol: 0.04, delay: 0.1 + Math.random() * 1.5, pan });
+    }
+  }
+  // a startled rat
+  squeak(pan = 0) {
+    for (let i = 0; i < 2 + Math.floor(Math.random() * 2); i++) {
+      const f = 3400 + Math.random() * 1200;
+      this.tone({ f, to: f * 1.3, dur: 0.05, type: 'sine', vol: 0.05, delay: i * 0.08, pan });
+    }
+    for (let i = 0; i < 6; i++) this.noise({ dur: 0.008, vol: 0.04, freq: 4500, q: 2, delay: 0.1 + i * 0.05, pan });
+  }
+  // a wick catching
+  light(pan = 0) {
+    this.breath({ dur: 0.2, vol: 0.1, freq: 500, to: 1800, q: 1.4, attack: 0.3, pan });
+    this.tone({ f: 180, to: 260, dur: 0.18, type: 'sine', vol: 0.03, pan });
+  }
+  // a breath of air down through the room as the camera sweeps in
+  whoosh() {
+    this.breath({ dur: 2.2, vol: 0.22, freq: 160, to: 900, q: 0.9, attack: 0.55 });
+    this.tone({ f: 55, to: 73, dur: 2.6, type: 'sine', vol: 0.16 });
+  }
+  // thunder outside: power 0..1 (near and sharp, or far and rolling); delay after the flash
+  thunder(delay = 0, power = 1) {
+    const v = 0.25 + power * 0.45;
+    if (power > 0.6) this.noise({ dur: 0.6, vol: 0.35 * v, freq: 900, q: 0.4, delay });
+    this.breath({ dur: 3.8, vol: 0.55 * v, freq: 95, to: 42, q: 0.7, attack: 0.07, delay: delay + 0.04 });
+    for (let i = 0; i < 4; i++) this.breath({ dur: 1.2 + Math.random(), vol: 0.3 * v * (1 - i * 0.18), freq: 70 + Math.random() * 60, to: 45, q: 0.9, attack: 0.3, delay: delay + 0.4 + i * (0.4 + Math.random() * 0.4), pan: Math.random() * 0.8 - 0.4 });
   }
   drink() { for (let i = 0; i < 3; i++) this.tone({ f: 330 - i * 30, to: 170, dur: 0.09, type: 'sine', vol: 0.22, delay: i * 0.13 }); }
   chains() { for (let i = 0; i < 5; i++) this.noise({ dur: 0.05, vol: 0.22, freq: 2800 + (i % 2) * 900, q: 4, delay: i * 0.06 }); }
@@ -272,6 +420,20 @@ export class Sfx {
         this.tone({ f: 340 * p, to: 170 * p, dur: 0.07, type: 'sine', vol: 0.08 * vol, pan });
         this.noise({ dur: 0.04, vol: 0.12 * vol, freq: 900 * p, q: 3, delay: 0.08, pan });
         break;
+      case 'taunt': // a mocking "ha-HAH!"
+        this.voiced({ f: 190 * p, to: 210 * p, dur: 0.13, vol: 0.45 * vol, formants: fm(760, 1250), attack: 0.15, pan, vib: 0 });
+        this.voiced({ f: 260 * p, to: 170 * p, dur: 0.3, vol: 0.55 * vol, formants: fm(800, 1300), attack: 0.1, delay: 0.17, pan, vib: 0.01 });
+        break;
+      case 'pray': // a murmured prayer: low syllables, the vowels shifting
+        for (let i = 0; i < 7; i++) {
+          const a = [480, 600, 380, 700][i % 4];
+          this.voiced({ f: (118 + (i % 3) * 6) * p, to: (110 + (i % 2) * 8) * p, dur: 0.2 + Math.random() * 0.12, vol: 0.22 * vol, formants: fm(a, a * 1.9), attack: 0.3, delay: i * 0.27, pan, vib: 0 });
+        }
+        this.breath({ dur: 1.9, vol: 0.05 * vol, freq: 2400, q: 1.6, attack: 0.3, pan });
+        break;
+      case 'shrug': // "hmm?"
+        this.voiced({ f: 140 * p, to: 205 * p, dur: 0.42, vol: 0.35 * vol, formants: fm(300, 900), attack: 0.25, pan, vib: 0 });
+        break;
       default:
     }
   }
@@ -379,6 +541,26 @@ export class Sfx {
           nodes.push(n);
         }
       }
+      // rain on the stone outside the windows: a soft, steady hiss
+      for (const [pan, v] of [[-0.35, 0.02], [0.35, 0.016]]) {
+        const src = c.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        src.playbackRate.value = pan < 0 ? 1 : 0.93;
+        const hp = c.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 2200;
+        const lp = c.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 7500;
+        const g = c.createGain();
+        g.gain.value = v;
+        const p = c.createStereoPanner ? c.createStereoPanner() : c.createGain();
+        if (p.pan) p.pan.value = pan;
+        src.connect(hp).connect(lp).connect(g).connect(p).connect(bus);
+        src.start(t);
+        nodes.push(src);
+      }
       // a low drone: two deep tones a hair apart, beating slowly
       for (const [f, v] of [[55, 0.05], [55.35, 0.04], [82.6, 0.018]]) {
         const o = c.createOscillator();
@@ -391,7 +573,9 @@ export class Sfx {
       }
       this.amb = { bus, nodes, crackle: t + 0.5, drip: t + 1.5, creak: t + 5 + Math.random() * 6, beat: 0, bpm: 0, beatVol: 0 };
       this.amb.timer = setInterval(() => this.ambTick(), 100);
+      this.room(true);
     } else if (!on && this.amb) {
+      this.room(false);
       const a = this.amb;
       this.amb = null;
       clearInterval(a.timer);
@@ -420,24 +604,27 @@ export class Sfx {
     const bus = a.bus;
     // torches crackling: little pops, now and then a quick run of them
     if (a.crackle < now) a.crackle = now;
+    const pl = this.places;
+    const torch = () => (pl?.torches?.length ? pl.torches[Math.floor(Math.random() * pl.torches.length)] : Math.random() * 1.4 - 0.7);
     while (a.crackle < ahead) {
-      this.noise({ dur: 0.006 + Math.random() * 0.018, vol: 0.04 + Math.random() * 0.09, freq: 2200 + Math.random() * 4000, q: 1.2, delay: a.crackle - now, pan: Math.random() * 1.4 - 0.7, bus });
+      this.noise({ dur: 0.006 + Math.random() * 0.018, vol: (0.04 + Math.random() * 0.09) * (pl ? 1.6 : 1), freq: 2200 + Math.random() * 4000, q: 1.2, delay: a.crackle - now, pan: torch(), bus });
       a.crackle += Math.random() < 0.2 ? 0.015 + Math.random() * 0.05 : 0.09 + Math.random() * 0.55;
     }
     // water dripping somewhere in the dark, and its echo
     if (a.drip < ahead) {
       const f = 1300 + Math.random() * 1100;
-      const pan = Math.random() * 1.6 - 0.8;
+      const pan = pl ? { x: Math.random() * 14 - 7, y: 0.3, z: Math.random() * 12 - 6 } : Math.random() * 1.6 - 0.8;
       const delay = Math.max(0, a.drip - now);
-      this.tone({ f, to: f * 0.55, dur: 0.07, type: 'sine', vol: 0.05, delay, pan, bus });
-      this.tone({ f, to: f * 0.55, dur: 0.07, type: 'sine', vol: 0.018, delay: delay + 0.19, pan: -pan, bus });
+      this.tone({ f, to: f * 0.55, dur: 0.07, type: 'sine', vol: pl ? 0.09 : 0.05, delay, pan, bus });
+      if (!pl) this.tone({ f, to: f * 0.55, dur: 0.07, type: 'sine', vol: 0.018, delay: delay + 0.19, pan: -pan, bus });
       a.drip = now + delay + 1.6 + Math.random() * 4.5;
     }
     // a chain creaking up in the vault
     if (a.creak < ahead) {
       const delay = Math.max(0, a.creak - now);
-      this.creak(0.8, Math.random() * 1.2 - 0.6, bus, delay);
-      if (Math.random() < 0.4) this.creak(0.5, Math.random() * 1.2 - 0.6, bus, delay + 0.7);
+      const at = () => pl?.chain || Math.random() * 1.2 - 0.6;
+      this.creak(pl ? 1.2 : 0.8, at(), bus, delay);
+      if (Math.random() < 0.4) this.creak(pl ? 0.8 : 0.5, at(), bus, delay + 0.7);
       a.creak = now + 9 + Math.random() * 14;
     }
     // the heartbeat

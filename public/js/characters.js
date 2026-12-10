@@ -1,7 +1,10 @@
 // Black Roulette characters: eight grim regulars of the crypt table.
-// Each is built from simple shapes on the same rig (body, head, two arms, eyes), so the table can
-// animate any of them: idle, fidget (more when the cylinder runs low), blink, aim, cower when a gun
-// points at them, flinch when shot, and fall off the stool when slain. `voice` pitches their cries.
+// Each is built from simple shapes on the same rig (body, head, two arms, eyes, and where they have
+// them, brows and a mouth), so the table can animate any of them: idle, fidget (more when the
+// cylinder runs low), blink, aim, cower when a gun points at them, flinch when shot, fall off the
+// stool when slain, and four emotes (taunt, pray, laugh, shrug). Their faces move: eyes widen and
+// brows knit with fear, mouths open to gasp, cry, laugh or mutter. Capes, hoods, hair, plumes and
+// tails sway with every move and every gust. `voice` pitches their cries.
 import * as THREE from 'three';
 
 export const CHARACTERS = [
@@ -92,6 +95,27 @@ function glowEyes(head, { x = 0.09, y = 0.03, z = 0.22, r = 0.03, sy = 1, color 
   return out;
 }
 
+// A part that hangs from a pivot and sways (a cape, a hood's tip, hair, a plume, a tail): the
+// group is placed at the pivot; put the part in it, hanging from there.
+function pivot(c, parent, [x, y, z], [rx = 0, ry = 0, rz = 0] = [], amp = 0.08) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.set(rx, ry, rz);
+  parent.add(g);
+  c.sway.push({ o: g, base: g.rotation.clone(), amp, a: 0, v: 0, ph: Math.random() * 10 });
+  return g;
+}
+
+// Brows that knit and lift; remembers how they sit at rest.
+function brows(c, list) {
+  c.brows = list.map((m) => ({ m, rz: m.rotation.z, y: m.position.y }));
+}
+
+// The mouth: 'box' and 'torus' mouths stretch open, a 'jaw' drops, a stitched one strains.
+function mouth(c, obj, kind) {
+  c.mouth = { obj, kind, sx: obj.scale.x, sy: obj.scale.y, y: obj.position.y };
+}
+
 function arm(body, side, color, { len = 0.2, r = 0.072, hand = null } = {}) {
   const g = new THREE.Group();
   g.position.set(side * 0.27, 0.42, 0.04);
@@ -128,9 +152,13 @@ const BUILDS = [
     }
     part(c.head, G.sphere, robe, [0, 0.03, -0.07], [0.3, 0.31, 0.27]);
     part(c.head, G.sphere, bone, [0, 0.03, 0.03], [0.23, 0.24, 0.22]);
-    part(c.head, G.box, bone, [0, -0.16, 0.09], [0.15, 0.07, 0.13]);
+    const jaw = new THREE.Group();
+    jaw.position.set(0, -0.13, 0.03);
+    c.head.add(jaw);
+    part(jaw, G.box, bone, [0, -0.03, 0.06], [0.15, 0.07, 0.13]);
     part(c.head, G.box, hole, [0, -0.13, 0.157], [0.12, 0.012, 0.01]);
-    for (let i = -2; i <= 2; i++) part(c.head, G.box, hole, [i * 0.024, -0.15, 0.157], [0.005, 0.04, 0.01]);
+    for (let i = -2; i <= 2; i++) part(jaw, G.box, hole, [i * 0.024, -0.02, 0.127], [0.005, 0.04, 0.01]);
+    mouth(c, jaw, 'jaw');
     for (const sx of [-1, 1]) part(c.head, G.sphere, hole, [sx * 0.08, 0.04, 0.215], [0.06, 0.065, 0.03]);
     part(c.head, G.sphere, hole, [0, -0.05, 0.235], [0.022, 0.032, 0.015]);
     c.eyes = glowEyes(c.head, { x: 0.08, y: 0.04, z: 0.236, r: 0.018, color: '#ff3a20' });
@@ -147,7 +175,8 @@ const BUILDS = [
     part(c.body, G.sphere, suit, [0, 0.28, 0], [0.28, 0.3, 0.25]);
     part(c.body, G.box, mat('#e8e2d8'), [0, 0.37, 0.2], [0.09, 0.15, 0.04], [0.28, 0, 0]);
     part(c.body, G.sphere, mat('#b0141f', { rough: 0.2, emissive: '#5a0008', ei: 0.6 }), [0, 0.46, 0.225], [0.035, 0.03, 0.02]);
-    part(c.body, G.cone, cape, [0, 0.3, -0.1], [0.36, 0.68, 0.26]);
+    const capeP = pivot(c, c.body, [0, 0.62, -0.1], [0.04, 0, 0], 0.07);
+    part(capeP, G.cone, cape, [0, -0.32, 0], [0.36, 0.68, 0.26]);
     for (const sx of [-1, 1]) {
       part(c.body, G.box, cape, [sx * 0.15, 0.66, -0.08], [0.2, 0.34, 0.03], [-0.25, sx * 0.55, sx * -0.3]);
       part(c.body, G.box, lining, [sx * 0.145, 0.66, -0.06], [0.18, 0.3, 0.01], [-0.25, sx * 0.55, sx * -0.3]);
@@ -155,12 +184,14 @@ const BUILDS = [
     part(c.head, G.sphere, skin, [0, 0, 0], [0.24, 0.27, 0.24]);
     part(c.head, G.cap, hair, [0, 0.01, -0.01], [0.255, 0.28, 0.255], [-0.5, 0, 0]);
     part(c.head, G.cone, hair, [0, 0.15, 0.205], [0.05, 0.1, 0.03], [Math.PI - 0.3, 0, 0]);
+    const vb = [];
     for (const sx of [-1, 1]) {
       part(c.head, G.cone, skin, [sx * 0.235, 0.03, -0.01], [0.035, 0.12, 0.025], [0, 0, sx * -1.25]);
-      part(c.head, G.box, hair, [sx * 0.085, 0.09, 0.215], [0.08, 0.016, 0.02], [0, 0, sx * -0.3]);
+      vb.push(part(c.head, G.box, hair, [sx * 0.085, 0.09, 0.215], [0.08, 0.016, 0.02], [0, 0, sx * -0.3]));
       part(c.head, G.cone, mat('#f4f0e6'), [sx * 0.03, -0.125, 0.215], [0.011, 0.035, 0.011], [Math.PI, 0, 0]);
     }
-    part(c.head, G.box, mat('#3a0a10'), [0, -0.1, 0.225], [0.09, 0.012, 0.01]);
+    brows(c, vb);
+    mouth(c, part(c.head, G.box, mat('#3a0a10'), [0, -0.1, 0.225], [0.09, 0.012, 0.01]), 'box');
     c.eyes = glowEyes(c.head, { x: 0.085, y: 0.03, z: 0.21, r: 0.03, sy: 0.55, color: '#e0102a' });
     c.arms = [arm(c.body, -1, '#1a161b', { hand: '#c9c3cf' }), arm(c.body, 1, '#1a161b', { hand: '#c9c3cf' })];
     return 0.26;
@@ -198,19 +229,24 @@ const BUILDS = [
     part(c.body, G.sphere, robe, [0, 0.27, 0], [0.29, 0.31, 0.25]);
     part(c.body, G.sphere, mat('#7fff6a', { emissive: '#3aff40', ei: 1.4 }), [0, 0.42, 0.225], [0.03]);
     part(c.head, G.sphere, hair, [0, -0.03, -0.07], [0.26, 0.3, 0.2]);
-    for (const sx of [-1, 1]) part(c.head, G.capsule, hair, [sx * 0.2, -0.14, -0.02], [0.05, 0.22, 0.05], [0.1, 0, sx * 0.15]);
+    for (const sx of [-1, 1]) {
+      const strand = pivot(c, c.head, [sx * 0.2, -0.02, -0.02], [0.1, 0, sx * 0.15], 0.1);
+      part(strand, G.capsule, hair, [0, -0.12, 0], [0.05, 0.22, 0.05]);
+    }
     part(c.head, G.sphere, skin, [0, 0, 0], [0.23, 0.26, 0.23]);
     part(c.head, G.cone, skin, [0, -0.03, 0.27], [0.04, 0.14, 0.04], [Math.PI / 2 + 0.5, 0, 0]);
     part(c.head, G.sphere, mat('#4a6a3a'), [0.022, -0.06, 0.3], [0.013]);
     part(c.head, G.cone, skin, [0, -0.2, 0.12], [0.06, 0.12, 0.05], [2.6, 0, 0]);
-    part(c.head, G.box, mat('#1a0f12'), [0, -0.11, 0.215], [0.1, 0.014, 0.01], [0, 0, 0.12]);
+    mouth(c, part(c.head, G.box, mat('#1a0f12'), [0, -0.11, 0.215], [0.1, 0.014, 0.01], [0, 0, 0.12]), 'box');
     c.eyes = glowEyes(c.head, { x: 0.085, y: 0.05, z: 0.205, r: 0.028, sy: 0.8, color: '#e8ff5a', ei: 1.8 });
+    brows(c, [-1, 1].map((sx) => part(c.head, G.box, hair, [sx * 0.085, 0.105, 0.2], [0.075, 0.016, 0.02], [0, 0, sx * -0.2])));
     const hat = new THREE.Group();
     hat.position.set(0, 0.17, -0.02);
     hat.rotation.x = -0.18;
     part(hat, G.cyl, hatM, [0, 0, 0], [0.34, 0.018, 0.34]);
     part(hat, G.cone, hatM, [0, 0.21, 0], [0.22, 0.42, 0.22]);
-    part(hat, G.cone, hatM, [0, 0.45, -0.06], [0.07, 0.16, 0.07], [-0.9, 0, 0]);
+    const tip = pivot(c, hat, [0, 0.4, -0.02], [-0.9, 0, 0], 0.14);
+    part(tip, G.cone, hatM, [0, 0.07, 0], [0.07, 0.16, 0.07]);
     part(hat, G.cyl, mat('#4a1f63', { rough: 0.8 }), [0, 0.035, 0], [0.214, 0.05, 0.214]);
     part(hat, G.box, mat('#8a6a30', { rough: 0.35, metal: 0.8 }), [0, 0.035, 0.212], [0.06, 0.045, 0.012]);
     c.head.add(hat);
@@ -227,7 +263,8 @@ const BUILDS = [
     part(c.body, G.cyl, trim, [0, 0.2, 0], [0.3, 0.025, 0.27]);
     part(c.body, G.ring, trim, [0, 0.43, 0.235], [0.04, 0.04, 0.04]);
     part(c.head, G.sphere, robe, [0, 0.03, -0.03], [0.3, 0.31, 0.31]);
-    part(c.head, G.cone, robe, [0, 0.26, -0.13], [0.12, 0.22, 0.12], [-0.7, 0, 0]);
+    const hoodTip = pivot(c, c.head, [0, 0.2, -0.06], [-0.7, 0, 0], 0.1);
+    part(hoodTip, G.cone, robe, [0, 0.09, 0], [0.12, 0.22, 0.12]);
     part(c.head, G.ring, robe, [0, -0.01, 0.245], [0.18, 0.21, 0.3]);
     part(c.head, G.sphere, voidM, [0, -0.01, 0.16], [0.18, 0.2, 0.1]);
     c.eyes = glowEyes(c.head, { x: 0.065, y: 0.01, z: 0.255, r: 0.028, sy: 0.6, color: '#ffae1a' });
@@ -246,8 +283,13 @@ const BUILDS = [
     part(c.head, G.sphere, skin, [0, -0.01, 0], [0.27, 0.25, 0.25], [0, 0, 0.12]);
     for (const sx of [-1, 1]) part(c.head, G.sphere, dark, [sx * 0.09, 0.04, 0.19], [0.075, 0.07, 0.05]);
     c.eyes = eyes(c.head, { x: 0.09, y: 0.04, z: 0.205, r: 0.058, pupil: 0.016, iris: '#c8c040' });
-    part(c.head, G.box, thread, [0, -0.11, 0.225], [0.15, 0.012, 0.01]);
-    for (let i = -2; i <= 2; i++) part(c.head, G.box, thread, [i * 0.03, -0.11, 0.228], [0.006, 0.045, 0.008]);
+    const lips = new THREE.Group();
+    lips.position.set(0, -0.11, 0.225);
+    c.head.add(lips);
+    part(lips, G.box, thread, [0, 0, 0], [0.15, 0.012, 0.01]);
+    for (let i = -2; i <= 2; i++) part(lips, G.box, thread, [i * 0.03, 0, 0.003], [0.006, 0.045, 0.008]);
+    mouth(c, lips, 'stitch');
+    brows(c, [-1, 1].map((sx) => part(c.head, G.box, dark, [sx * 0.09, 0.115, 0.215], [0.08, 0.018, 0.02], [0, 0, sx * -0.12])));
     part(c.head, G.box, thread, [0.04, 0.2, 0.1], [0.012, 0.012, 0.22], [-0.6, 0.2, 0]);
     for (let i = 0; i < 4; i++) part(c.head, G.box, thread, [0.04 - 0.013 + (i % 2) * 0.026, 0.2 - i * 0.03, 0.04 + i * 0.045], [0.03, 0.006, 0.006], [-0.6, 0.2, 0]);
     for (const [x, z, r] of [[-0.12, -0.02, 0.5], [-0.05, -0.08, -0.2], [0.13, -0.05, -0.6]]) part(c.head, G.cone, dark, [x, 0.22, z], [0.03, 0.1, 0.03], [r * 0.4, 0, r]);
@@ -266,7 +308,7 @@ const BUILDS = [
       part(c.head, G.cone, horn, [sx * 0.15, 0.24, -0.02], [0.055, 0.2, 0.055], [-0.3, 0, sx * -0.5]);
       part(c.head, G.cone, horn, [sx * 0.235, 0.36, -0.08], [0.032, 0.13, 0.032], [-0.6, 0, sx * -1.1]);
       part(c.head, G.cone, skin, [sx * 0.25, 0.04, -0.02], [0.04, 0.14, 0.03], [0, 0, sx * -1.2]);
-      part(c.head, G.box, dark, [sx * 0.09, 0.11, 0.215], [0.1, 0.025, 0.03], [0, 0, sx * 0.35]);
+      (c.cb ||= []).push(part(c.head, G.box, dark, [sx * 0.09, 0.11, 0.215], [0.1, 0.025, 0.03], [0, 0, sx * 0.35]));
       part(c.head, G.cone, mat('#f4f0e6'), [sx * 0.045, -0.12, 0.215], [0.012, 0.035, 0.012], [Math.PI, 0, 0]);
       const wing = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0.14, 0.26), new THREE.Vector2(0.34, 0.2), new THREE.Vector2(0.27, 0.08), new THREE.Vector2(0.32, -0.04), new THREE.Vector2(0.2, -0.02), new THREE.Vector2(0.18, -0.12), new THREE.Vector2(0.05, -0.06)])), mat('#4a0d0a', { rough: 0.7 }));
       wing.material.side = THREE.DoubleSide;
@@ -275,14 +317,12 @@ const BUILDS = [
       wing.castShadow = true;
       c.body.add(wing);
     }
-    part(c.head, G.torus, mat('#1a0505'), [0, -0.075, 0.225], [0.09, 0.06, 0.06], [0, 0, Math.PI]);
+    brows(c, c.cb);
+    mouth(c, part(c.head, G.torus, mat('#1a0505'), [0, -0.075, 0.225], [0.09, 0.06, 0.06], [0, 0, Math.PI]), 'torus');
     c.eyes = glowEyes(c.head, { x: 0.09, y: 0.04, z: 0.21, r: 0.038, sy: 0.7, color: '#ffd200', ei: 2 });
-    const tail = new THREE.Group();
-    tail.position.set(-0.08, 0.06, -0.22);
-    tail.rotation.set(-1.0, -0.5, 0);
+    const tail = pivot(c, c.body, [-0.08, 0.06, -0.22], [-1.0, -0.5, 0], 0.22);
     part(tail, G.capsule, skin, [0, 0.18, 0], [0.035, 0.3, 0.035]);
     part(tail, G.cone, dark, [0, 0.4, 0], [0.07, 0.12, 0.02]);
-    c.body.add(tail);
     c.arms = [arm(c.body, -1, '#b3261e', { hand: '#6e140f' }), arm(c.body, 1, '#b3261e', { hand: '#6e140f' })];
     return 0.26;
   },
@@ -305,7 +345,8 @@ const BUILDS = [
     part(c.head, G.box, slit, [0, 0.03, 0.235], [0.3, 0.035, 0.06]);
     part(c.head, G.box, slit, [0, -0.06, 0.245], [0.032, 0.14, 0.04]);
     part(c.head, G.box, gold, [0, 0.2, 0.02], [0.025, 0.1, 0.36]);
-    part(c.head, G.capsule, red, [0, 0.3, -0.12], [0.05, 0.22, 0.05], [-1.0, 0, 0]);
+    const plume = pivot(c, c.head, [0, 0.21, 0.015], [-1.0, 0, 0], 0.16);
+    part(plume, G.capsule, red, [0, 0.16, 0], [0.05, 0.22, 0.05]);
     c.eyes = glowEyes(c.head, { x: 0.075, y: 0.03, z: 0.258, r: 0.022, sy: 0.5, color: '#ff2a1a' });
     c.arms = [arm(c.body, -1, '#3a3d44', { r: 0.08, hand: '#1d1f24' }), arm(c.body, 1, '#3a3d44', { r: 0.08, hand: '#1d1f24' })];
     for (const a of c.arms) a.children[0].material = plate;
@@ -322,6 +363,11 @@ const _up = new THREE.Vector3(0, 0, 1);
 const _axis = new THREE.Vector3();
 const FIDGETS = ['drum', 'wipe', 'rub', 'shift', 'neck'];
 const FIDGET_DUR = { drum: 1.6, wipe: 1.4, rub: 1.3, shift: 1.8, neck: 1.3 };
+export const EMOTES = ['taunt', 'pray', 'laugh', 'shrug'];
+const EMOTE_DUR = { taunt: 2.2, pray: 2.8, laugh: 2.2, shrug: 1.8 };
+// how a sound moves the mouth: [seconds, how wide, wobble (per second, 0: none)]
+const TALK = { gasp: [0.35, 0.85, 0], sigh: [0.9, 0.3, 0], groan: [0.75, 0.55, 9], cry: [0.6, 1, 0], laugh: [0.75, 0.8, 14], gulp: [0.15, 0.2, 0], taunt: [0.6, 0.6, 10], pray: [1.8, 0.22, 9], shrug: [0.4, 0.2, 0] };
+const ease = (x) => x * x * (3 - 2 * x);
 const paintMats = new Map();
 
 export class Character {
@@ -337,7 +383,11 @@ export class Character {
     this.root.add(this.body);
     this.eyes = [];
     this.arms = [];
+    this.sway = []; // parts that swing: capes, hoods, hair, plumes, tails
+    this.brows = null;
+    this.mouth = null;
     this.headR = BUILDS[this.index](this);
+    delete this.cb;
     if (withStool) stool(this.root, this.def.color);
     this.phase = Math.random() * 10;
     this.blinkAt = 1 + Math.random() * 3;
@@ -361,6 +411,29 @@ export class Character {
     this.cower = 0; // 0..1 shrinking back from a gun pointed at them
     this.cowerWant = 0;
     this.turnAway = Math.random() < 0.5 ? -1 : 1;
+    this.emoting = null; // { kind, t, dur }: taunt, pray, laugh or shrug
+    this.talking = null; // { t, dur, amt, wob }: the mouth moving with a sound they make
+    this.gaze = null; // { yaw, pitch }: where a player is looking round from this seat
+    this.gust = 0; // 0..1: a cold gust through the crypt (capes and hoods fly)
+  }
+
+  // An emote: 'taunt', 'pray', 'laugh' or 'shrug' (a couple of seconds each).
+  emote(kind) {
+    if (!EMOTE_DUR[kind] || this.dieT >= 0 || this.outWant) return;
+    this.emoting = { kind, t: 0, dur: EMOTE_DUR[kind] };
+    this.fidget = null;
+    this.kick(0.6);
+  }
+
+  // The mouth moves with a sound they make (see the table's voices).
+  talk(kind) {
+    const T = TALK[kind];
+    if (T) this.talking = { t: 0, dur: T[0], amt: T[1], wob: T[2] };
+  }
+
+  // A jolt that sets the capes, hoods and tails swinging.
+  kick(amount = 1) {
+    for (const sw of this.sway) sw.v += amount * (0.6 + Math.random() * 0.8) * sw.amp * 14 * (Math.random() < 0.5 ? -1 : 1);
   }
 
   // A gun is pointing at them (or not any more).
@@ -407,6 +480,8 @@ export class Character {
       this.cower = 0;
       this.cowerWant = 0;
       this.fidget = null;
+      this.emoting = null;
+      this.talking = null;
       this.body.quaternion.identity();
       this.body.position.set(0, SEAT_Y, 0);
       this.head.rotation.set(0, 0, 0);
@@ -415,8 +490,10 @@ export class Character {
 
   die() {
     this.react = null;
+    this.emoting = null;
     this.body.position.x = 0;
     this.setOut(true, true);
+    this.kick(2);
   }
 
   // Where the body is now (world): the middle of the torso.
@@ -426,6 +503,7 @@ export class Character {
 
   flinch(kind) {
     this.react = { kind, t: 0 };
+    this.kick(kind === 'hit' ? 1.4 : 0.7);
   }
 
   // Blood (or paint) where a shot hit: n blobs on the head and body, facing roughly `from` (world).
@@ -487,7 +565,10 @@ export class Character {
     const k = 1 - Math.exp(-dt * 8);
     this.aiming += (this.aimWant - this.aiming) * k;
     this.out += (this.outWant - this.out) * (1 - Math.exp(-dt * 4));
-    this.lookYaw += (this.lookWant - this.lookYaw) * (1 - Math.exp(-dt * 5));
+    const gz = this.gaze;
+    this.lookYaw += ((gz ? Math.max(-1.1, Math.min(1.1, gz.yaw)) : this.lookWant) - this.lookYaw) * (1 - Math.exp(-dt * 5));
+    this.gust = Math.max(0, this.gust - dt * 0.6);
+    this.updateSway(dt, t);
     this.cower += (this.cowerWant - this.cower) * (1 - Math.exp(-dt * (this.cowerWant ? 10 : 3)));
     const ph = this.phase;
     const nv = this.nerves;
@@ -495,6 +576,14 @@ export class Character {
     const breathe = Math.sin(this.breath);
     if (this.dieT >= 0) return this.updateDeath(dt);
     const c = this.cower;
+    // an emote plays while nothing else is going on (a gun on them, aiming, or a fall cut it short)
+    let em = this.emoting;
+    if (em) {
+      em.t += dt;
+      if (em.t >= em.dur || this.aimWant || this.cowerWant || this.out > 0.3) em = this.emoting = null;
+    }
+    const ee = em ? ease(Math.min(1, em.t / 0.3)) * ease(Math.min(1, Math.max(0, (em.dur - em.t) / 0.4))) : 0;
+    const ek = em ? em.kind : '';
     const live = 1 - this.out;
     this.body.position.set(0, SEAT_Y + breathe * (0.008 + nv * 0.006) - this.out * 0.06 - c * 0.03, -c * 0.06);
     this.body.scale.set(1 + breathe * 0.012, 1 - breathe * 0.01, 1);
@@ -502,10 +591,28 @@ export class Character {
     // shrinking back from a gun: chin down, face turned away; a shiver when they're scared
     const shiver = nv > 0.55 ? (nv - 0.55) / 0.45 : 0;
     this.head.rotation.set(
-      this.out * 0.45 + c * 0.28,
+      this.out * 0.45 + c * 0.28 + (gz ? Math.max(-0.5, Math.min(0.5, gz.pitch)) * 0.7 * live : 0),
       this.lookYaw * live * (1 - c) + this.turnAway * 0.5 * c,
       Math.sin(t * 0.9 + ph) * 0.05 * live + Math.sin(t * 43 + ph) * 0.012 * shiver * live,
     );
+    if (ee) {
+      const et = em.t;
+      if (ek === 'taunt') {
+        this.head.rotation.x -= 0.12 * ee;
+        this.head.rotation.z += 0.2 * ee;
+        this.body.rotation.x += 0.06 * ee;
+      } else if (ek === 'pray') {
+        this.head.rotation.x += 0.38 * ee;
+        this.body.rotation.x += (0.08 + Math.sin(et * 3) * 0.03) * ee;
+      } else if (ek === 'laugh') {
+        this.head.rotation.x -= 0.28 * ee;
+        this.body.rotation.x -= (0.16 + Math.sin(et * 24) * 0.035) * ee;
+        this.body.position.y += Math.abs(Math.sin(et * 12)) * 0.012 * ee;
+      } else if (ek === 'shrug') {
+        this.head.rotation.z += 0.24 * ee;
+        this.body.position.y += 0.025 * ee;
+      }
+    }
 
     // reactions
     let hop = 0;
@@ -531,7 +638,7 @@ export class Character {
     // fidgeting while they wait, more often the more scared they are: drumming fingers, wiping
     // the brow, wringing hands, shifting on the stool, rolling the neck
     let fid = this.fidget;
-    const free = !this.react && this.aimWant === 0 && this.aiming < 0.1 && c < 0.05 && this.out < 0.05;
+    const free = !this.react && !em && this.aimWant === 0 && this.aiming < 0.1 && c < 0.05 && this.out < 0.05;
     if (fid) {
       fid.t += dt;
       if (fid.t >= fid.dur || !free) fid = this.fidget = null;
@@ -576,19 +683,116 @@ export class Character {
           x += Math.sin(fid.t * 17 + i * Math.PI) * 0.06 * fe;
         }
       }
+      // emotes: point and beckon, hands together, hold the belly, hands out
+      if (ee) {
+        let ex = x;
+        let ez = z;
+        if (ek === 'taunt') {
+          if (i === 1) {
+            ex = -1.75 + (em.t > 0.8 ? Math.sin(em.t * 13) * 0.14 : 0);
+            ez = -0.05;
+          }
+        } else if (ek === 'pray') {
+          ex = -1.78;
+          ez = -s * 0.44;
+        } else if (ek === 'laugh') {
+          ex = -0.55 + Math.sin(em.t * 24 + i) * 0.05;
+          ez = -s * 0.32;
+        } else if (ek === 'shrug') {
+          ex = -0.85;
+          ez = s * 0.8;
+        }
+        x += (ex - x) * ee;
+        z += (ez - z) * ee;
+      }
       a.rotation.x = x;
       a.rotation.z = z;
     });
 
-    // blink (closed while painted out); the scared blink more
+    // the face: eyes widen and brows knit with fear; the mouth gasps, cries, laughs, mutters
+    const fear = Math.max(c, Math.max(0, nv - 0.35) / 0.65 * 0.7);
+    let open = c * 0.55;
+    let grin = 0;
+    let angry = 0;
+    let lift = fear;
+    let squint = 0;
+    const tk = this.talking;
+    if (tk) {
+      tk.t += dt;
+      const k = tk.t / tk.dur;
+      if (k >= 1) this.talking = null;
+      else open = Math.max(open, tk.amt * Math.sin(Math.PI * k) * (tk.wob ? 0.55 + 0.45 * Math.abs(Math.sin(tk.t * tk.wob)) : 1));
+    }
+    if (this.react?.kind === 'hit') open = Math.max(open, Math.max(0, 1 - this.react.t / 0.7));
+    if (ee) {
+      if (ek === 'taunt') {
+        grin = ee;
+        angry = ee;
+        lift = 0;
+      } else if (ek === 'pray') {
+        open = Math.max(open, (0.12 + 0.12 * Math.abs(Math.sin(em.t * 9))) * ee);
+        lift = Math.max(lift, 0.5 * ee);
+        squint = ee;
+      } else if (ek === 'laugh') {
+        open = Math.max(open, (0.45 + 0.45 * Math.abs(Math.sin(em.t * 14))) * ee);
+        grin = ee;
+        squint = 0.65 * ee;
+        lift = 0.3 * ee;
+      } else if (ek === 'shrug') {
+        lift = Math.max(lift, ee);
+        open = Math.max(open, 0.15 * ee);
+      }
+    }
+    this.face(open, grin, angry, lift, dt);
     this.blinkAt -= dt;
     if (this.blinkAt <= 0) {
       this.blinkT = 0.13;
       this.blinkAt = (2 + Math.random() * 4) * (1 - nv * 0.6);
     }
     this.blinkT = Math.max(0, this.blinkT - dt);
-    const open = this.out > 0.5 ? 0.12 : this.blinkT > 0 ? 0.12 : 1;
-    for (const e of this.eyes) e.scale.y += (open - e.scale.y) * Math.min(1, dt * 30);
+    const lid = this.out > 0.5 || this.blinkT > 0 || squint > 0.9 ? 0.12 : (1 - squint * 0.6) * (1 + fear * 0.3);
+    const wide = 1 + fear * 0.25;
+    for (const e of this.eyes) {
+      e.scale.y += (lid - e.scale.y) * Math.min(1, dt * 30);
+      e.scale.x += (wide - e.scale.x) * Math.min(1, dt * 12);
+    }
+  }
+
+  // Brows and mouth (for the faces that have them). open 0..1, grin 0..1, angry 0..1, lift 0..1.
+  face(open, grin, angry, lift, dt) {
+    const k = Math.min(1, dt * 14);
+    if (this.brows) {
+      this.brows.forEach((b, i) => {
+        const s = i === 0 ? -1 : 1;
+        const rz = b.rz - s * 0.38 * lift + s * 0.32 * angry;
+        b.m.rotation.z += (rz - b.m.rotation.z) * k;
+        b.m.position.y += (b.y + 0.014 * lift - 0.008 * angry - b.m.position.y) * k;
+      });
+    }
+    const m = this.mouth;
+    if (!m) return;
+    const o = m.obj;
+    if (m.kind === 'jaw') o.rotation.x += (open * 0.42 - o.rotation.x) * k;
+    else {
+      const sy = m.sy * (1 + open * (m.kind === 'box' ? 5 : m.kind === 'torus' ? 1.6 : 0.7));
+      const sx = m.sx * (1 + grin * 0.35 - open * 0.15);
+      o.scale.y += (sy - o.scale.y) * k;
+      o.scale.x += (sx - o.scale.x) * k;
+      o.position.y += (m.y - open * (m.kind === 'box' ? 0.012 : 0.006) - o.position.y) * k;
+    }
+  }
+
+  // Capes, hoods, hair, plumes and tails: springs that settle towards a gentle draft, swing when
+  // jolted (see kick) and fly about in a gust.
+  updateSway(dt, t) {
+    const h = Math.min(dt, 0.05);
+    for (const sw of this.sway) {
+      const want = (Math.sin(t * 1.3 + sw.ph) * 0.3 + Math.sin(t * 2.9 + sw.ph * 2) * 0.12 + this.gust * Math.sin(t * 9 + sw.ph) * 2.2) * sw.amp;
+      sw.v += ((want - sw.a) * 30 - sw.v * 4) * h;
+      sw.a += sw.v * h;
+      sw.o.rotation.x = sw.base.x + sw.a;
+      sw.o.rotation.z = sw.base.z + sw.a * 0.6 * Math.sin(sw.ph);
+    }
   }
 
   // Slain: the shot throws the head and shoulders back, the body topples off the stool (faster

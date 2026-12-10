@@ -12,6 +12,7 @@ import { thingDef, thingName } from './things.js';
 import { setCharacterPBR, characterThumbs } from './characters.js';
 import { SplatView } from './splatview.js';
 import { Chat } from './chat.js';
+import { Post } from './post.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -55,6 +56,9 @@ if (pbr) {
   pmrem.dispose();
 }
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 400);
+// Bloom, focus blur, vignette and grain at the Black Roulette table (computers on high graphics).
+const post = pbr ? new Post(renderer) : null;
+let postOn = false;
 scene.add(camera);
 let world = buildWorld(scene, 'courtyard', { lowSpec });
 const fx = new FX(scene);
@@ -261,15 +265,17 @@ const ui = new UI({
   thumbs: () => characterThumbs(),
 });
 const splatView = new SplatView({
-  scene, camera, sfx, fx, ui,
+  scene, camera, sfx, fx, ui, post,
   world: () => world,
   send: {
     fire: (target) => socket.emit('splat:fire', { target }),
     item: (slot, target, item, cb) => socket.emit('splat:item', { slot, target, item }, cb),
     haunt: () => socket.emit('splat:haunt'),
+    look: (y, p) => socket.emit('splat:look', { y, p }),
+    emote: (kind) => socket.emit('splat:emote', { kind }),
   },
 });
-for (const ev of ['splat:load', 'splat:fire', 'splat:result', 'splat:item', 'splat:skip', 'splat:timeout', 'splat:haunt']) socket.on(ev, (d) => splatView.on(ev, d));
+for (const ev of ['splat:load', 'splat:fire', 'splat:result', 'splat:item', 'splat:skip', 'splat:timeout', 'splat:haunt', 'splat:look', 'splat:emote']) socket.on(ev, (d) => splatView.on(ev, d));
 
 const chat = new Chat({
   send: (text) => socket.emit('chat', text),
@@ -1706,7 +1712,11 @@ function frame(now) {
   const dt = Math.min(0.1, frameSecs);
   last = now;
   const t = now / 1000;
-  if (S.room && S.me && atTable()) {
+  const table = S.room && S.me && atTable();
+  if (table) {
+    // dragging at the table looks around from your seat
+    const look = input.consumeLook();
+    splatView.lookAround(look.x, look.y);
     splatView.update(dt, t);
     splatView.updateCamera(camera, dt, t);
     updateHud(now);
@@ -1727,7 +1737,15 @@ function frame(now) {
   if (world.tick) world.tick(dt, t);
   fx.update(dt);
   for (const [id, P] of S.players) P.av.update(dt, t, id === S.me ? S.moving && S.onGround : !!(P.tgt && P.tgt.mv));
-  renderer.render(scene, camera);
+  const usePost = !!(table && post && gfx !== 'low');
+  if (usePost !== postOn) {
+    postOn = usePost;
+    document.body.classList.toggle('postfx', usePost);
+  }
+  if (usePost) {
+    post.heat = world.heat || [];
+    post.render(scene, camera, dt, t);
+  } else renderer.render(scene, camera);
   watchPerf(frameSecs);
   requestAnimationFrame(frame);
 }
@@ -1755,4 +1773,4 @@ if (urlRoom && store.sget('hs:room') === urlRoom) {
 }
 
 // Debug handle for the browser console (world is a getter because maps rebuild it).
-window.__hs = { S, camera, scene, painter, input, sfx, fx, splatView, chat, get world() { return world; } };
+window.__hs = { S, camera, scene, painter, input, sfx, fx, splatView, chat, post, get world() { return world; } };

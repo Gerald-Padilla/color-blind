@@ -25,6 +25,8 @@ const LOAD_MS = 3800; // rounds are shown on the table, loaded and the cylinder 
 const SKIP_MS = 1600;
 const ITEM_MS = 950;
 const ITEMS = ['lens', 'sponge', 'pump', 'brush', 'glue', 'swap', 'umbrella', 'spinner', 'magnet'];
+const EMOTES = ['taunt', 'pray', 'laugh', 'shrug'];
+const EMOTE_MS = 2500; // one emote at a time each
 const NEEDS_TARGET = new Set(['glue', 'magnet']);
 const HIT_POINTS = 25; // per life you take from someone else
 const BRAVE_POINTS = 10; // shooting yourself with a blank
@@ -122,6 +124,8 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       turn: null, dir: 1, turnEnd: 0, brush: false,
       glued: {}, umbrella: {},
       haunted: {}, // the slain who have already made the torches gutter this round (once each)
+      emoted: {}, // when each player may emote again
+      prayed: {}, // bots: the shot they last prayed before
       busy: 0, loadNo: 0, shotNo: 0,
       known: {}, // bots: what they found out about the next pod
       queue: [],
@@ -269,6 +273,9 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       s.busy = now() + wait + 400;
       emit(room, 'splat:result', { by: id, at: target, paint: pod, dmg, blocked, out, big, self, final, no: s.shotNo });
       broadcast(room);
+      // bots gloat over a hit, and laugh off a blank at their own head
+      if (shooter && shooter.bot && dmg && !self && !final && rand(100) < 45) later(room, 700 + rand(500), () => emote(room, id, 'taunt'));
+      if (shooter && shooter.bot && self && !pod && rand(100) < 40) later(room, 500, () => emote(room, id, 'laugh'));
       // a slain bot's ghost sometimes makes the torches gutter, a while later
       const t = seated(room, target);
       if (out && !final && t && t.bot && rand(100) < 55) later(room, 6000 + rand(14000), () => haunt(room, target));
@@ -363,6 +370,18 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
 
   // The slain haunt the table: once a round each, a cold gust makes every flame in the crypt gutter.
   // (It changes nothing in the game.)
+  // A seated, living player taunts, prays, laughs or shrugs (everyone at the table sees it).
+  function emote(room, id, kind) {
+    const s = room.splat;
+    if (!s || (room.phase !== 'play' && room.phase !== 'results') || !EMOTES.includes(kind)) return false;
+    if (!s.seats.includes(id) || !alive(s, id)) return false;
+    const t = now();
+    if ((s.emoted[id] || 0) > t) return false;
+    s.emoted[id] = t + EMOTE_MS;
+    emit(room, 'splat:emote', { id, kind });
+    return true;
+  }
+
   function haunt(room, id) {
     const s = room.splat;
     if (!s || room.phase !== 'play' || !s.seats.includes(id) || alive(s, id) || s.haunted[id]) return false;
@@ -377,6 +396,11 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     const s = room.splat;
     if (!s || room.phase !== 'play' || s.turn !== id) return;
     if (now() < s.busy || !s.pods.length) return later(room, Math.max(300, s.busy - now() + 300), () => botStep(room, id));
+    // down to their last candle, a bot sometimes says a quick prayer before it acts
+    if (s.hp[id] === 1 && s.prayed[id] !== s.shotNo && rand(100) < 30) {
+      s.prayed[id] = s.shotNo;
+      if (emote(room, id, 'pray')) return later(room, 1900, () => botStep(room, id));
+    }
     const c = botChoose(room, id);
     if (c.slot !== undefined) {
       const r = useItem(room, id, c.slot, c.target);
@@ -468,5 +492,5 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     };
   }
 
-  return { SEATS, CHARACTERS, ITEMS, makeBots, startRound, fire, useItem, haunt, tick, leave, reset, view };
+  return { SEATS, CHARACTERS, ITEMS, EMOTES, makeBots, startRound, fire, useItem, haunt, emote, tick, leave, reset, view };
 };

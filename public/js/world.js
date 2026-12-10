@@ -762,6 +762,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
     for (const g of geos) g.dispose();
     for (const m of mats) {
       if (m.map) m.map.dispose();
+      if (m.bumpMap) m.bumpMap.dispose();
       m.dispose();
     }
     if (sun.shadow.map) sun.shadow.map.dispose();

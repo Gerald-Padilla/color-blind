@@ -1,6 +1,9 @@
 // Black Roulette map: a torchlit crypt with one heavy round table in the middle.
 // Seats, characters, the revolver and its rounds are added by splatview.js; this is just the room.
 // Everything is drawn here (no image files): stone, iron, candles, old blood and a lot of dark.
+// The room is alive too: flames lick and lean, a hazy cone of light hangs under the lamp with dust
+// turning in it, mist rolls over the floor, a storm flashes through two barred windows, bats roost
+// in the vault, rats creep along the walls, and a cage hangs on a long chain in one corner.
 import * as THREE from 'three';
 import { toTexture } from './textures.js';
 
@@ -246,24 +249,6 @@ function cobweb(rand) {
   return el;
 }
 
-// A torch flame: a soft teardrop of fire (drawn on sprites, so it always faces the camera).
-function flameTex() {
-  const el = canvas(64, 128);
-  const g = el.getContext('2d');
-  g.translate(32, 84);
-  g.scale(1, 1.6);
-  const grd = g.createRadialGradient(0, 4, 0, 0, 0, 28);
-  grd.addColorStop(0, 'rgba(255,248,215,1)');
-  grd.addColorStop(0.25, 'rgba(255,196,90,0.95)');
-  grd.addColorStop(0.6, 'rgba(255,92,20,0.55)');
-  grd.addColorStop(1, 'rgba(140,16,0,0)');
-  g.fillStyle = grd;
-  g.beginPath();
-  g.arc(0, 0, 28, 0, TAU);
-  g.fill();
-  return el;
-}
-
 function glowTex(inner = 'rgba(255,140,60,0.55)') {
   const el = canvas(64);
   const g = el.getContext('2d');
@@ -281,6 +266,276 @@ function tex(cv) {
   return t;
 }
 
+// A height map for bumpy surfaces, from a colour texture: its brightness stretched to the full
+// range (mortar, joints and cracks are darkest, so they sink in), with a little grit. It's data,
+// not colour, so it stays linear.
+function heightTex(cv, rand, grit = 0.12) {
+  const w = cv.width;
+  const h = cv.height;
+  const src = cv.getContext('2d').getImageData(0, 0, w, h).data;
+  const lum = new Float32Array(w * h);
+  let lo = 255;
+  let hi = 0;
+  for (let i = 0; i < w * h; i++) {
+    const l = src[i * 4] * 0.3 + src[i * 4 + 1] * 0.59 + src[i * 4 + 2] * 0.11;
+    lum[i] = l;
+    if (l < lo) lo = l;
+    if (l > hi) hi = l;
+  }
+  const out = canvas(w, h);
+  const g = out.getContext('2d');
+  const img = g.createImageData(w, h);
+  const span = Math.max(1, hi - lo);
+  for (let i = 0; i < w * h; i++) {
+    const v = ((lum[i] - lo) / span) * (1 - grit) + rand() * grit;
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = Math.round(Math.min(1, Math.max(0, v)) * 255);
+    img.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(out);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
+// A soft dark blot for the floor under things (contact shadows), shared with the table.
+let aoCache = null;
+export function aoTexture() {
+  if (aoCache) return aoCache;
+  const el = canvas(128);
+  const g = el.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grd.addColorStop(0, 'rgba(0,0,0,0.85)');
+  grd.addColorStop(0.45, 'rgba(0,0,0,0.5)');
+  grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 128, 128);
+  aoCache = new THREE.CanvasTexture(el);
+  return aoCache;
+}
+
+// ---- shaders for the living parts of the room ----
+const NOISE = /* glsl */ `
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 3; i++) {
+      v += a * noise(p);
+      p = p * 2.03 + vec2(1.7, 9.2);
+      a *= 0.5;
+    }
+    return v;
+  }
+`;
+const OUT = /* glsl */ `
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+`;
+// A flame: a teardrop of fire that licks and leans, white-hot at the core, blue at the wick.
+// The quad turns about the upright to face the camera, so the flame always stands up.
+const FLAME_VERT = /* glsl */ `
+  varying vec2 vUv;
+  varying float vPh;
+  void main() {
+    vUv = uv;
+    vec3 c = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vPh = dot(c, vec3(3.1, 1.7, 2.3));
+    float sx = length(modelMatrix[0].xyz);
+    float sy = length(modelMatrix[1].xyz);
+    vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    right = normalize(vec3(right.x, 0.0, right.z) + vec3(0.0001, 0.0, 0.0));
+    vec3 p = c + right * position.x * sx + vec3(0.0, position.y * sy, 0.0);
+    gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+  }
+`;
+const FLAME_FRAG = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vPh;
+  ${NOISE}
+  void main() {
+    float t = uTime + vPh;
+    vec2 q = vec2(vUv.x * 2.0 - 1.0, (vUv.y - 0.12) / 0.88);
+    float n1 = noise(vec2(q.x * 2.5 + vPh, q.y * 3.5 - t * 4.5));
+    float n2 = noise(vec2(q.x * 6.0 + 5.0, q.y * 7.0 - t * 7.5));
+    float up = max(q.y, 0.0);
+    q.x += ((n1 - 0.5) * 0.6 + sin(t * 1.9) * 0.1) * up * up;
+    float top = 0.8 + (n2 - 0.5) * 0.28;
+    float yy = clamp(q.y / top, 0.0, 1.0);
+    float w = q.y < 0.0 ? 0.42 * sqrt(max(0.0, 1.0 - (q.y / 0.13) * (q.y / 0.13))) : 0.42 * pow(1.0 - yy, 0.65);
+    float d = abs(q.x) / max(w, 0.001);
+    float body = (1.0 - smoothstep(0.5, 1.0, d)) * smoothstep(-0.13, -0.07, q.y) * (1.0 - smoothstep(top - 0.05, top, q.y));
+    float heat = (1.0 - smoothstep(0.0, 0.85, d)) * (1.0 - yy * 0.8);
+    vec3 col = mix(vec3(0.85, 0.1, 0.01), vec3(1.0, 0.5, 0.1), smoothstep(0.05, 0.4, heat));
+    col = mix(col, vec3(1.0, 0.92, 0.7), smoothstep(0.45, 0.85, heat));
+    col = mix(col, vec3(0.3, 0.4, 1.0), (1.0 - smoothstep(-0.1, 0.05, q.y)) * 0.5);
+    float a = body * (0.5 + 0.5 * smoothstep(0.0, 0.5, heat)) * (0.8 + 0.4 * n2);
+    gl_FragColor = vec4(col * (1.0 + heat * 1.8), a);
+    ${OUT}
+  }
+`;
+// A cone of hazy light: brightest where you look through the most of it, fading at the rim, at
+// the lamp and towards the floor, with slow drifting haze.
+const CONE_VERT = /* glsl */ `
+  uniform float uL;
+  varying float vK;
+  varying vec3 vN;
+  varying vec3 vW;
+  void main() {
+    vK = -position.y / uL;
+    vec4 w = modelMatrix * vec4(position, 1.0);
+    vW = w.xyz;
+    vN = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }
+`;
+const CONE_FRAG = /* glsl */ `
+  uniform float uOp;
+  uniform vec3 uColor;
+  uniform float uTime;
+  uniform vec3 uApex;
+  uniform vec3 uDir;
+  uniform vec3 uShape; // length, radius at the top, radius at the bottom
+  varying float vK;
+  varying vec3 vN;
+  varying vec3 vW;
+  ${NOISE}
+  void main() {
+    vec3 v = normalize(cameraPosition - vW);
+    float soft = pow(abs(dot(normalize(vN), v)), 1.5);
+    float along = smoothstep(0.0, 0.12, vK) * (1.0 - 0.7 * smoothstep(0.4, 1.0, vK));
+    float haze = 0.65 + 0.35 * noise(vec2(vW.x * 2.2 + vW.z * 1.3 + uTime * 0.07, vW.y * 1.6 - uTime * 0.11));
+    // seen from inside (a camera that wanders into the light) it would fill the screen: fade it
+    vec3 c = cameraPosition - uApex;
+    float ca = dot(c, uDir);
+    float rad = mix(uShape.y, uShape.z, clamp(ca / uShape.x, 0.0, 1.0));
+    float inside = step(0.0, ca) * step(ca, uShape.x + 0.4) * (1.0 - smoothstep(rad, rad + 0.7, length(c - uDir * ca)));
+    vec3 col = uColor * uOp * soft * along * haze * (1.0 - 0.9 * inside);
+    #ifdef TONE_MAPPING
+      col *= 0.4; // (drawn straight to the screen: added after the gamma, so it reads much stronger)
+    #endif
+    gl_FragColor = vec4(col, 1.0);
+    ${OUT}
+  }
+`;
+// Dust turning in the air: bright where it drifts through the lamp's cone, faint elsewhere.
+const DUST_VERT = /* glsl */ `
+  attribute float aPh;
+  uniform float uTime;
+  uniform vec3 uLamp;
+  uniform vec3 uAxis;
+  uniform float uScale;
+  varying float vB;
+  void main() {
+    vec3 p = position;
+    p.x += sin(uTime * 0.17 + aPh) * 0.22 + sin(uTime * 0.41 + aPh * 2.1) * 0.05;
+    p.z += cos(uTime * 0.13 + aPh * 1.3) * 0.22;
+    p.y = 0.9 + mod(p.y - 0.9 - uTime * (0.015 + 0.03 * fract(aPh * 0.37)), 3.3);
+    vec3 wp = (modelMatrix * vec4(p, 1.0)).xyz;
+    vec3 d = wp - uLamp;
+    float along = dot(d, uAxis);
+    float r = length(d - uAxis * along);
+    float rad = mix(0.12, 1.45, clamp(along / 3.7, 0.0, 1.0));
+    vB = (1.0 - smoothstep(rad * 0.5, rad, r)) * step(0.0, along) * 0.9 + 0.1;
+    vB *= 0.55 + 0.45 * sin(uTime * 1.1 + aPh * 5.0);
+    vec4 mv = viewMatrix * vec4(wp, 1.0);
+    vB *= smoothstep(0.35, 1.2, -mv.z); // (not big blurry blobs right in front of the camera)
+    gl_PointSize = min(uScale * 0.016 / max(0.2, -mv.z), 7.0);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+const DUST_FRAG = /* glsl */ `
+  uniform float uI;
+  varying float vB;
+  void main() {
+    float a = smoothstep(0.5, 0.05, length(gl_PointCoord - 0.5));
+    vec3 col = vec3(1.0, 0.8, 0.58) * a * vB * uI;
+    #ifdef TONE_MAPPING
+      col *= 0.5;
+    #endif
+    gl_FragColor = vec4(col, 1.0);
+    ${OUT}
+  }
+`;
+// Mist over the floor: slow rolling noise, thicker at the walls, warm under the lamp, swirling
+// round the fallen (up to six bodies), lit up by the lightning.
+const MIST_VERT = /* glsl */ `
+  varying vec3 vW;
+  void main() {
+    vec4 w = modelMatrix * vec4(position, 1.0);
+    vW = w.xyz;
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }
+`;
+const MIST_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uLayer;
+  uniform float uLamp;
+  uniform float uFlash;
+  uniform vec4 uBodies[6];
+  varying vec3 vW;
+  ${NOISE}
+  void main() {
+    vec2 p = vW.xz;
+    float dens = 0.0;
+    for (int i = 0; i < 6; i++) {
+      vec4 b = uBodies[i];
+      if (b.z <= 0.0) continue;
+      vec2 d = p - b.xy;
+      float k = b.z * (1.0 - smoothstep(0.0, 1.2, length(d)));
+      float ang = k * k * (1.5 + 0.6 * sin(uTime * 0.21 + float(i) * 1.3)); // (a gentle twist, not a whirlpool)
+      float cs = cos(ang);
+      float sn = sin(ang);
+      p = b.xy + vec2(cs * d.x - sn * d.y, sn * d.x + cs * d.y);
+      dens += k * 0.3;
+    }
+    vec2 q = p * 0.42 + vec2(uTime * 0.035, uTime * 0.02) * (1.0 + uLayer * 0.7) + uLayer * 7.3;
+    float m = fbm(q) * 0.75 + fbm(q * 2.2 - vec2(uTime * 0.05, uTime * 0.02)) * 0.45;
+    m = smoothstep(0.38, 0.85, m);
+    float wall = max(abs(vW.x) / 7.9, abs(vW.z) / 6.9);
+    dens += m * mix(0.3, 1.0, smoothstep(0.45, 0.98, wall));
+    float pool = (1.0 - smoothstep(1.0, 3.4, length(vW.xz))) * uLamp;
+    vec3 col = mix(vec3(0.03, 0.032, 0.045), vec3(0.3, 0.18, 0.1), pool) + vec3(0.4, 0.46, 0.7) * uFlash;
+    gl_FragColor = vec4(col, clamp(dens, 0.0, 1.0) * (0.42 - uLayer * 0.09));
+    ${OUT}
+  }
+`;
+// The night outside a barred window: dark clouds, rain streaking down, and the lightning.
+const SKY_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+const SKY_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uFlash;
+  varying vec2 vUv;
+  ${NOISE}
+  void main() {
+    vec2 uv = vUv;
+    float c = fbm(uv * vec2(2.2, 3.0) + vec2(uTime * 0.015, 0.0));
+    vec3 col = mix(vec3(0.006, 0.008, 0.016), vec3(0.035, 0.042, 0.07), smoothstep(0.3, 0.85, c));
+    float x = uv.x * 30.0 + uv.y * 4.0;
+    float id = floor(x);
+    float s = fract(uv.y * 1.6 + uTime * (2.4 + hash(vec2(id, 3.0))) + hash(vec2(id, 5.0)) * 9.0);
+    float line = 1.0 - smoothstep(0.0, 0.12, abs(fract(x) - 0.5));
+    float rain = step(0.45, hash(vec2(id, 7.0))) * line * smoothstep(0.0, 0.04, s) * (1.0 - smoothstep(0.04, 0.3, s));
+    col += vec3(0.35, 0.4, 0.5) * rain * 0.16;
+    col += vec3(0.75, 0.82, 1.0) * uFlash * (0.55 + 0.6 * c);
+    gl_FragColor = vec4(col, 1.0);
+    ${OUT}
+  }
+`;
+
 function crypt(K) {
   const { W, col, lowSpec } = K;
   const rand = K.rng(K.seed * 7 + 3);
@@ -295,15 +550,21 @@ function crypt(K) {
   // ---- materials ----
   const Mat = lowSpec ? THREE.MeshLambertMaterial : THREE.MeshStandardMaterial;
   const mat = (o, finish = {}) => new Mat(lowSpec ? o : { roughness: 0.85, metalness: 0, ...o, ...finish });
-  const tiled = (cv, tile) => {
+  const grit = K.rng(K.seed * 13 + 5); // (its own stream, so phones and computers lay the room out alike)
+  const tiled = (cv, tile, bump = 0) => {
     const m = mat({ map: toTexture(cv, tile) });
     m.userData.tile = tile;
+    // computers: the joints, cracks and grain catch the torchlight
+    if (bump && !lowSpec) {
+      m.bumpMap = heightTex(cv, grit);
+      m.bumpScale = bump;
+    }
     return m;
   };
-  const flag = tiled(K.TX.tiles(['#2c2826', '#252120', '#302b29', '#201d1c'], '#0b0908', { size: 256, n: 4, seed: 61, gap: 6 }), 2.4);
-  const stone = tiled(K.TX.bricks(['#2e2a29', '#272322', '#34302e', '#221f1e'], '#100d0c', { size: 256, rows: 6, cols: 3, seed: 62 }), 2.6);
-  const pillar = tiled(K.TX.speckle('#34302d', ['#2a2624', '#3b3633', '#262220'], { count: 500, seed: 64 }), 1.5);
-  const wood = tiled(K.TX.planks(['#2b1a11', '#24150e', '#311e14'], { seed: 63, n: 5 }), 1.2);
+  const flag = tiled(K.TX.tiles(['#2c2826', '#252120', '#302b29', '#201d1c'], '#0b0908', { size: 256, n: 4, seed: 61, gap: 6 }), 2.4, 1.3);
+  const stone = tiled(K.TX.bricks(['#2e2a29', '#272322', '#34302e', '#221f1e'], '#100d0c', { size: 256, rows: 6, cols: 3, seed: 62 }), 2.6, 1.8);
+  const pillar = tiled(K.TX.speckle('#34302d', ['#2a2624', '#3b3633', '#262220'], { count: 500, seed: 64 }), 1.5, 1.1);
+  const wood = tiled(K.TX.planks(['#2b1a11', '#24150e', '#311e14'], { seed: 63, n: 5 }), 1.2, 0.9);
   const iron = mat({ color: '#232124' }, { roughness: 0.45, metalness: 0.75 });
   const bone = mat({ color: '#b9ad94' }, { roughness: 0.7 });
   const wax = mat({ color: '#d8ccb0' }, { roughness: 0.6 });
@@ -334,8 +595,13 @@ function crypt(K) {
   K.cyl(0, 0, 0.3, 0.55, h - 0.1, pillar, { seg: 24 });
   K.cyl(0, 0, r, r - 0.04, 0.1, wood, { y: h - 0.1, seg: 48 });
   K.cyl(0, 0, r + 0.012, r + 0.012, 0.035, iron, { y: h - 0.07, seg: 48, collide: false });
-  const topMat = mat({ map: tex(tableTop(rand)) }, { roughness: 0.5 });
+  const topCv = tableTop(rand);
+  const topMat = mat({ map: tex(topCv) }, { roughness: 0.5 });
   topMat.userData.tile = (r - 0.015) * 2;
+  if (!lowSpec) {
+    topMat.bumpMap = heightTex(topCv, grit, 0.05); // the grain, the carved grooves, the knife scratches
+    topMat.bumpScale = 0.8;
+  }
   K.disc(0, 0, r - 0.015, topMat, h + 0.002);
   const glowMat = new THREE.MeshBasicMaterial({ map: tex(runeGlow(rand)), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   const glow = new THREE.Mesh(new THREE.CircleGeometry(r - 0.015, 48).rotateX(-Math.PI / 2), glowMat);
@@ -347,14 +613,16 @@ function crypt(K) {
   // ---- light: a lamp hanging over the table throws a pool of warm light; the rest is fire ----
   const lights = [];
   const flames = [];
-  const flameMat = new THREE.SpriteMaterial({ map: tex(flameTex()), blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  const flameMat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 } }, vertexShader: FLAME_VERT, fragmentShader: FLAME_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  const flameGeo = new THREE.PlaneGeometry(1, 1).translate(0, 0.38, 0); // (its wick 12% up from the bottom)
   const haloMat = new THREE.SpriteMaterial({ map: tex(glowTex()), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, opacity: 0.5 });
   const flame = (x, y, z, s = 1, halo = true, parent = K.root) => {
-    const f = new THREE.Sprite(flameMat);
-    f.center.set(0.5, 0.12);
+    const f = new THREE.Mesh(flameGeo, flameMat);
     f.position.set(x, y, z);
+    f.userData.dynamic = true; // (kept out of the merged scenery: it turns to face you)
+    f.renderOrder = 3;
     parent.add(f);
-    const entry = { s: f, w: 0.16 * s, h: 0.32 * s, p: rand() * 10 };
+    const entry = { s: f, w: 0.21 * s, h: 0.32 * s, p: rand() * 10 };
     flames.push(entry);
     if (halo) {
       const g = new THREE.Sprite(haloMat);
@@ -430,13 +698,86 @@ function crypt(K) {
   const LAMP = 34;
   const lampL = { l: lamp, base: LAMP, p: 3, soft: true };
   lights.push(lampL);
+  const setLamp = () => {
+    lampL.base = LAMP * (0.6 + (0.4 * chandles.filter((c) => c.lit).length) / chandles.length);
+  };
+
+  // the lamp's light, seen in the air: a hazy cone down to the table
+  const CONE_L = 3.7;
+  const coneMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uOp: { value: 0.09 }, uColor: { value: new THREE.Color('#ffb36b') }, uTime: { value: 0 }, uL: { value: CONE_L },
+      uApex: { value: new THREE.Vector3(0, 4.3, 0) }, uDir: { value: new THREE.Vector3(0, -1, 0) }, uShape: { value: new THREE.Vector3(CONE_L, 0.12, 1.45) },
+    },
+    vertexShader: CONE_VERT,
+    fragmentShader: CONE_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 1.45, CONE_L, 40, 1, true).translate(0, -CONE_L / 2, 0), coneMat);
+  cone.userData.dynamic = true;
+  cone.renderOrder = 2;
+  cone.frustumCulled = false;
+  K.root.add(cone);
+  // dust turning slowly in it
+  const DN = lowSpec ? 60 : 170;
+  const dPos = new Float32Array(DN * 3);
+  const dPh = new Float32Array(DN);
+  for (let i = 0; i < DN; i++) {
+    const a = rand() * TAU;
+    const rr = Math.sqrt(rand()) * 1.7;
+    dPos.set([Math.cos(a) * rr, 0.9 + rand() * 3.3, Math.sin(a) * rr], i * 3);
+    dPh[i] = rand() * 100;
+  }
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
+  dustGeo.setAttribute('aPh', new THREE.BufferAttribute(dPh, 1));
+  const dustMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uLamp: { value: new THREE.Vector3(0, 4.3, 0) }, uAxis: { value: new THREE.Vector3(0, -1, 0) }, uScale: { value: 400 }, uI: { value: 1 } },
+    vertexShader: DUST_VERT,
+    fragmentShader: DUST_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const dust = new THREE.Points(dustGeo, dustMat);
+  dust.frustumCulled = false;
+  K.root.add(dust);
+
+  // a pale light kept for the winner of a round (off until then), with its own beam
+  const halo = new THREE.SpotLight('#d6dcff', 0, 9, 0.24, 0.5, 2);
+  halo.position.set(0, 4.6, 0);
+  K.root.add(halo);
+  K.root.add(halo.target);
+  const haloMat2 = coneMat.clone();
+  haloMat2.uniforms.uColor.value = new THREE.Color('#c9d4ff');
+  haloMat2.uniforms.uL.value = 1;
+  haloMat2.uniforms.uOp.value = 0;
+  haloMat2.uniforms.uShape.value.set(1, 0.06, 0.6);
+  const haloCone = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.6, 1, 32, 1, true).translate(0, -0.5, 0), haloMat2);
+  haloCone.userData.dynamic = true;
+  haloCone.renderOrder = 2;
+  haloCone.visible = false;
+  K.root.add(haloCone);
+  const haloWant = { on: 0, k: 0, at: new THREE.Vector3() };
 
   // swinging: a pendulum (angles about x and z, and how fast they change)
   const pend = { ax: 0, az: 0, vx: 0, vz: 0 };
   const W2 = 9.8 / (PIVOT - CH); // (its natural frequency, squared)
   let gutter = 0; // seconds left of the torches guttering (a ghost's doing)
   let gutterDur = 1;
+  let bolt = -1; // seconds since a lightning strike (-1: none)
+  let boltPow = 1;
+  const mistBodies = Array.from({ length: 6 }, () => new THREE.Vector4());
+  const bats = [];
+  const rats = [];
+  const cagePend = { ax: 0, az: 0, vx: 0, vz: 0 };
+  let cageMid = null;
   const _wp = new THREE.Vector3();
+  const _dir = new THREE.Vector3();
+  const _down = new THREE.Vector3(0, -1, 0);
   // What the table can do to the room.
   W.crypt = {
     // Push the chandelier so its bottom swings towards (dx, dz), by `power` (1: a gunshot).
@@ -452,7 +793,7 @@ function crypt(K) {
       const c = lit[Math.floor(Math.random() * lit.length)];
       c.lit = false;
       c.f.s.visible = false;
-      lampL.base = LAMP * (0.6 + 0.4 * (lit.length - 1) / chandles.length);
+      setLamp();
       return c.f.s.getWorldPosition(_wp).clone();
     },
     lit: () => chandles.filter((c) => c.lit).length,
@@ -462,7 +803,79 @@ function crypt(K) {
         c.lit = true;
         c.f.s.visible = true;
       }
-      lampL.base = LAMP;
+      setLamp();
+    },
+    // every candle out (the start of a round: they're lit again one by one)
+    douse() {
+      for (const c of chandles) {
+        c.lit = false;
+        c.f.s.visible = false;
+      }
+      setLamp();
+    },
+    // light the next candle; returns where it is (or null when they're all lit)
+    lightOne() {
+      const c = chandles.find((x) => !x.lit);
+      if (!c) return null;
+      c.lit = true;
+      c.f.s.visible = true;
+      setLamp();
+      return c.f.s.getWorldPosition(_wp).clone();
+    },
+    // a flash of lightning through the windows (power ~1)
+    lightning(power = 1) {
+      bolt = 0;
+      boltPow = power;
+    },
+    // where the bodies lie, for the mist to swirl round: [{ x, z, k }] (k 0..1)
+    bodies(list) {
+      for (let i = 0; i < 6; i++) {
+        const b = list[i];
+        mistBodies[i].set(b ? b.x : 0, b ? b.z : 0, b ? b.k : 0, 0);
+      }
+    },
+    // a gunshot startles the bats out of the vault: returns how many took off
+    bats(n = 4) {
+      let flew = 0;
+      for (const b of bats) {
+        if (flew >= n || b.curve) continue;
+        const sx = rand() < 0.5 ? -1 : 1;
+        const pts = [new THREE.Vector3(sx * (3 + rand() * 3), 5.8, (rand() - 0.5) * 9)];
+        const hops = 2 + Math.floor(rand() * 2);
+        for (let i = 0; i < hops; i++) pts.push(new THREE.Vector3((rand() - 0.5) * 10, 2.5 + rand() * 1.8, (rand() - 0.5) * 8.5));
+        pts.push(new THREE.Vector3(-sx * (2 + rand() * 4), 6.2, (rand() - 0.5) * 9));
+        b.curve = new THREE.CatmullRomCurve3(pts);
+        b.t = -rand() * 0.5;
+        b.dur = 3.2 + rand() * 1.6;
+        flew += 1;
+      }
+      return flew;
+    },
+    // a gunshot sends the rats running for the cracks in the walls: returns how many ran
+    rats() {
+      let n = 0;
+      for (const rt of rats) {
+        if (rt.mode === 'gone') continue;
+        const out = Math.atan2(rt.g.position.x, rt.g.position.z);
+        rt.heading = out + (rand() - 0.5) * 1.6;
+        rt.mode = 'run';
+        rt.t = 0.7 + rand() * 0.5;
+        n += 1;
+      }
+      return n;
+    },
+    // knock the cage: it swings and its chain rattles; returns the cage's middle
+    rattle(dx, dz, power = 1) {
+      const l = Math.hypot(dx, dz) || 1;
+      cagePend.vz += (dx / l) * 0.22 * power;
+      cagePend.vx -= (dz / l) * 0.22 * power;
+      return this.cagePoint();
+    },
+    cagePoint: () => cageMid.getWorldPosition(new THREE.Vector3()),
+    // a pale light falls on the winner (null: it fades)
+    spot(p) {
+      haloWant.on = p ? 1 : 0;
+      if (p) haloWant.at.copy(p);
     },
     // a cold gust: every flame gutters for a moment
     flicker(sec = 1.8) {
@@ -484,6 +897,34 @@ function crypt(K) {
     return [x + nx * 0.3, y + 0.3, z + nz * 0.3];
   };
   const torches = [torch(-3.4, -6.85, '+z'), torch(3.4, -6.85, '+z'), torch(-7.85, 0, '+x'), torch(7.85, 0, '-x'), torch(0, 6.85, '-z')];
+
+  // two barred windows high in the back wall, onto a stormy night
+  const skyMat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uFlash: { value: 0 } }, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG });
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  for (const x of [-3.4, 3.4]) {
+    const z = -6.84;
+    const ww = 0.8;
+    const wh = 1.1;
+    const y0 = 3.35;
+    const sky = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), skyMat);
+    sky.position.set(x, y0 + wh / 2, z + 0.004);
+    sky.userData.dynamic = true;
+    K.root.add(sky);
+    K.box(x, z + 0.07, ww + 0.36, 0.12, 0.2, darkStone, { y: y0 - 0.12, collide: false, cast: false });
+    K.box(x, z + 0.07, ww + 0.36, 0.16, 0.2, darkStone, { y: y0 + wh, collide: false, cast: false });
+    for (const sx of [-1, 1]) K.box(x + sx * (ww / 2 + 0.09), z + 0.07, 0.18, wh, 0.2, darkStone, { y: y0, collide: false, cast: false });
+    for (let i = 0; i < 4; i++) {
+      const bx = x - ww / 2 + ((i + 0.5) * ww) / 4;
+      rod(V(bx, y0, z + 0.09), V(bx, y0 + wh, z + 0.09), 0.014, iron);
+    }
+    rod(V(x - ww / 2, y0 + wh * 0.58, z + 0.09), V(x + ww / 2, y0 + wh * 0.58, z + 0.09), 0.012, iron);
+  }
+  // the lightning lights the room from the windows: cold, sudden, from high at the back
+  const boltLight = new THREE.DirectionalLight('#a9b8ff', 0);
+  boltLight.position.set(1.2, 7.5, -11);
+  boltLight.target.position.set(0, 0, 1.5);
+  K.root.add(boltLight);
+  K.root.add(boltLight.target);
 
   // ---- banners ----
   const banMat = mat({ map: tex(banner()), alphaTest: 0.5, side: THREE.DoubleSide }, { roughness: 0.95 });
@@ -609,18 +1050,67 @@ function crypt(K) {
   light(bx, 1.6, bz - 0.3, '#ff5a1e', 5, 7);
   torches.push([bx, 1.2, bz]);
 
-  // a cage hanging in a corner, with someone who never got out
+  // a cage hanging in a corner on a long chain, with someone who never got out (a stray bullet
+  // can set it swinging)
   const cx = 6.5;
   const cz = -4.7;
   const cy = 2.3;
-  K.cyl(cx, cz, 0.42, 0.42, 0.05, iron, { y: cy, seg: 12, collide: false, cast: false });
-  K.cyl(cx, cz, 0.42, 0.42, 0.05, iron, { y: cy + 1.1, seg: 12, collide: false, cast: false });
+  const CAGE_TOP = 8;
+  const cage = new THREE.Group();
+  cage.position.set(cx, CAGE_TOP, cz);
+  K.root.add(cage);
+  const discGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.05, 12);
+  for (const y of [cy, cy + 1.1]) {
+    const m = new THREE.Mesh(discGeo, iron);
+    m.position.y = y + 0.025 - CAGE_TOP;
+    cage.add(m);
+  }
+  const barGeo = new THREE.CylinderGeometry(0.012, 0.012, 1.1, 5);
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * TAU;
-    K.cyl(cx + Math.cos(a) * 0.4, cz + Math.sin(a) * 0.4, 0.012, 0.012, 1.1, iron, { y: cy, seg: 5, collide: false, cast: false });
+    const m = new THREE.Mesh(barGeo, iron);
+    m.position.set(Math.cos(a) * 0.4, cy + 0.55 - CAGE_TOP, Math.sin(a) * 0.4);
+    cage.add(m);
   }
-  rod(new THREE.Vector3(cx, cy + 1.15, cz), new THREE.Vector3(cx, 8, cz), 0.015, iron);
-  skull(cx, cy + 0.05, cz, -2.2, 1);
+  rod(new THREE.Vector3(0, cy + 1.15 - CAGE_TOP, 0), new THREE.Vector3(0, 0, 0), 0.015, iron, cage);
+  const prisoner = new THREE.Group();
+  prisoner.position.y = cy + 0.05 - CAGE_TOP;
+  prisoner.rotation.y = -2.2;
+  cage.add(prisoner);
+  const cran = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), bone);
+  cran.scale.set(1, 0.92, 1.12);
+  cran.position.y = 0.1;
+  const cjaw = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, 0.1), bone);
+  cjaw.position.set(0, 0.025, 0.06);
+  prisoner.add(cran, cjaw);
+  for (const sx of [-1, 1]) {
+    const e = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), dark);
+    e.position.set(sx * 0.04, 0.1, 0.1);
+    prisoner.add(e);
+  }
+  for (const m of [...cage.children, ...prisoner.children]) m.castShadow = !lowSpec;
+  cageMid = new THREE.Object3D();
+  cageMid.position.y = cy + 0.55 - CAGE_TOP;
+  cage.add(cageMid);
+  const W2c = 9.8 / (CAGE_TOP - cy - 0.55);
+
+  // ---- soft contact shadows on the floor, where things stand on it ----
+  const aoMat = new THREE.MeshBasicMaterial({ map: aoTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const blob = (x, z, sx, sz = sx, rot = 0) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(sx * 2, sz * 2).rotateX(-Math.PI / 2), aoMat);
+    m.position.set(x, 0.008, z);
+    m.rotation.y = rot;
+    K.add(m, { pick: false, cast: false });
+  };
+  blob(0, 0, 1.75);
+  blob(0, 0, 1.1);
+  for (const [x, z] of pillars) blob(x, z, 0.8);
+  blob(-6.3, -6.3, 0.62, 0.42, 0.35);
+  blob(6.4, -6.25, 0.62, 0.42, -0.35);
+  blob(-6.4, 4.2 - 1.0, 0.52, 1.25, 0.1);
+  blob(3.6, 5.7, 1.5, 0.82);
+  blob(bx, bz, 0.5);
+  for (const [x, z] of [[-6.6, -4.9], [6.7, 4.0], [-0.9, -5.9], [-6.7, 6.2]]) blob(x, z, 0.55);
 
   // old blood on the floor
   const poolMat = mat({ map: tex(bloodPool(rand)), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }, { roughness: 0.18 });
@@ -660,6 +1150,97 @@ function crypt(K) {
   embers.frustumCulled = false;
   K.root.add(embers);
 
+  // mist rolling over the floor, in layers (one on phones)
+  const mistMats = [];
+  for (let i = 0; i < (lowSpec ? 1 : 3); i++) {
+    const m = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uLayer: { value: i }, uLamp: { value: 1 }, uFlash: { value: 0 }, uBodies: { value: mistBodies } },
+      vertexShader: MIST_VERT,
+      fragmentShader: MIST_FRAG,
+      transparent: true,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(16, 14).rotateX(-Math.PI / 2), m);
+    mesh.position.y = 0.05 + i * 0.13;
+    mesh.userData.dynamic = true;
+    mesh.renderOrder = 1;
+    K.root.add(mesh);
+    mistMats.push(m);
+  }
+
+  // bats roosting up in the dark of the vault
+  const batMat = mat({ color: '#0d0a0b' }, { roughness: 1 });
+  const wingGeo = new THREE.ShapeGeometry(new THREE.Shape([
+    new THREE.Vector2(0, 0.02), new THREE.Vector2(0.07, 0.06), new THREE.Vector2(0.16, 0.05), new THREE.Vector2(0.22, 0),
+    new THREE.Vector2(0.17, -0.01), new THREE.Vector2(0.13, -0.035), new THREE.Vector2(0.09, -0.012), new THREE.Vector2(0.05, -0.035), new THREE.Vector2(0, -0.02),
+  ])).rotateX(Math.PI / 2);
+  const batBody = new THREE.SphereGeometry(1, 8, 6);
+  for (let i = 0; i < (lowSpec ? 4 : 7); i++) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(batBody, batMat);
+    body.scale.set(0.035, 0.03, 0.06);
+    const head = new THREE.Mesh(batBody, batMat);
+    head.scale.setScalar(0.024);
+    head.position.z = 0.062;
+    g.add(body, head);
+    const wings = [];
+    for (const sx of [-1, 1]) {
+      const w = new THREE.Mesh(wingGeo, batMat);
+      w.material.side = THREE.DoubleSide;
+      w.scale.x = sx;
+      w.position.x = sx * 0.02;
+      g.add(w);
+      wings.push(w);
+    }
+    g.visible = false;
+    K.root.add(g);
+    bats.push({ g, wings, curve: null, t: 0, dur: 1, ph: rand() * 10 });
+  }
+
+  // rats creeping along the walls
+  const ratMat = mat({ color: '#2b2421' }, { roughness: 0.9 });
+  const ratSpots = [[-6.2, -1.3], [5.9, 1.4], [-2.4, 6.2], [2.6, -6.25], [6.1, -2.4], [-5.5, 5.7], [1.8, 6.25], [-7.1, 2.0]];
+  const ratEye = new THREE.MeshBasicMaterial({ color: '#ff5030' });
+  for (let i = 0; i < (lowSpec ? 2 : 3); i++) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(batBody, ratMat);
+    body.scale.set(0.045, 0.04, 0.09);
+    body.position.y = 0.04;
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.08, 8).rotateX(Math.PI / 2), ratMat);
+    head.position.set(0, 0.045, 0.11);
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.007, 0.18, 5).rotateX(Math.PI / 2 - 0.15), ratMat);
+    tail.position.set(0, 0.02, -0.17);
+    g.add(body, head, tail);
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(batBody, ratMat);
+      ear.scale.set(0.014, 0.016, 0.006);
+      ear.position.set(sx * 0.022, 0.075, 0.085);
+      const eye = new THREE.Mesh(batBody, ratEye);
+      eye.scale.setScalar(0.005);
+      eye.position.set(sx * 0.016, 0.058, 0.118);
+      g.add(ear, eye);
+    }
+    const [x, z] = ratSpots[i * 2];
+    g.position.set(x, 0, z);
+    g.rotation.y = rand() * TAU;
+    K.root.add(g);
+    rats.push({ g, mode: 'idle', t: 1 + rand() * 4, heading: g.rotation.y, speed: 0, spot: i * 2 });
+  }
+  // a rat runs along (or away from) the wall, keeping inside the room
+  const ratStep = (rt, dist) => {
+    const p = rt.g.position;
+    let nx = p.x + Math.sin(rt.heading) * dist;
+    let nz = p.z + Math.cos(rt.heading) * dist;
+    if (Math.abs(nx) > 7.55 || Math.abs(nz) > 6.55 || Math.hypot(nx, nz) < TABLE.r + 0.9) {
+      rt.heading += Math.PI * (0.5 + rand() * 0.5);
+      nx = p.x;
+      nz = p.z;
+    }
+    p.x = nx;
+    p.z = nz;
+    rt.g.rotation.y = rt.heading;
+  };
+
   // ---- every frame: flames flicker, lights breathe with them, embers rise, runes pulse ----
   const flick = (t, p) => 0.8 + 0.1 * Math.sin(t * 9.3 + p) + 0.06 * Math.sin(t * 23.1 + p * 2.3) + 0.05 * Math.sin(t * 3.7 + p * 0.7);
   W.tick = (dt, t) => {
@@ -676,9 +1257,10 @@ function crypt(K) {
       const s = Math.sin(Math.PI * (1 - gutter / gutterDur));
       g = 1 - s * (0.5 + 0.35 * Math.sin(t * 37) * Math.sin(t * 13.3));
     }
+    flameMat.uniforms.uTime.value = t;
     for (const f of flames) {
-      const k = flick(t, f.p) * g;
-      f.s.scale.set(f.w * (0.85 + 0.15 * k), f.h * k, 1);
+      const k = (0.78 + 0.22 * flick(t, f.p)) * g;
+      f.s.scale.set(f.w * (0.9 + 0.1 * k), f.h * k, 1);
     }
     for (const L of lights) L.l.intensity = L.base * (L.soft ? (0.45 + 0.55 * g) * (0.94 + 0.06 * flick(t * 0.6, L.p)) : g * flick(t, L.p));
     glowMat.opacity = 0.42 + 0.16 * Math.sin(t * 1.3);
@@ -691,7 +1273,134 @@ function crypt(K) {
       pos[i * 3 + 2] += vel[i * 3 + 2] * dt;
     }
     emberGeo.attributes.position.needsUpdate = true;
+
+    // the lamp's cone and the dust in it follow the swinging lamp, and dim with it
+    const lk = lamp.intensity / LAMP;
+    lamp.getWorldPosition(_wp);
+    _dir.subVectors(lamp.target.position, _wp).normalize();
+    cone.position.copy(_wp);
+    cone.quaternion.setFromUnitVectors(_down, _dir);
+    coneMat.uniforms.uOp.value = 0.034 * Math.min(lk, 1.2); // kept faint: from a seat the cone covers half the view
+    coneMat.uniforms.uTime.value = t;
+    coneMat.uniforms.uApex.value.copy(_wp);
+    coneMat.uniforms.uDir.value.copy(_dir);
+    const du = dustMat.uniforms;
+    du.uTime.value = t;
+    du.uLamp.value.copy(_wp);
+    du.uAxis.value.copy(_dir);
+    du.uI.value = 0.35 + 0.65 * lk;
+    du.uScale.value = innerHeight * Math.min(devicePixelRatio || 1, 1.5) * 0.5;
+
+    // lightning: two quick flashes, the second brighter, then a fading glow
+    let fl = 0;
+    if (bolt >= 0) {
+      bolt += dt;
+      fl = (bolt < 0.07 ? 1 : bolt < 0.16 ? 0.12 : bolt < 0.26 ? 1.3 : 1.3 * Math.exp(-(bolt - 0.26) * 6)) * boltPow;
+      if (bolt > 1.6) bolt = -1;
+    }
+    skyMat.uniforms.uTime.value = t;
+    skyMat.uniforms.uFlash.value = fl;
+    boltLight.intensity = fl * 4.5;
+    for (const m of mistMats) {
+      m.uniforms.uTime.value = t;
+      m.uniforms.uLamp.value = lk;
+      m.uniforms.uFlash.value = fl * 0.3;
+    }
+
+    // the cage on its chain
+    cagePend.vx += (-W2c * cagePend.ax - 0.25 * cagePend.vx) * dt;
+    cagePend.vz += (-W2c * cagePend.az - 0.25 * cagePend.vz) * dt;
+    cagePend.ax = Math.max(-0.22, Math.min(0.22, cagePend.ax + cagePend.vx * dt));
+    cagePend.az = Math.max(-0.22, Math.min(0.22, cagePend.az + cagePend.vz * dt));
+    cage.rotation.set(cagePend.ax, Math.sin(t * 0.21) * 0.05, cagePend.az);
+
+    // bats on the wing
+    for (const b of bats) {
+      if (!b.curve) continue;
+      b.t += dt;
+      if (b.t < 0) continue;
+      const k = b.t / b.dur;
+      if (k >= 1) {
+        b.curve = null;
+        b.g.visible = false;
+        continue;
+      }
+      b.g.visible = true;
+      b.curve.getPointAt(k, b.g.position);
+      b.curve.getTangentAt(k, _dir);
+      _wp.copy(b.g.position).add(_dir);
+      b.g.lookAt(_wp);
+      const a = Math.sin(b.t * 26 + b.ph) * 0.85;
+      b.wings[0].rotation.z = -a;
+      b.wings[1].rotation.z = a;
+    }
+
+    // rats: sniff about, scurry a little way now and then, bolt for a crack when startled
+    for (const rt of rats) {
+      rt.t -= dt;
+      if (rt.mode === 'gone') {
+        if (rt.t <= 0) {
+          rt.spot = (rt.spot + 3 + Math.floor(rand() * 3)) % ratSpots.length;
+          const [x, z] = ratSpots[rt.spot];
+          rt.g.position.set(x, 0, z);
+          rt.heading = rand() * TAU;
+          rt.g.rotation.y = rt.heading;
+          rt.g.visible = true;
+          rt.mode = 'idle';
+          rt.t = 2 + rand() * 4;
+        }
+      } else if (rt.mode === 'run') {
+        ratStep(rt, dt * 2.6);
+        rt.g.position.y = Math.abs(Math.sin(t * 30)) * 0.012;
+        if (rt.t <= 0) {
+          rt.mode = 'gone';
+          rt.g.visible = false;
+          rt.t = 22 + rand() * 30;
+        }
+      } else if (rt.mode === 'scurry') {
+        ratStep(rt, dt * 0.9);
+        if (rt.t <= 0) {
+          rt.mode = 'idle';
+          rt.t = 2 + rand() * 5;
+        }
+      } else {
+        // idle: a little sniffing turn of the head and body
+        rt.g.rotation.y = rt.heading + Math.sin(t * 2.3 + rt.spot) * 0.25;
+        rt.g.position.y = 0;
+        if (rt.t <= 0) {
+          rt.mode = 'scurry';
+          rt.heading += (rand() - 0.5) * 2.5;
+          rt.t = 0.3 + rand() * 0.6;
+        }
+      }
+    }
+
+    // the winner's light: fades in over them, and away again
+    haloWant.k += (haloWant.on - haloWant.k) * (1 - Math.exp(-dt * (haloWant.on ? 1.4 : 3)));
+    if (haloWant.k > 0.005) {
+      const at = haloWant.at;
+      halo.position.set(at.x * 0.55, 4.6, at.z * 0.55);
+      halo.target.position.copy(at);
+      halo.intensity = 70 * haloWant.k;
+      lamp.intensity *= 1 - 0.55 * haloWant.k; // (the rest of the table dims)
+      haloCone.visible = true;
+      haloCone.position.copy(halo.position);
+      _dir.subVectors(at, halo.position);
+      const len = _dir.length();
+      haloCone.scale.set(1, len, 1);
+      haloCone.quaternion.setFromUnitVectors(_down, _dir.normalize());
+      haloMat2.uniforms.uOp.value = 0.2 * haloWant.k;
+      haloMat2.uniforms.uTime.value = t;
+      haloMat2.uniforms.uApex.value.copy(halo.position);
+      haloMat2.uniforms.uDir.value.copy(_dir);
+      haloMat2.uniforms.uShape.value.x = len;
+    } else if (haloCone.visible) {
+      haloCone.visible = false;
+      halo.intensity = 0;
+    }
   };
+  // where the air shimmers with heat: just over the torch flames and the brazier
+  W.heat = torches.map(([x, y, z]) => new THREE.Vector3(x, y - 0.06, z));
 
   // walk-around spots for the lobby (the game itself seats everyone at the table)
   const ringSpots = (n, rad, off) => Array.from({ length: n }, (_, i) => {

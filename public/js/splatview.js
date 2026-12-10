@@ -3,8 +3,8 @@
 // only shows them and sends choices. (Messages still say "splat", "paint" and "dud": a live round is
 // a "paint" pod and a blank a "dud", from when this mode was Color Splat.)
 import * as THREE from 'three';
-import { Character, CHARACTERS, DIE_LAND, ghostGeometry } from './characters.js';
-import { TABLE } from './splatmap.js';
+import { Character, CHARACTERS, DIE_LAND, EMOTES, ghostGeometry } from './characters.js';
+import { TABLE, aoTexture } from './splatmap.js';
 
 export const ITEM_INFO = {
   lens: { icon: '👁️', name: "Seer's Eye", desc: 'See whether the next round is live or a blank. Only you see it.' },
@@ -315,6 +315,77 @@ const STAIN_MAT = new THREE.MeshStandardMaterial({ color: BLOOD, roughness: 0.2,
 const POOL_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 const POOL_MAT = new THREE.MeshStandardMaterial({ map: POOL_TEX, transparent: true, depthWrite: false, roughness: 0.15, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
 const BEAM_GEO = new THREE.CylinderGeometry(0.005, 0.005, 1, 6).translate(0, 0.5, 0).rotateX(Math.PI / 2);
+// ---- the scars a round leaves: bullet holes in the stone, blood on the walls, spent shells ----
+const HOLE_MAX = 48;
+const HOLE_TEX = spriteTex((g, w) => {
+  const c = w / 2;
+  const grd = g.createRadialGradient(c, c, 0, c, c, c);
+  grd.addColorStop(0, 'rgba(0,0,0,1)');
+  grd.addColorStop(0.1, 'rgba(6,4,3,1)');
+  grd.addColorStop(0.15, 'rgba(120,108,96,0.55)'); // stone knocked pale round the hole
+  grd.addColorStop(0.24, 'rgba(36,26,20,0.7)'); // then the scorch
+  grd.addColorStop(0.6, 'rgba(18,12,8,0.28)');
+  grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, w, w);
+  g.strokeStyle = 'rgba(0,0,0,0.75)';
+  g.lineCap = 'round';
+  for (let i = 0; i < 7; i++) {
+    let a = (i / 7) * TAU + Math.random() * 0.6;
+    let x = c + Math.cos(a) * c * 0.1;
+    let y = c + Math.sin(a) * c * 0.1;
+    g.lineWidth = 2.2;
+    g.beginPath();
+    g.moveTo(x, y);
+    const len = c * (0.3 + Math.random() * 0.45);
+    for (let k = 0; k < 4; k++) {
+      a += (Math.random() - 0.5) * 0.7;
+      x += (Math.cos(a) * len) / 4;
+      y += (Math.sin(a) * len) / 4;
+      g.lineTo(x, y);
+      g.lineWidth *= 0.7;
+    }
+    g.stroke();
+  }
+}, 128);
+const DECAL_GEO = new THREE.PlaneGeometry(1, 1);
+const HOLE_MAT = new THREE.MeshStandardMaterial({ map: HOLE_TEX, transparent: true, depthWrite: false, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+const SPLASH_MAT = new THREE.MeshStandardMaterial({ map: POOL_TEX, transparent: true, depthWrite: false, roughness: 0.12, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+const SHELL_MAX = 60;
+const SHELL_SCALE = 1.9;
+const SHELL_R = 0.011 * SHELL_SCALE;
+const SHELL_COL = { live: new THREE.Color('#c09848'), blank: new THREE.Color('#8d8a84') };
+const BAT_GAP = 20000; // ms: the bats need a while to settle again
+// the scratched steel of the revolver: fine scratches for the light to catch (roughness and bumps)
+function scratchTex() {
+  const el = document.createElement('canvas');
+  el.width = el.height = 256;
+  const g = el.getContext('2d');
+  g.fillStyle = '#6e6e6e';
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1400; i++) {
+    const v = 90 + Math.floor(Math.random() * 90);
+    g.fillStyle = `rgb(${v},${v},${v})`;
+    g.fillRect(Math.random() * 256, Math.random() * 256, 1, 1);
+  }
+  g.lineCap = 'round';
+  for (let i = 0; i < 160; i++) {
+    const v = Math.random() < 0.5 ? 30 + Math.floor(Math.random() * 40) : 170 + Math.floor(Math.random() * 70);
+    g.strokeStyle = `rgba(${v},${v},${v},${0.3 + Math.random() * 0.5})`;
+    g.lineWidth = Math.random() < 0.85 ? 0.6 : 1.4;
+    const x = Math.random() * 256;
+    const y = Math.random() * 256;
+    const a = (Math.random() < 0.7 ? 0 : Math.PI / 2) + (Math.random() - 0.5) * 0.5;
+    const l = 8 + Math.random() * 60;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+    g.stroke();
+  }
+  const t = new THREE.CanvasTexture(el);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
 
 // Ghosts: the slain drift round the table as pale, glowing outlines, fading out below the waist.
 const GHOST_AT = DIE_LAND + 1.3; // seconds after the shot (with the soul rising out of the body)
@@ -345,6 +416,9 @@ void main() {
   gl_FragColor = vec4(uColor * (0.7 + 0.8 * rim), a);
 }`;
 const clamp01 = (k) => Math.max(0, Math.min(1, k));
+const EMOTE_ICON = { taunt: '😈', pray: '🙏', laugh: '😂', shrug: '🤷' };
+const EMOTE_KEY = { Digit7: 'taunt', Digit8: 'pray', Digit9: 'laugh', Digit0: 'shrug' };
+const INTRO = 3.4; // seconds the camera takes to sweep in at the start of a round
 const lerp = (a, b, k) => a + (b - a) * k;
 // Final-shot replay timeline (seconds of real time from its start).
 const RP_FIRE = 0.75;
@@ -488,8 +562,9 @@ function makeShackles() {
 
 // ---------------------------------------------------------------- view
 export class SplatView {
-  constructor({ scene, camera, sfx, fx, ui, send, world }) {
+  constructor({ scene, camera, sfx, fx, ui, send, world, post }) {
     this.scene = scene;
+    this.post = post || null; // the glow, grain and focus over the picture (computers)
     this.world = world || (() => null); // the current map (it holds the light the muzzle flash uses)
     this.camera = camera;
     this.sfx = sfx;
@@ -519,6 +594,7 @@ export class SplatView {
     makeRound(false); // (builds the cartridge materials now, so they get the shine below)
     // Metal needs something to reflect, and the crypt is nearly black: give the gun and the
     // brass their own soft reflections (computers), or make them less metallic (phones).
+    const shellMat = mat('shell', { color: '#ffffff', roughness: 0.32, metalness: 0.85 });
     for (const m of Object.values(mats)) {
       if (m.metalness < 0.5) continue;
       if (scene.environment) {
@@ -526,6 +602,21 @@ export class SplatView {
         m.envMapIntensity = 0.55;
       } else m.metalness = 0.35;
       m.needsUpdate = true;
+    }
+    if (scene.environment) {
+      // computers: worn, scratched steel; and fresh blood that shines wet
+      const st = mats.steel;
+      const sc = scratchTex();
+      st.roughnessMap = sc;
+      st.bumpMap = sc;
+      st.bumpScale = 0.35;
+      st.roughness = 0.55;
+      for (const m of [STAIN_MAT, POOL_MAT, SPLASH_MAT]) {
+        m.envMap = scene.environment;
+        m.envMapIntensity = 0.7;
+        m.roughness = 0.1;
+        m.needsUpdate = true;
+      }
     }
     this.blWant = { pos: new THREE.Vector3(0, REST_Y, 0), quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2, 'YXZ')), wobble: 0 };
     this.gunPos = this.blWant.pos.clone(); // where the gun is (before the hand shake and recoil)
@@ -547,6 +638,29 @@ export class SplatView {
       this.group.add(m);
     }
     this.stainN = 0;
+    // bullet holes, blood on the walls and spent shells: they stay until the round ends
+    this.holeMesh = new THREE.InstancedMesh(DECAL_GEO, HOLE_MAT, HOLE_MAX);
+    this.splashMesh = new THREE.InstancedMesh(DECAL_GEO, SPLASH_MAT, 24);
+    this.shellMesh = new THREE.InstancedMesh(ROUND_GEO.casing, shellMat, SHELL_MAX);
+    this.shellMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(SHELL_MAX * 3), 3);
+    this.shellMesh.castShadow = true;
+    for (const m of [this.holeMesh, this.splashMesh, this.shellMesh]) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.frustumCulled = false;
+      m.count = 0;
+      this.group.add(m);
+    }
+    this.splashMesh.renderOrder = 1;
+    this.holeMesh.renderOrder = 2; // the hole shows through the blood sprayed round it
+    this.holeN = 0;
+    this.splashN = 0;
+    this.shellN = 0;
+    this.shells = []; // shells in the air
+    this.spent = []; // rounds fired since the last reload ('live' / 'blank'): their shells come out next reload
+    this.batsAt = 0;
+    this.stormT = 8 + Math.random() * 12; // seconds to the next lightning
+    this.intro = null; // { t }: the start of a round: the candles lit one by one, the camera sweeping in
+    this.look = { yaw: 0, pitch: 0, idle: 9, cy: 0, cp: 0, sy: 0, sp: 0, sent: 0 }; // looking round from your seat
     this.pools = [];
     this.bleeders = []; // the wounded keep bleeding for a while
     this.deathCam = null; // you were just slain: the camera rises over your body
@@ -567,6 +681,8 @@ export class SplatView {
     this.group.add(this.label);
     this.raycaster = new THREE.Raycaster();
     this._dummy = new THREE.Object3D();
+    this.aoMat = new THREE.MeshBasicMaterial({ map: aoTexture(), transparent: true, depthWrite: false, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    this.aoGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     this.buildHud();
     window.addEventListener('keydown', (e) => this.onKey(e));
   }
@@ -579,6 +695,9 @@ export class SplatView {
     this.scene.add(this.group);
     $('splatHud').classList.remove('hidden');
     document.body.classList.add('at-table');
+    // the room's own sounds come from where they are: the torches, the lamp's chain
+    const W = this.world();
+    if (W?.heat) this.sfx.places = { torches: W.heat, chain: { x: 0, y: 6.5, z: 0 } };
   }
 
   deactivate() {
@@ -599,7 +718,13 @@ export class SplatView {
     this.endMoments();
     this.sfx.heart?.(0);
     this.sfx.ambience?.(false);
+    this.sfx.places = null;
     this.ambOn = false;
+    if (this.intro) this.world()?.crypt?.relight();
+    this.intro = null;
+    this.world()?.crypt?.spot(null);
+    this.world()?.crypt?.bodies([]);
+    this.look.yaw = this.look.pitch = this.look.cy = this.look.cp = 0;
     this.recoil = 0;
     const flash = this.world()?.flash;
     if (flash) flash.intensity = 0;
@@ -659,7 +784,19 @@ export class SplatView {
       this.showDead(false);
       this.endMoments();
       this.targeting = null;
-      this.world()?.crypt?.relight();
+      this.spent = [];
+      const crypt = this.world()?.crypt;
+      crypt?.spot(null);
+      // the very start of a round (not joining one half-played): the crypt goes dark, the camera
+      // sweeps down out of the vault and the candles are lit one by one
+      if (room.phase === 'play' && !s.turn && !s.out.length && crypt) {
+        crypt.douse();
+        this.intro = { t: 0, next: 0.55 };
+        this.sfx.whoosh?.();
+      } else {
+        this.intro = null;
+        crypt?.relight();
+      }
     }
     this.snuffWant = s.out.length;
     if (this.replay && room.phase !== 'play') this.finishReplay(); // the results are in: stop the replay
@@ -713,6 +850,9 @@ export class SplatView {
         w.ch.flinch('cheer');
         this.voice(room.result.winner, 'laugh', 0.9);
         this.focus = w.root.position.clone().setY(1.2);
+        // a pale light falls on the one who's left, while the ghosts fade away
+        this.world()?.crypt?.spot(w.root.position.clone().setY(0.9));
+        this.sfx.toll?.(0.5);
       }
     } else for (const seat of this.seats.values()) seat.cheered = false;
     this.renderHud();
@@ -735,7 +875,11 @@ export class SplatView {
     glue.visible = false;
     root.add(glue);
     this.group.add(root);
-    const seat = { id, char, ch, root, tag, umbrella, glue, tokens: [], tagKey: '', angle: 0, glanceAt: 2 + Math.random() * 6, glanceT: 0, ghost: null, hauntT: 0 };
+    const blob = new THREE.Mesh(this.aoGeo, this.aoMat);
+    blob.scale.set(0.95, 1, 0.95);
+    blob.renderOrder = -1;
+    this.group.add(blob);
+    const seat = { id, char, ch, root, tag, umbrella, glue, blob, tokens: [], tagKey: '', angle: 0, glanceAt: 2 + Math.random() * 6, glanceT: 0, ghost: null, hauntT: 0, gazeWant: null };
     // a nervous swallow, now and then, when they wipe their brow
     ch.onFidget = (kind) => {
       if (kind === 'wipe' && ch.nerves > 0.5 && Math.random() < 0.6) this.voice(id, 'gulp', 0.7);
@@ -745,6 +889,8 @@ export class SplatView {
 
   removeSeat(seat) {
     this.dropGhost(seat);
+    seat.blob.removeFromParent();
+    seat.emoji?.removeFromParent();
     if (seat.bubble) seat.bubble.material.map.dispose();
     for (const t of seat.tokens) t.mesh.removeFromParent();
     seat.ch.dispose();
@@ -852,12 +998,19 @@ export class SplatView {
       case 'splat:result': return this.showResult(d);
       case 'splat:item': return this.showItem(d);
       case 'splat:haunt': return this.showHaunt(d);
+      case 'splat:emote': return this.showEmote(d);
+      case 'splat:look': {
+        // someone looking round from their seat: their head turns with them
+        const seat = d.id !== this.me && this.seats.get(d.id);
+        if (seat) seat.gazeWant = Math.abs(d.y) < 0.04 && Math.abs(d.p) < 0.04 ? null : { yaw: d.y, pitch: d.p };
+        return;
+      }
       case 'splat:skip':
         this.ui.feed(`⛓️ <b>${esc(this.name(d.id))}</b> ${d.id === this.me ? 'are' : 'is'} in shackles: turn lost`);
         this.seats.get(d.id)?.ch.flinch('hit');
         return this.sfx.chains();
       case 'splat:timeout':
-        return this.ui.feed(`⌛ Time's up! The revolver went off in <b>${esc(this.name(d.id))}</b>'s hand`);
+        return this.ui.feed(d.id === this.me ? "⌛ Time's up! The revolver went off in <b>your</b> hand" : `⌛ Time's up! The revolver went off in <b>${esc(this.name(d.id))}</b>'s hand`);
       default:
     }
   }
@@ -896,6 +1049,7 @@ export class SplatView {
   // Loading: the rounds stand on the table for everyone to count, then go into the cylinder one by
   // one, and the cylinder is spun.
   showLoad(d) {
+    this.ejectShells();
     const rounds = [];
     const n = d.paint + d.dud;
     for (let i = 0; i < n; i++) {
@@ -1050,8 +1204,9 @@ export class SplatView {
     this.blWant.wobble = 0;
     this.hammerWant = 0;
     this.pending.delete(d.at);
-    // the shot goes off: now the cylinder strip loses its round
+    // the shot goes off: now the cylinder strip loses its round (its shell comes out at the reload)
     this.podHold = null;
+    this.spent.push(d.paint ? 'live' : 'blank');
     if (this.s) this.gun.userData.tips.forEach((m, i) => { m.visible = i < this.s.left; });
     this.renderHud();
     if (!by || !at) return;
@@ -1115,14 +1270,18 @@ export class SplatView {
       this.beam(tip, to);
       this.recoil = 1;
       this.shake = Math.max(this.shake, d.at === this.me ? 0.9 : 0.4);
+      this.post?.kick(d.at === this.me ? 1.4 : 1);
       this.world()?.crypt?.kick(dir.x, dir.z, 1);
       this.tween(0.01, null, () => this.sfx.creak?.(0.6, 0, null, 0), 0.5);
+      for (const seat of this.seats.values()) seat.ch.kick(0.5); // capes and hoods jump at the bang
+      if (!replay) this.startle();
       if (d.blocked) {
         this.wardFlash(to);
-        this.sfx.ricochet();
+        this.ricochet(to, dir);
         this.tween(0.01, null, () => this.voice(d.at, 'sigh', 0.8), 0.4);
       } else {
         this.bleed(to, dir, at, d.dmg, d.out);
+        if (!replay) this.passThrough(to, dir);
         at.ch.flinch('hit');
         this.tween(0.01, null, () => this.voice(d.at, d.out ? 'cry' : 'groan', 0.95), 0.08);
         if (d.out) {
@@ -1141,11 +1300,257 @@ export class SplatView {
     if (replay && d.paint) this.buzz(60);
   }
 
-  // A character's voice, from where they sit (pitched to suit them).
+  // A character's voice, from where they sit (pitched to suit them); their mouth moves with it.
   voice(id, kind, vol = 1) {
     const seat = this.seats.get(id);
     if (!seat || !this.sfx.voice) return;
+    seat.ch.talk(kind);
     this.sfx.voice(kind, this.charOf(id).voice || 1, this.panOf(seat.ch.head.getWorldPosition(_p2)), vol);
+  }
+
+  // ---------------------------------------------------------------- the crypt reacts
+  // A live shot: dust sifts down from the vault, the rats bolt, and sometimes the bats take off.
+  startle() {
+    const crypt = this.world()?.crypt;
+    if (!crypt) return;
+    this.tween(0.01, null, () => this.ceilingDust(), 0.25);
+    if (crypt.rats() > 0) this.tween(0.01, null, () => this.sfx.squeak?.({ x: (Math.random() - 0.5) * 12, y: 0.1, z: (Math.random() - 0.5) * 10 }), 0.2);
+    const now = performance.now();
+    if (now > this.batsAt && Math.random() < 0.45) {
+      const n = crypt.bats(3 + Math.floor(Math.random() * 3));
+      if (n) {
+        this.batsAt = now + BAT_GAP;
+        this.tween(0.01, null, () => this.sfx.bats?.(n, { x: 0, y: 5, z: 0 }), 0.15);
+      }
+    }
+  }
+
+  // dust and grit sifting down out of the dark above the table, through the lamp's light
+  ceilingDust() {
+    for (let i = 0; i < 12; i++) {
+      const a = Math.random() * TAU;
+      const r = Math.random() * 1.6;
+      const from = new THREE.Vector3(Math.cos(a) * r, 4.4 + Math.random() * 0.8, Math.sin(a) * r);
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: SMOKE_TEX, color: '#6e665c', depthWrite: false, transparent: true, opacity: 0, rotation: Math.random() * TAU }));
+      const size = 0.07 + Math.random() * 0.08;
+      const fall = 0.3 + Math.random() * 0.3;
+      const delay = Math.random() * 0.5;
+      this.part(s, 3.2 + Math.random() * 1.2, (k, dt) => {
+        if (k * 4 < delay) return;
+        from.y -= fall * dt;
+        from.x += Math.sin(k * 9 + i) * dt * 0.05;
+        s.position.copy(from);
+        s.scale.setScalar(size * (1 + k * 1.8));
+        s.material.opacity = 0.18 * Math.min(1, k * 5) * (1 - k) * this.nearFade(from);
+      }, true);
+    }
+    const grit = new THREE.MeshBasicMaterial({ color: '#4a443d' });
+    for (let i = 0; i < 18; i++) {
+      const m = new THREE.Mesh(DROP_GEO, grit);
+      const p = new THREE.Vector3((Math.random() - 0.5) * 3.5, 4.8 + Math.random() * 0.5, (Math.random() - 0.5) * 3.5);
+      const v = new THREE.Vector3(0, -Math.random() * 0.5, 0);
+      const r = 0.004 + Math.random() * 0.004;
+      m.scale.setScalar(r);
+      m.position.copy(p);
+      this.part(m, 1.6, (k, dt) => {
+        v.y -= 9.8 * dt;
+        m.position.addScaledVector(v, dt);
+        if (m.position.y < (Math.hypot(m.position.x, m.position.z) < TABLE.r ? TOP : 0)) return false;
+      });
+    }
+    this.tween(1.7, null, () => grit.dispose());
+    this.sfx.sift?.({ x: 0, y: 3.5, z: 0 });
+  }
+
+  // Where a ray from o along d (a unit vector) first meets the room: its walls, pillars and
+  // furniture, or the floor. { p, n } (the point and the face's outward normal), or null.
+  hitRoom(o, d, far = 25) {
+    let best = far;
+    const n = new THREE.Vector3();
+    let hit = false;
+    if (d.y < -1e-4) {
+      const t = -o.y / d.y;
+      if (t > 0 && t < best) {
+        best = t;
+        n.set(0, 1, 0);
+        hit = true;
+      }
+    }
+    const lo = [0, 0, 0];
+    const hi = [0, 0, 0];
+    const oo = [o.x, o.y, o.z];
+    const dd = [d.x, d.y, d.z];
+    for (const b of this.world()?.colliders || []) {
+      lo[0] = b.minX; lo[1] = b.minY; lo[2] = b.minZ;
+      hi[0] = b.maxX; hi[1] = b.maxY; hi[2] = b.maxZ;
+      let tmin = 0;
+      let tmax = best;
+      let axis = -1;
+      let sign = 0;
+      let miss = false;
+      for (let k = 0; k < 3; k++) {
+        if (Math.abs(dd[k]) < 1e-8) {
+          if (oo[k] < lo[k] || oo[k] > hi[k]) {
+            miss = true;
+            break;
+          }
+          continue;
+        }
+        let t1 = (lo[k] - oo[k]) / dd[k];
+        let t2 = (hi[k] - oo[k]) / dd[k];
+        let sg = -1;
+        if (t1 > t2) {
+          const tt = t1;
+          t1 = t2;
+          t2 = tt;
+          sg = 1;
+        }
+        if (t1 > tmin) {
+          tmin = t1;
+          axis = k;
+          sign = sg;
+        }
+        if (t2 < tmax) tmax = t2;
+        if (tmin > tmax) {
+          miss = true;
+          break;
+        }
+      }
+      if (miss || axis < 0 || tmin >= best) continue;
+      best = tmin;
+      n.set(0, 0, 0).setComponent(axis, sign);
+      hit = true;
+    }
+    return hit ? { p: o.clone().addScaledVector(d, best), n } : null;
+  }
+
+  // a decal flat on a surface (a bullet hole, or blood): in the mesh's next slot, the oldest go first
+  decal(mesh, key, max, p, n, size) {
+    const i = this[key] % max;
+    this[key] += 1;
+    _qq.setFromUnitVectors(_zAxis, n);
+    _p.copy(p).addScaledVector(n, 0.004 + (i % 7) * 0.0004);
+    const q2 = new THREE.Quaternion().setFromAxisAngle(_zAxis, Math.random() * TAU);
+    _m4.compose(_p, _qq.multiply(q2), _s.set(size, size, 1));
+    mesh.setMatrixAt(i, _m4);
+    mesh.count = Math.min(this[key], max);
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // A bullet biting into stone: a hole with a scorch round it, sparks and a puff of grit.
+  chip(p, n, blood = false) {
+    this.decal(this.holeMesh, 'holeN', HOLE_MAX, p, n, 0.16 + Math.random() * 0.06);
+    if (blood) this.decal(this.splashMesh, 'splashN', 24, p, n, 0.5 + Math.random() * 0.35);
+    this.sparks(p.clone().addScaledVector(n, 0.02), '#ffc27a', 9, 1.1);
+    this.puff(p.clone().addScaledVector(n, 0.03), n.clone(), 4, 0.6);
+    this.sfx.chip?.(this.panOf(p));
+  }
+
+  // The bullet went through them: on into the wall (or the floor) behind, with some of their blood.
+  passThrough(from, dir) {
+    const h = this.hitRoom(from.clone().addScaledVector(dir, 0.2), dir, 20);
+    if (h) this.tween(0.01, null, () => this.chip(h.p, h.n, h.p.distanceTo(from) < 6), Math.min(0.15, h.p.distanceTo(from) / 300));
+  }
+
+  // The Ward turned the bullet: it whines off somewhere into the room (now and then it rings off
+  // the hanging cage and sets it swinging).
+  ricochet(at, dir) {
+    const crypt = this.world()?.crypt;
+    let r;
+    let cage = null;
+    if (crypt?.cagePoint && Math.random() < 0.3) {
+      cage = crypt.cagePoint();
+      r = cage.clone().sub(at).normalize();
+    } else {
+      const nrm = dir.clone().negate().add(new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5).multiplyScalar(0.9)).normalize();
+      r = dir.clone().addScaledVector(nrm, -2 * dir.dot(nrm)).normalize();
+    }
+    this.sfx.ricochet(this.panOf(at));
+    this.post?.kick(0.5);
+    if (cage) {
+      this.beam(at, cage);
+      this.tween(0.01, null, () => {
+        crypt.rattle(r.x, r.z, 1.2);
+        this.sparks(cage, '#ffd08a', 12, 1.2);
+        this.sfx.rattle?.(this.panOf(cage));
+      }, 0.1);
+      return;
+    }
+    const h = this.hitRoom(at.clone().addScaledVector(r, 0.1), r, 20);
+    if (!h) return;
+    this.beam(at, h.p);
+    this.tween(0.01, null, () => this.chip(h.p, h.n), 0.06);
+  }
+
+  // Reloading: the shells of the rounds fired since the last load tumble out onto the table.
+  ejectShells() {
+    const n = this.spent.length;
+    if (!n) return;
+    this.gun.updateMatrixWorld(true);
+    const from = this.gun.position.clone().setY(Math.max(this.gun.position.y, TOP + 0.12));
+    for (const kind of this.spent) {
+      const i = this.shellN % SHELL_MAX;
+      this.shellN += 1;
+      this.shellMesh.setColorAt(i, SHELL_COL[kind]);
+      const a = Math.random() * TAU;
+      const sp = 0.4 + Math.random() * 0.7;
+      this.shells.push({
+        i,
+        p: from.clone().add(_p.set((Math.random() - 0.5) * 0.06, Math.random() * 0.05, (Math.random() - 0.5) * 0.06)),
+        v: new THREE.Vector3(Math.cos(a) * sp, 0.9 + Math.random() * 0.8, Math.sin(a) * sp),
+        e: new THREE.Euler(Math.random() * TAU, Math.random() * TAU, Math.random() * TAU),
+        w: new THREE.Vector3((Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30),
+        yaw: Math.random() * TAU,
+        bounces: 0,
+        live: true,
+      });
+    }
+    this.shellMesh.count = Math.min(this.shellN, SHELL_MAX);
+    this.shellMesh.instanceColor.needsUpdate = true;
+    this.sfx.shells?.(n, this.panOf(from));
+    this.spent = [];
+  }
+
+  updateShells(dt) {
+    if (!this.shells.length) return;
+    const m = this.shellMesh;
+    this.shells = this.shells.filter((sh) => {
+      sh.v.y -= 9.8 * dt;
+      sh.p.addScaledVector(sh.v, dt);
+      const d = Math.hypot(sh.p.x, sh.p.z);
+      const lim = TABLE.r - 0.1;
+      if (d > lim) {
+        sh.p.x *= lim / d;
+        sh.p.z *= lim / d;
+        sh.v.x *= -0.4;
+        sh.v.z *= -0.4;
+      }
+      let done = false;
+      if (sh.p.y <= TOP + SHELL_R) {
+        sh.p.y = TOP + SHELL_R;
+        if (sh.bounces < 3 && Math.abs(sh.v.y) > 0.5) {
+          sh.v.y *= -0.32;
+          sh.v.x *= 0.55;
+          sh.v.z *= 0.55;
+          sh.w.multiplyScalar(0.5);
+          sh.bounces += 1;
+        } else done = true;
+      }
+      if (done) {
+        // lying on its side, where it came to rest
+        _qq.setFromEuler(new THREE.Euler(0, sh.yaw, Math.PI / 2, 'YXZ'));
+        _m4.compose(_p.set(sh.p.x, TOP + SHELL_R, sh.p.z).addScaledVector(_dir.set(Math.cos(sh.yaw), 0, -Math.sin(sh.yaw)), 0.021 * SHELL_SCALE), _qq, _s.setScalar(SHELL_SCALE));
+      } else {
+        sh.e.x += sh.w.x * dt;
+        sh.e.y += sh.w.y * dt;
+        sh.e.z += sh.w.z * dt;
+        _qq.setFromEuler(sh.e);
+        _m4.compose(sh.p, _qq, _s.setScalar(SHELL_SCALE));
+      }
+      m.setMatrixAt(sh.i, _m4);
+      return !done;
+    });
+    m.instanceMatrix.needsUpdate = true;
   }
 
   // Phones buzz with the gunfire (harder when it's you).
@@ -1327,7 +1732,8 @@ export class SplatView {
   // body, flares when it haunts, and fades when the camera comes close (so it never blocks the view).
   updateGhost(seat, dead, dt, t) {
     const g = seat.ghost;
-    seat.ghostOp = dead ? Math.min(1, seat.ghostOp + dt / 1.6) : Math.max(0, seat.ghostOp - dt / 0.5);
+    const over = this.room?.phase !== 'play'; // the round is decided: they fade away, slowly
+    seat.ghostOp = dead && !over ? Math.min(1, seat.ghostOp + dt / 1.6) : Math.max(0, seat.ghostOp - dt / (over ? 3 : 0.5));
     seat.ghostAng += dt * 0.045 * seat.ghostDir;
     seat.hauntT = Math.max(0, seat.hauntT - dt);
     const y = 0.32 + Math.sin(t * 0.9 + seat.ghostPh) * 0.07;
@@ -1353,7 +1759,10 @@ export class SplatView {
     this.world()?.crypt?.flicker(2.2);
     this.sfx.gust?.();
     if (seat) seat.hauntT = 2.2;
-    for (const s of this.seats.values()) if (s.id !== d.id && this.s.hp[s.id] > 0) s.ch.flinch('dud');
+    for (const s of this.seats.values()) {
+      s.ch.gust = 1;
+      if (s.id !== d.id && this.s.hp[s.id] > 0) s.ch.flinch('dud');
+    }
     const who = d.id === this.me ? 'Your ghost' : `<b>${esc(this.name(d.id))}</b>'s ghost`;
     this.ui.feed(`👻 A cold wind… ${who} made every flame in the crypt gutter`);
   }
@@ -1462,7 +1871,10 @@ export class SplatView {
     }
   }
 
+  // Where a sound at p is heard from: in the crypt, from the very spot (the sound engine places it
+  // round the camera); elsewhere, panned left or right.
   panOf(p) {
+    if (this.sfx.places) return { x: p.x, y: p.y, z: p.z };
     const v = p.clone().applyMatrix4(this.camera.matrixWorldInverse);
     return Math.max(-0.8, Math.min(0.8, v.x / 3));
   }
@@ -1497,9 +1909,15 @@ export class SplatView {
         v.multiplyScalar(Math.max(0, 1 - dt * 1.8));
         v.y += dt * 0.12;
         s.scale.setScalar(size * (1 + t * 3.2));
-        s.material.opacity = 0.55 * k * Math.min(1, t * 12) * (1 - t);
+        s.material.opacity = 0.55 * k * Math.min(1, t * 12) * (1 - t) * this.nearFade(s.position);
       }, true);
     }
+  }
+
+  // Smoke and dust fade out as they drift up to the camera (a big blur right in front of it would
+  // veil the whole picture).
+  nearFade(p) {
+    return clamp01((this.camera.position.distanceTo(p) - 0.6) / 1.2);
   }
 
   // The bullet's path, lit for a blink.
@@ -1629,6 +2047,9 @@ export class SplatView {
     this.stainN = 0;
     this.dropMesh.count = 0;
     this.stainMesh.count = 0;
+    this.holeN = this.splashN = this.shellN = 0;
+    this.holeMesh.count = this.splashMesh.count = this.shellMesh.count = 0;
+    this.shells = [];
   }
 
   // The wounded drip onto the table for a while, and the blood on the table runs over the edge
@@ -1865,9 +2286,13 @@ export class SplatView {
     });
     this.updateDrops(dt);
     this.updateBleeding(dt);
+    this.updateShells(dt);
 
+    this.updateIntro(rdt);
     this.updateCandles();
     this.updateNerves(rdt);
+    this.updateLook(rdt);
+    this.updateStorm(rdt);
 
     // everyone looks at the action: the target being aimed at, else whoever's turn it is; and now
     // and then the ones waiting steal a look at the revolver
@@ -1885,8 +2310,29 @@ export class SplatView {
           seat.glanceAt = 3 + Math.random() * 7;
         }
       }
+      // someone else looking round from their seat: their head turns, smoothly
+      if (id !== this.me) {
+        const gw = seat.gazeWant;
+        const g = seat.ch.gaze || (gw ? { yaw: 0, pitch: 0 } : null);
+        if (g) {
+          const k = 1 - Math.exp(-dt * 8);
+          g.yaw += ((gw ? gw.yaw : 0) - g.yaw) * k;
+          g.pitch += ((gw ? gw.pitch : 0) - g.pitch) * k;
+          seat.ch.gaze = gw || Math.abs(g.yaw) > 0.02 || Math.abs(g.pitch) > 0.02 ? g : null;
+        }
+      }
       seat.ch.update(dt, t);
       if (seat.umbrella.visible) seat.umbrella.rotation.y += dt * 0.6;
+      // the soft shadow under the stool (or under the body, once they've fallen)
+      const lying = seat.ch.dieT >= DIE_LAND * 0.6;
+      if (lying) {
+        seat.ch.bodyPoint(_p);
+        seat.blob.position.set(_p.x, 0.006, _p.z);
+        seat.blob.scale.set(1.3, 1, 1.3);
+      } else {
+        seat.blob.position.set(seat.root.position.x, 0.006, seat.root.position.z);
+        seat.blob.scale.set(0.95, 1, 0.95);
+      }
       // a chat bubble takes the name tag's place for a moment (the seat list still shows names and stars)
       seat.tag.visible = id !== this.me && !seat.bubble?.visible;
       // the slain rise as ghosts once their soul has left the body
@@ -1894,7 +2340,61 @@ export class SplatView {
       if (dead && !seat.ghost) this.makeGhost(seat);
       if (seat.ghost) this.updateGhost(seat, dead, dt, t);
     }
+    // the mist curls round the bodies on the floor
+    const crypt = this.world()?.crypt;
+    if (crypt?.bodies) {
+      const list = [];
+      for (const seat of this.seats.values()) {
+        if (seat.ch.dieT < DIE_LAND * 0.6) continue;
+        seat.ch.bodyPoint(_p);
+        list.push({ x: _p.x, z: _p.z, k: clamp01((seat.ch.dieT - DIE_LAND * 0.6) / 3) });
+      }
+      crypt.bodies(list);
+    }
     this.updateTimerHud();
+  }
+
+  // The start of a round: the candles of the chandelier are lit one by one as the camera sweeps
+  // down out of the vault.
+  updateIntro(rdt) {
+    const it = this.intro;
+    if (!it) return;
+    it.t += rdt;
+    const crypt = this.world()?.crypt;
+    if (!crypt) {
+      this.intro = null;
+      return;
+    }
+    while (it.t >= it.next) {
+      const p = crypt.lightOne();
+      if (!p) {
+        it.next = Infinity;
+        break;
+      }
+      this.sfx.light?.(this.panOf(p));
+      this.sparks(p, '#ffcf7a', 4, 0.35);
+      it.next += 0.3;
+    }
+    if (it.t >= INTRO) {
+      crypt.relight();
+      this.intro = null;
+    }
+  }
+
+  // Now and then lightning flickers through the barred windows, and the thunder follows.
+  updateStorm(rdt) {
+    const crypt = this.world()?.crypt;
+    if (!crypt?.lightning || this.replay) return;
+    this.stormT -= rdt;
+    if (this.stormT > 0) return;
+    this.stormT = 25 + Math.random() * 30;
+    const power = 0.35 + Math.random() * 0.65;
+    crypt.lightning(power);
+    this.sfx.thunder?.(0.35 + (1 - power) * 2.2, power);
+    // a near strike makes the nervous jump
+    if (power > 0.85) {
+      for (const [id, seat] of this.seats) if (this.s?.hp[id] > 0 && seat.ch.nerves > 0.35) this.tween(0.01, null, () => seat.ch.flinch('dud'), 0.1 + Math.random() * 0.2);
+    }
   }
 
   // How scared everyone is: more as the cylinder empties and the odds of a live round grow, more on
@@ -1933,10 +2433,102 @@ export class SplatView {
     if (now < this.snuffHold || crypt.lit() <= 8 - Math.min(8, this.snuffWant)) return;
     const p = crypt.snuff();
     if (p) {
-      this.puff(p, _dir.set(0, 0.3, 0), 4, 0.6);
+      this.puff(p, _dir.set(0, 0.3, 0), 3, 0.5);
+      this.smokeTrail(p, 2.6);
       this.sfx.snuff?.(this.panOf(p));
     }
     this.snuffHold = now + 400;
+  }
+
+  // A thin thread of smoke rising and curling from a wick that just went out.
+  smokeTrail(at, dur) {
+    const from = at.clone();
+    let next = 0;
+    this.tween(dur, (k) => {
+      const t = k * dur;
+      while (next <= t) {
+        next += 0.07;
+        const age = next;
+        const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: SMOKE_TEX, color: '#9a948c', depthWrite: false, transparent: true, opacity: 0, rotation: Math.random() * TAU }));
+        const ph = Math.random() * TAU;
+        const fade = 1 - age / dur;
+        this.part(s, 2.2, (kk) => {
+          const h = kk * 0.9;
+          s.position.set(from.x + Math.sin(h * 7 + ph) * 0.03 * (1 + h * 3), from.y + 0.02 + h, from.z + Math.cos(h * 5 + ph) * 0.03 * (1 + h * 3));
+          s.scale.set(0.03 + kk * 0.14, 0.06 + kk * 0.2, 1);
+          s.material.opacity = 0.32 * fade * Math.min(1, kk * 8) * (1 - kk) * this.nearFade(s.position);
+        }, true);
+      }
+    });
+  }
+
+  // Looking round from your seat: drag (or move the locked mouse) to turn your view; it drifts
+  // back after a moment. Your character's head turns with it, and the others see that.
+  lookAround(dx, dy) {
+    if (!this.active) return;
+    const L = this.look;
+    if (!dx && !dy) return;
+    const free = !this.replay && !this.deathCam && !this.aimCam && !this.intro && !this.targeting;
+    if (!free) return;
+    L.yaw = Math.max(-1.1, Math.min(1.1, L.yaw - dx));
+    L.pitch = Math.max(-0.45, Math.min(0.5, L.pitch - dy));
+    L.idle = 0;
+  }
+
+  updateLook(dt) {
+    const L = this.look;
+    L.idle += dt;
+    const locked = this.replay || this.deathCam || this.aimCam || this.intro;
+    if (locked || L.idle > 2.2) {
+      const k = 1 - Math.exp(-dt * (locked ? 6 : 1.6));
+      L.yaw -= L.yaw * k;
+      L.pitch -= L.pitch * k;
+    }
+    const k = 1 - Math.exp(-dt * 10);
+    L.cy += (L.yaw - L.cy) * k;
+    L.cp += (L.pitch - L.cp) * k;
+    // my own head turns with my view; the others hear about it now and then
+    const mine = this.seats.get(this.me);
+    const alive = mine && this.s?.hp[this.me] > 0;
+    const on = Math.abs(L.cy) > 0.04 || Math.abs(L.cp) > 0.04;
+    if (mine) mine.ch.gaze = alive && on ? { yaw: L.cy * 1.1, pitch: -L.cp } : null;
+    const now = performance.now();
+    if (alive && now - L.sent > 150 && (Math.abs(L.cy - L.sy) > 0.03 || Math.abs(L.cp - L.sp) > 0.03 || (!on && (L.sy || L.sp)))) {
+      L.sent = now;
+      L.sy = on ? Math.round(L.cy * 1.1 * 100) / 100 : 0;
+      L.sp = on ? Math.round(-L.cp * 100) / 100 : 0;
+      this.send.look?.(L.sy, L.sp);
+    }
+  }
+
+  // ---------------------------------------------------------------- emotes
+  emote(kind) {
+    if (!EMOTES.includes(kind) || !this.seated(this.me) || !(this.s?.hp[this.me] > 0)) return;
+    const now = performance.now();
+    if (now < (this.emoteAt || 0)) return;
+    this.emoteAt = now + 2500;
+    this.send.emote?.(kind);
+  }
+
+  showEmote(d) {
+    const seat = this.seats.get(d.id);
+    if (!seat || seat.ch.dieT >= 0) return;
+    seat.ch.emote(d.kind);
+    this.voice(d.id, d.kind, 0.9);
+    // the emote's sign floats up over their head and fades
+    const icon = EMOTE_ICON[d.kind];
+    if (!icon) return;
+    seat.emoji?.removeFromParent();
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTex(icon), transparent: true, depthWrite: false, depthTest: false, opacity: 0 }));
+    sp.renderOrder = 6;
+    seat.emoji = sp;
+    const head = seat.ch.head;
+    this.part(sp, 2.2, (k) => {
+      head.getWorldPosition(sp.position);
+      sp.position.y += 0.42 + k * 0.28;
+      sp.scale.setScalar(0.24 * (0.8 + Math.min(1, k * 6) * 0.2));
+      sp.material.opacity = Math.min(1, k * 8) * (1 - smooth(clamp01((k - 0.7) / 0.3)));
+    }, true);
   }
 
   // Camera: over your own shoulder if you're at the table (in close while you aim, over your body
@@ -1957,9 +2549,19 @@ export class SplatView {
     const dc = this.deathCam;
     if (dc && (dc.t += this.sdt ?? dt) > dc.dur) this.deathCam = null;
     const ghost = mine?.ghost && !(this.s?.hp[this.me] > 0) ? mine.ghost : null;
+    const it = this.intro;
     if (this.replay) {
       this.replayCam(want, look, tall);
       speed = 5;
+    } else if (it && it.t < INTRO) {
+      // down out of the dark of the vault, turning, onto the table
+      const k = smooth(clamp01(it.t / INTRO));
+      const base = mine ? Math.atan2(mine.root.position.z, mine.root.position.x) : 0.8;
+      const a = base + (1 - k) * 2.2;
+      const r = lerp(1.2, 3.1 + tall * 1.2, k);
+      want.set(Math.cos(a) * r, lerp(6.6, 2.9 + tall * 0.6, k), Math.sin(a) * r);
+      look.set(0, TOP, 0);
+      speed = it.t < 0.1 ? 60 : 6;
     } else if (mine && this.deathCam) {
       // you were just slain: the camera floats up over your own body on the floor
       const body = mine.ch.bodyPoint(new THREE.Vector3());
@@ -2002,6 +2604,17 @@ export class SplatView {
       camera.position.y += (Math.random() - 0.5) * this.shake * 0.12;
     }
     camera.lookAt(this.camLook);
+    // looking round from your seat
+    const L = this.look;
+    if (Math.abs(L.cy) > 0.001 || Math.abs(L.cp) > 0.001) {
+      camera.rotateOnWorldAxis(_yAxis, L.cy);
+      camera.rotateX(L.cp);
+    }
+    // in close (aiming, the replay): the background falls out of focus
+    if (this.post && (this.aimCam || this.replay)) this.post.focus(camera.position.distanceTo(this.camLook), 0.5);
+    // the ears are where the camera is
+    camera.getWorldDirection(_dir);
+    this.sfx.listen?.(camera.position, _dir);
   }
 
   // You're pulling the trigger: in close over your shoulder, down the barrel at them (or, with the
@@ -2113,13 +2726,22 @@ export class SplatView {
   }
 
   onKey(e) {
-    if (!this.active || this.room?.phase !== 'play' || e.repeat || this.ui?.menuOpen) return;
+    if (!this.active || e.repeat || this.ui?.menuOpen) return;
+    if (this.room?.phase !== 'play') {
+      // (the winner can still gloat while the results are up)
+      const tag = (e.target && e.target.tagName) || '';
+      if (this.room?.phase === 'results' && EMOTE_KEY[e.code] && tag !== 'INPUT' && tag !== 'TEXTAREA') this.emote(EMOTE_KEY[e.code]);
+      return;
+    }
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const m = /^Digit([1-6])$/.exec(e.code);
     if (m) {
       e.preventDefault();
       this.useSlot(Number(m[1]) - 1);
+    } else if (EMOTE_KEY[e.code]) {
+      e.preventDefault();
+      this.emote(EMOTE_KEY[e.code]);
     } else if (e.code === 'KeyS') this.fire(this.me);
     else if (e.code === 'KeyH') this.haunt();
     else if (e.code === 'Escape' && this.targeting) {
@@ -2150,6 +2772,14 @@ export class SplatView {
     this.veilEl = document.createElement('div');
     this.veilEl.id = 'slowVeil';
     document.body.appendChild(this.veilEl);
+    this.emoteEl = document.createElement('div');
+    this.emoteEl.id = 'splatEmotes';
+    this.emoteEl.innerHTML = Object.entries(EMOTE_KEY).map(([code, kind]) => `<button data-emote="${kind}" title="${kind[0].toUpperCase() + kind.slice(1)} (${code.slice(5)})"><i>${EMOTE_ICON[kind]}</i><kbd>${code.slice(5)}</kbd></button>`).join('');
+    this.emoteEl.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-emote]');
+      if (b) this.emote(b.dataset.emote);
+    });
+    $('splatHud').appendChild(this.emoteEl);
     $('splatTray').addEventListener('click', (e) => {
       const b = e.target.closest('[data-slot]');
       if (b) this.useSlot(Number(b.dataset.slot));
@@ -2262,6 +2892,7 @@ export class SplatView {
     $('splatTargets').innerHTML = targets;
     $('splatBar').classList.toggle('mine', s.turn === me && play);
     $('splatBar').classList.toggle('hidden', !play);
+    this.emoteEl?.classList.toggle('on', seated && s.hp[me] > 0 && (play || this.room?.phase === 'results'));
   }
 
   targetBtn(id, dis) {
