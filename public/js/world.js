@@ -57,7 +57,7 @@ export const MAP_LIST = [
   { id: 'house', name: 'Family House', game: 'prop' },
   { id: 'office', name: 'Office', game: 'prop' },
   { id: 'diner', name: 'Roadside Diner', game: 'prop' },
-  { id: 'studio', name: 'Paint Studio', game: 'splat' },
+  { id: 'crypt', name: 'The Crypt', game: 'splat' },
 ];
 export const mapName = (id) => (MAP_LIST.find((m) => m.id === id) || MAP_LIST[0]).name;
 
@@ -104,10 +104,10 @@ const FACING_ORDER = ['+z', '+x', '-z', '-x'];
 // Maps are built at real-world size, then scaled up so furniture and props
 // feel oversized next to the players (a "big world" look, not realistic).
 // Prop Blind maps stay at real-life size: players turn into the things in them.
-const MAP_SCALE = { courtyard: 1.0, gallery: 1.2, mansion: 1.3, market: 1.2, house: 1, office: 1, diner: 1, studio: 1 };
+const MAP_SCALE = { courtyard: 1.0, gallery: 1.2, mansion: 1.3, market: 1.2, house: 1, office: 1, diner: 1, crypt: 1 };
 // Extra size for furniture and props on top of the map scale, so rooms feel
 // cramped with cover (bigger than the room scale = less open floor).
-const PROP_SCALE = { courtyard: 1.8, gallery: 1.75, mansion: 1.72, market: 1.75, house: 1, office: 1, diner: 1, studio: 1 };
+const PROP_SCALE = { courtyard: 1.8, gallery: 1.75, mansion: 1.72, market: 1.75, house: 1, office: 1, diner: 1, crypt: 1 };
 
 // Merge every static mesh into one mesh per material (and shadow setting):
 // hundreds of draw calls become a few dozen. Multi-material boxes are split
@@ -234,9 +234,10 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
   skyDome.matrixAutoUpdate = false;
   skyDome.onBeforeRender = (_r, _s, cam) => skyDome.matrixWorld.setPosition(cam.position); // always around the viewer
   root.add(skyDome);
-  const sky = ({ bg = '#a7d8f5', fog = [55, 140], hemiSky = 0xffffff, hemiGround = 0xb9b2a6, hemiI = 2.1, sunI = 1.55, sunPos = [16, 34, 10], range = 36 } = {}) => {
+  // exact: use bg as it is for the horizon and fog (normally it's lightened into a hazy horizon).
+  const sky = ({ bg = '#a7d8f5', exact = false, fog = [55, 140], hemiSky = 0xffffff, hemiGround = 0xb9b2a6, hemiI = 2.1, sunI = 1.55, sunPos = [16, 34, 10], range = 36 } = {}) => {
     const base = new THREE.Color(bg);
-    const horizon = base.clone().lerp(new THREE.Color('#ffffff'), 0.3);
+    const horizon = exact ? base.clone() : base.clone().lerp(new THREE.Color('#ffffff'), 0.3);
     skyMat.uniforms.horizon.value.copy(horizon);
     skyMat.uniforms.top.value.copy(base).offsetHSL(0, 0.08, -0.14);
     skyMat.uniforms.bottom.value.copy(horizon).lerp(new THREE.Color(hemiGround), 0.3);
@@ -753,6 +754,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
     const geos = new Set();
     const mats = new Set();
     root.traverse((o) => {
+      if (o.isLight && o.shadow && o.shadow.map && o !== sun) o.shadow.map.dispose();
       if (o.geometry) geos.add(o.geometry);
       const m = o.material;
       for (const mm of Array.isArray(m) ? m : m ? [m] : []) mats.add(mm);

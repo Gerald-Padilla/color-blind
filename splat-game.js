@@ -1,28 +1,31 @@
 'use strict';
 /*
- * Color Splat: a turn-based paint showdown around a table.
+ * Black Roulette: a turn-based showdown with a revolver around a table in a crypt.
  *
- * The splatter is loaded with paint pods and dud pods. Everyone sees how many of each go in, but
- * not the order. On your turn you may use items from your tray, then splat anyone at the table,
- * yourself included. A paint pod wipes a clean star off whoever it hits; a dud does nothing, and
- * a dud on yourself keeps your turn. When nobody else has a clean star left, you win the round.
+ * The revolver is loaded with live rounds and blanks. Everyone sees how many of each go in, but
+ * not the order. On your turn you may use items from your tray, then shoot anyone at the table,
+ * yourself included. A live round takes a life (a candle) from whoever it hits; a blank does
+ * nothing, and a blank on yourself keeps your turn. The last one alive wins the round.
+ *
+ * (Internally a live round is still a "paint" pod and a blank a "dud": the messages between
+ * server and client kept their names from when this mode was Color Splat.)
  */
 const crypto = require('crypto');
 
 const SEATS = 6;
-const CHARACTERS = ['Tango', 'Bloop', 'Rosie', 'Sprocket', 'Moss', 'Inky', 'Cobalt', 'Ember'];
+const CHARACTERS = ['Mortis', 'Vesper', 'Morrow', 'Agatha', 'Grim', 'Gristle', 'Cinder', 'Sable'];
 const TRAY = 6; // items a player can hold
-const TURN_MS = 30000; // then the splatter fires at a random opponent by itself
+const TURN_MS = 30000; // then the revolver goes off at a random opponent by itself
 const AWAY_MS = 6000; // the same for a player who dropped out
-const FIRE_MS = 1100; // aim and wind-up before the pod lands
+const FIRE_MS = 1100; // aim and cock the hammer before the shot
 const AFTER_MS = 1400; // pause to see what happened
-const LOAD_MS = 3400; // pods are shown on the table before they go in
+const LOAD_MS = 3800; // rounds are shown on the table, loaded and the cylinder spun
 const SKIP_MS = 1600;
 const ITEM_MS = 950;
 const ITEMS = ['lens', 'sponge', 'pump', 'brush', 'glue', 'swap', 'umbrella', 'spinner', 'magnet'];
 const NEEDS_TARGET = new Set(['glue', 'magnet']);
-const HIT_POINTS = 25; // per star you wipe off someone else
-const BRAVE_POINTS = 10; // splatting yourself with a dud
+const HIT_POINTS = 25; // per life you take from someone else
+const BRAVE_POINTS = 10; // shooting yourself with a blank
 const WIN_POINTS = 100;
 
 const rand = (n) => crypto.randomInt(n);
@@ -103,7 +106,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     for (const p of [...room.players.values(), ...room.bots]) {
       if (seats.includes(p.id)) who[p.id] = { id: p.id, name: p.name, char: p.char, bot: !!p.bot, connected: false };
     }
-    const max = 2 + rand(3); // 2–4 clean stars each
+    const max = 2 + rand(3); // 2–4 candles (lives) each
     const game = ((room.splat && room.splat.game) || 0) + 1;
     room.splat = {
       game, seats, max, who,
@@ -132,7 +135,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
 
   function load(room) {
     const s = room.splat;
-    const n = 2 + rand(7); // 2–8 pods
+    const n = 2 + rand(5); // 2–6 rounds: one per chamber of the revolver
     let paint = Math.round(n / 2) + (n >= 4 ? rand(3) - 1 : 0);
     paint = Math.max(1, Math.min(n - 1, paint));
     s.pods = shuffle([...Array(paint).fill(true), ...Array(n - paint).fill(false)]);
@@ -166,7 +169,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     return null;
   }
 
-  // Next player's turn (or the same player again), reloading first if the splatter is empty.
+  // Next player's turn (or the same player again), reloading first if the revolver is empty.
   function nextTurn(room, from, again) {
     const s = room.splat;
     if (!s || room.phase !== 'play' || checkEnd(room)) return;
@@ -266,20 +269,23 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
   }
 
   // Returns { ok, error?, peek? }.
-  function useItem(room, id, slot, target) {
+  // `want` is the item the player meant: if their tray changed under them, use that one.
+  function useItem(room, id, slot, target, want = null) {
     const s = room.splat;
     if (!canAct(room, id)) return { ok: false, error: 'Wait for your turn' };
     const tray = s.items[id];
+    if (want && tray[slot] !== want) slot = tray.indexOf(want);
     const it = tray[slot];
-    if (!it) return { ok: false };
+    if (!it) return { ok: false, error: 'That item is gone' };
     if (NEEDS_TARGET.has(it)) {
       if (!s.seats.includes(target) || target === id || !alive(s, target)) return { ok: false, error: 'Pick another player' };
-      if (it === 'glue' && s.glued[target]) return { ok: false, error: 'They are already glued' };
+      if (it === 'glue' && s.glued[target]) return { ok: false, error: 'They are already in shackles' };
       if (it === 'magnet' && !s.items[target].length) return { ok: false, error: 'They have nothing to take' };
     }
-    if (it === 'sponge' && s.hp[id] >= s.max) return { ok: false, error: "You're already spotless" };
-    if (it === 'umbrella' && s.umbrella[id]) return { ok: false, error: 'Your umbrella is already up' };
-    if (it === 'brush' && s.brush) return { ok: false, error: 'The big brush is already on' };
+    if (it === 'sponge' && s.hp[id] >= s.max) return { ok: false, error: 'All your candles are already lit' };
+    if (it === 'umbrella' && s.umbrella[id]) return { ok: false, error: 'Your Ward is already up' };
+    if (it === 'brush' && s.brush) return { ok: false, error: 'A Hellfire Round is already loaded' };
+    if (it === 'spinner' && aliveSeats(s).length < 3) return { ok: false, error: 'The Hourglass only matters with 3 or more players alive' };
     tray.splice(slot, 1);
     const ev = { by: id, item: it };
     const res = { ok: true };
@@ -332,6 +338,9 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     if (s.turnEnd) s.turnEnd += ITEM_MS;
     emit(room, 'splat:item', ev);
     broadcast(room);
+    // Tell everyone when the item's moment is over, or the player's buttons stay greyed out
+    // (nothing else is sent until the turn timer runs out).
+    later(room, ITEM_MS + 20, () => broadcast(room));
     // Pumped the last pod out: reload, then carry on with the same turn.
     if (it === 'pump' && !s.pods.length) {
       later(room, ITEM_MS, () => {
@@ -401,7 +410,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       for (const q of due) if (room.splat && room.splat.game === q.game) q.fn();
     }
     if (room.phase !== 'play' || !room.splat) return;
-    // Out of time: the splatter goes off at a random opponent.
+    // Out of time: the revolver goes off at a random opponent.
     if (s.turn && s.turnEnd && t > s.turnEnd && t >= s.busy) {
       const others = aliveSeats(s).filter((q) => q !== s.turn);
       if (others.length) {

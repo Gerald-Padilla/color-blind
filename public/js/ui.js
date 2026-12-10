@@ -18,7 +18,7 @@ const MAP_CARDS = [
   { id: 'house', game: 'prop', name: 'Family House', icon: '🏡', meta: 'Kitchen · bedrooms · garage · yard', bg: 'linear-gradient(135deg, #79a85a, #c1693c)' },
   { id: 'office', game: 'prop', name: 'Office', icon: '🏢', meta: 'Desks · meeting room · break room', bg: 'linear-gradient(135deg, #5c6773, #2a7f7a)' },
   { id: 'diner', game: 'prop', name: 'Roadside Diner', icon: '🍔', meta: 'Booths · kitchen · car park', bg: 'linear-gradient(135deg, #b3202e, #f6a03c)' },
-  { id: 'studio', game: 'splat', name: 'Paint Studio', icon: '🎨', meta: 'Round table · up to 6 seats', bg: 'linear-gradient(135deg, #f15bb5, #00bbf9)' },
+  { id: 'crypt', game: 'splat', name: 'The Crypt', icon: '🕯️', meta: 'One table · six chairs · no way out', bg: 'radial-gradient(circle at 50% 35%, #6b1015, #1a0405 60%, #050102)' },
   { id: 'random', game: '*', name: 'Random', icon: '🎲', meta: 'A different map each round', bg: 'linear-gradient(135deg, #6a4c93, #1982c4)' },
 ];
 const mapLabel = (id) => (MAP_CARDS.find((m) => m.id === id) || MAP_CARDS[0]).name;
@@ -78,7 +78,7 @@ export class UI {
       bots: Number($('setBots').value),
     });
     for (const id of ['setHide', 'setSeek', 'setSeekers', 'setRounds', 'setInfect', 'setBots']) $(id).addEventListener('change', settings);
-    // Color Splat character picker (portraits are rendered the first time it's shown)
+    // Black Roulette character picker (portraits are rendered the first time it's shown)
     $('charCards').innerHTML = CHARACTERS.map((c, i) => `<button class="char-card" data-char="${i}" role="radio" aria-checked="false" style="--c:${c.color}" title="${c.name} the ${c.kind}: ${c.blurb}"><span class="who hidden"></span><span class="em" aria-hidden="true">${c.emoji}</span><b>${c.name}</b><small>${c.kind}</small></button>`).join('');
     $('charCards').addEventListener('click', (e) => {
       const b = e.target.closest('[data-char]');
@@ -162,6 +162,7 @@ export class UI {
   setLobbyOpen(open) {
     this.lobbyOpen = open;
     $('lobby').classList.toggle('hidden', !open);
+    document.body.classList.toggle('lobby-open', open);
   }
 
   // ---------------------------------------------------------------- lobby
@@ -196,7 +197,7 @@ export class UI {
       if (p.bot) badges.push('<span class="badge">BOT</span>');
       if (inRound && p.role === 'seeker') badges.push('<span class="badge">seeker</span>');
       if (inRound && p.role === 'hider') badges.push(`<span class="badge">${p.alive ? 'hiding' : 'splatted'}</span>`);
-      if (atTable && p.role === 'player') badges.push(`<span class="badge">${p.alive ? 'at the table' : 'painted out'}</span>`);
+      if (atTable && p.role === 'player') badges.push(`<span class="badge">${p.alive ? 'at the table' : 'slain'}</span>`);
       if (p.role === 'spectator') badges.push(`<span class="badge">${atTable ? 'watching' : 'next round'}</span>`);
       if (!p.connected) badges.push('<span class="badge">offline</span>');
       const kick = isHost && p.id !== me && !p.bot ? `<button class="kick" data-kick="${p.id}" data-name="${esc(p.name)}" title="Remove">✕</button>` : '';
@@ -221,6 +222,7 @@ export class UI {
     setSel('setBots', st.bots ?? 1);
     const game = st.game || 'color';
     const splat = game === 'splat';
+    document.body.classList.toggle('roulette', splat); // Black Roulette dresses the whole UI in black
     $('settingsBox').classList.toggle('splat', splat);
     $('charBox').classList.toggle('hidden', !splat);
     if (splat) this.renderChars(s, me);
@@ -265,7 +267,7 @@ export class UI {
     $('mLobby').classList.toggle('hidden', !isHost || inLobby);
   }
 
-  // Color Splat: which characters are taken, and by whom.
+  // Black Roulette: which characters are taken, and by whom.
   renderChars(s, me) {
     if (!this.thumbsDone) {
       const urls = this.h.thumbs();
@@ -436,13 +438,13 @@ export class UI {
     const nm = (id) => esc(byId.get(id)?.name || 'someone');
     if (r.game === 'splat') {
       const w = r.winner;
-      const em = (id) => CHARACTERS[byId.get(id)?.char]?.emoji || '🎨';
-      $('resultTitle').textContent = !w ? '🎨 Round over' : w === me ? '🏆 You win the round!' : `🏆 ${byId.get(w)?.name || 'Someone'} wins the round!`;
-      $('resultSub').textContent = w === me ? 'Last one with clean stars. +100 points!' : 'Last one with clean stars takes the round.';
+      const em = (id) => CHARACTERS[byId.get(id)?.char]?.emoji || '💀';
+      $('resultTitle').textContent = !w ? '🕯️ Round over' : w === me ? '🏆 You are the last one standing!' : `🏆 ${byId.get(w)?.name || 'Someone'} is the last one standing!`;
+      $('resultSub').textContent = w === me ? 'Last one alive. +100 points!' : 'Last one alive takes the round.';
       const outs = r.out.slice().reverse().map((id) => `<div>${em(id)} ${nm(id)}${id === me ? ' <span class="muted">(you)</span>' : ''}</div>`).join('') || '<div class="muted">nobody</div>';
-      $('resultLists').innerHTML = `<div class="col"><h4>Still clean</h4>${w ? `<div>${em(w)} ${nm(w)} 🏆</div>` : '<div class="muted">nobody</div>'}</div><div class="col"><h4>Painted out</h4>${outs}</div>`;
+      $('resultLists').innerHTML = `<div class="col"><h4>Still alive</h4>${w ? `<div>${em(w)} ${nm(w)} 🏆</div>` : '<div class="muted">nobody</div>'}</div><div class="col"><h4>Slain</h4>${outs}</div>`;
       $('resultScores').innerHTML = this.scoreRows(s, me);
-      $('resultNext').textContent = s.round < s.settings.rounds ? `Round ${s.round + 1} of ${s.settings.rounds} starts soon. Everyone gets fresh stars.` : 'Final scores coming up…';
+      $('resultNext').textContent = s.round < s.settings.rounds ? `Round ${s.round + 1} of ${s.settings.rounds} starts soon. The candles are lit again.` : 'Final scores coming up…';
       $('results').classList.remove('hidden');
       return;
     }

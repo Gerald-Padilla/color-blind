@@ -43,7 +43,7 @@
           <li><b>Seekers</b> are released after the hide timer. Splat anything suspicious. Misses cost you a reload.</li>
           <li>Moving during the hunt leaves paint drips. <b>Taunt</b> for bonus points, if you dare.</li>
           <li><b>Prop Blind</b> mode: turn into the everyday things around you (a chair, a lamp, a bin…), lock in place, drop decoys and burst into a cloud of copies. You whistle every 30 seconds, so keep an escape plan.</li>
-          <li><b>Color Splat</b> mode: pick a character and take a seat at the paint table. The splatter is loaded with paint pods and duds in a secret order. On your turn, splat someone (or dare to splat yourself: a dud means you go again). Use items to peek, swap or block. Last one with clean stars wins.</li>
+          <li><b>Black Roulette</b> mode: pick a grim character and take a seat at the table in the crypt. A revolver is loaded with live rounds and blanks in a secret order. On your turn, shoot someone (or dare to shoot yourself: a blank means you go again). Use items to see, hex or ward. Last one alive wins.</li>
         </ul>
       </details>
     </div>
@@ -95,7 +95,7 @@
 
     <div id="stick" class="touch-only"><div id="knob"></div></div>
 
-    <!-- Color Splat: table info, seats, my items and who to splat -->
+    <!-- Black Roulette: table info, seats, my items and who to shoot -->
     <div id="splatHud" class="hidden">
       <div id="splatPods"></div>
       <ul id="splatSeats"></ul>
@@ -153,7 +153,7 @@
       <div id="gameModes" class="modes" role="radiogroup" aria-label="Game mode">
         <button class="mode" data-game="color" role="radio" aria-checked="false"><span class="ic" aria-hidden="true">🎨</span><span class="txt"><b>Color Blind</b><small>Paint yourself to blend in</small></span></button>
         <button class="mode" data-game="prop" role="radio" aria-checked="false"><span class="ic" aria-hidden="true">📦</span><span class="txt"><b>Prop Blind</b><small>Turn into everyday things</small></span></button>
-        <button class="mode" data-game="splat" role="radio" aria-checked="false"><span class="ic" aria-hidden="true">🎯</span><span class="txt"><b>Color Splat</b><small>Paint showdown at the table</small></span></button>
+        <button class="mode" data-game="splat" role="radio" aria-checked="false"><span class="ic" aria-hidden="true">💀</span><span class="txt"><b>Black Roulette</b><small>A revolver, a crypt, one survivor</small></span></button>
       </div>
     </div>
 
@@ -275,11 +275,21 @@
       <button id="mLeave" class="btn danger">Leave room</button>
       <div class="controls-help">
         <h3>Controls</h3>
-        <p class="desk-only"><b>WASD</b> move · <b>Mouse</b> look (click to lock) · <b>Space</b> jump (high enough to climb onto furniture) · <b>1–9, 0</b> poses · <b>E</b> paint · <b>Z/X</b> turn · <b>T</b> taunt · <b>Click</b> splat · <b>Q</b> sniff · <b>Tab</b> scores</p>
+        <p class="desk-only"><b>WASD</b> move · <b>Mouse</b> look (click to lock) · <b>Space</b> jump (high enough to climb onto furniture) · <b>1–9, 0</b> poses · <b>E</b> paint · <b>Z/X</b> turn · <b>T</b> taunt · <b>Click</b> splat · <b>Q</b> sniff · <b>Tab</b> scores · <b>Enter</b> chat</p>
         <p class="desk-only"><b>Prop Blind:</b> aim at a thing and press <b>E</b> (or click) to become it · <b>R</b> lock in place · <b>G</b> decoy · <b>V</b> burst into copies · <b>Z/X</b> turn</p>
-        <p class="touch-only-block">Left thumb: move. Drag the screen to look. As a seeker, tap a spot to splat it. In Prop Blind, tap a thing (or aim the dot and tap 🎭) to become it.</p>
+        <p class="touch-only-block">Left thumb: move. Drag the screen to look. As a seeker, tap a spot to splat it. In Prop Blind, tap a thing (or aim the dot and tap 🎭) to become it. Tap 💬 to chat.</p>
       </div>
     </div>
+  </div>
+
+  <!-- room chat: above the lobby panel and the round results -->
+  <button id="chatBtn" class="icon-btn" aria-label="Chat" title="Chat (Enter)">💬<b id="chatBadge" class="hidden">0</b></button>
+  <div id="chat">
+    <ul id="chatLog" aria-live="polite"></ul>
+    <form id="chatForm" autocomplete="off">
+      <input id="chatInput" type="text" maxlength="120" placeholder="Say something…" enterkeyhint="send" aria-label="Chat message">
+      <button id="chatSend" type="submit" aria-label="Send">➤</button>
+    </form>
   </div>
 
   <script src="/socket.io/socket.io.js"></script>

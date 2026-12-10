@@ -101,11 +101,11 @@ const MAX_PLAYERS = 12;
 const HUES = 12;
 // Three game modes, each with its own maps.
 // color: paint your mannequin to blend in. prop: turn into everyday things (prop hunt).
-// splat: a turn-based paint showdown around a table (see splat-game.js).
+// splat: Black Roulette, a turn-based revolver showdown around a table (see splat-game.js).
 const GAMES = {
   color: ['courtyard', 'gallery', 'mansion', 'market'],
   prop: ['house', 'office', 'diner'],
-  splat: ['studio'],
+  splat: ['crypt'],
 };
 const DEFAULT_SETTINGS = { game: 'color', hideTime: 120, seekTime: 150, seekers: 0, rounds: 3, infect: false, map: 'courtyard', bots: 1 };
 const LIMITS = { hideTime: [20, 240], seekTime: [30, 600], seekers: [0, 5], rounds: [1, 20], bots: [0, 5] };
@@ -172,6 +172,7 @@ function num(v, lo, hi, dflt = 0) {
 
 function createRoom() {
   const room = {
+    chat: [], // the last CHAT_KEEP messages, sent to anyone who joins
     code: makeCode(),
     hostId: null,
     phase: 'lobby',
@@ -182,8 +183,8 @@ function createRoom() {
     mapSeed: crypto.randomInt(1, 2 ** 31 - 1), // decides where the giant toys go
     players: new Map(),
     decoys: [],
-    bots: [], // Color Splat computer players (only while a game runs)
-    splat: null, // Color Splat table state
+    bots: [], // Black Roulette computer players (only while a game runs)
+    splat: null, // Black Roulette table state
     nextWhistle: 0,
     result: null,
     caught: [],
@@ -226,7 +227,7 @@ function addPlayer(room, socket, name, clientId) {
     nextSniff: 0,
     nextTaunt: 0,
     lastPaint: 0,
-    char: -1, // Color Splat character (-1: pick one for me)
+    char: -1, // Black Roulette character (-1: pick one for me)
     dropTimer: null,
   };
   if (room.phase === 'hide' || room.phase === 'seek' || room.phase === 'play') {
@@ -335,7 +336,7 @@ function startGame(room) {
   startRound(room);
 }
 
-// Humans plus bots at a Color Splat table.
+// Humans plus bots at a Black Roulette table.
 function splatSeats(room) {
   return Math.min(splat.SEATS, connectedPlayers(room).length + (room.settings.bots || 0));
 }
@@ -346,7 +347,7 @@ function startRound(room) {
     room.mapId = roundMap(room);
     if (!splat.startRound(room)) {
       room.round -= 1;
-      toLobby(room, 'Color Splat needs 2 players: add a bot or invite a friend.');
+      toLobby(room, 'Black Roulette needs 2 players: add a bot or invite a friend.');
     }
     return;
   }
@@ -461,7 +462,7 @@ setInterval(() => {
   }
 }, 250);
 
-// Color Splat: scheduled moves, bots and turn timers.
+// Black Roulette: scheduled moves, bots and turn timers.
 setInterval(() => {
   for (const room of rooms.values()) if (room.splat) splat.tick(room);
 }, 100);
@@ -483,6 +484,20 @@ setInterval(() => {
 // ---------------------------------------------------------------------------
 // Sockets
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Chat
+// ---------------------------------------------------------------------------
+const CHAT_MAX = 120; // characters per message
+const CHAT_KEEP = 40; // messages a room remembers
+const CHAT_BURST = 5; // messages in a row before the limit kicks in
+const CHAT_REFILL = 1500; // ms to earn one more message
+
+// One line of plain text: no control or direction-changing characters, no runs of spaces.
+function cleanChat(t) {
+  const s = String(t ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').replace(/\s+/g, ' ').trim();
+  return Array.from(s).slice(0, CHAT_MAX).join('');
+}
+
 function ctxOf(socket) {
   const link = links.get(socket.id);
   if (!link) return {};
@@ -507,6 +522,7 @@ function attach(socket, room, p) {
   for (const q of room.players.values()) {
     if (q.paint && q.id !== p.id) socket.emit('paint', { id: q.id, img: q.paint });
   }
+  socket.emit('chat:history', room.chat);
 }
 
 io.on('connection', (socket) => {
@@ -598,12 +614,12 @@ io.on('connection', (socket) => {
     if (!room || room.hostId !== p.id) return;
     if (room.phase !== 'lobby' && room.phase !== 'final') return;
     if (room.settings.game === 'splat') {
-      if (splatSeats(room) < 2) return socket.emit('notice', 'Color Splat needs 2 players: add a bot or invite a friend.');
+      if (splatSeats(room) < 2) return socket.emit('notice', 'Black Roulette needs 2 players: add a bot or invite a friend.');
     } else if (connectedPlayers(room).length < 2) return socket.emit('notice', 'Need at least 2 players to start.');
     startGame(room);
   });
 
-  // Color Splat: pick a character (in the lobby; each one can only be taken once).
+  // Black Roulette: pick a character (in the lobby; each one can only be taken once).
   socket.on('room:char', (c) => {
     const { room, p } = ctxOf(socket);
     if (!room || (room.phase !== 'lobby' && room.phase !== 'final')) return;
@@ -615,19 +631,20 @@ io.on('connection', (socket) => {
     broadcast(room);
   });
 
-  // Color Splat: splat someone (or yourself) on your turn.
+  // Black Roulette: shoot someone (or yourself) on your turn.
   socket.on('splat:fire', (d) => {
     const { room, p } = ctxOf(socket);
     if (!room || !room.splat || !d) return;
     splat.fire(room, p.id, String(d.target || ''));
   });
 
-  // Color Splat: use an item from your tray. The answer carries a Peek Lens result (only for you).
+  // Black Roulette: use an item from your tray. The answer carries a Seer's Eye result (only for you).
   socket.on('splat:item', (d, ack) => {
     const { room, p } = ctxOf(socket);
     const reply = typeof ack === 'function' ? ack : () => {};
     if (!room || !room.splat || !d) return reply({ ok: false });
-    reply(splat.useItem(room, p.id, Math.round(num(d.slot, 0, 9, -1)), d.target ? String(d.target) : null));
+    const want = splat.ITEMS.includes(d.item) ? d.item : null;
+    reply(splat.useItem(room, p.id, Math.round(num(d.slot, 0, 9, -1)), d.target ? String(d.target) : null, want));
   });
 
   socket.on('game:lobby', () => {
@@ -762,6 +779,23 @@ io.on('connection', (socket) => {
     io.to(room.code).emit('fx', { type: 'taunt', id: p.id, point: p.pos.map(r2) });
   });
 
+  socket.on('chat', (text) => {
+    const { room, p } = ctxOf(socket);
+    if (!room || typeof text !== 'string') return;
+    const now = Date.now();
+    // a small bucket of messages that refills over time, so nobody can flood the room
+    p.chatLeft = Math.min(CHAT_BURST, (p.chatLeft ?? CHAT_BURST) + (now - (p.chatAt || now)) / CHAT_REFILL);
+    p.chatAt = now;
+    const t = cleanChat(text);
+    if (!t) return;
+    if (p.chatLeft < 1) return socket.emit('notice', 'Slow down a little: too many messages.');
+    p.chatLeft -= 1;
+    const msg = { id: p.id, name: p.name, hue: p.hue, text: t, at: now };
+    room.chat.push(msg);
+    if (room.chat.length > CHAT_KEEP) room.chat.shift();
+    io.to(room.code).emit('chat', msg);
+  });
+
   socket.on('disconnect', () => {
     const { room, p } = ctxOf(socket);
     links.delete(socket.id);
@@ -769,7 +803,7 @@ io.on('connection', (socket) => {
     p.connected = false;
     p.socketId = null;
     ensureHost(room);
-    // Color Splat: don't keep the table waiting on someone who dropped out.
+    // Black Roulette: don't keep the table waiting on someone who dropped out.
     if (room.splat && room.splat.turn === p.id && room.splat.turnEnd) room.splat.turnEnd = Math.min(room.splat.turnEnd, Date.now() + 6000);
     const grace = room.phase === 'lobby' ? 30000 : 90000;
     clearTimeout(p.dropTimer);

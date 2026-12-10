@@ -11,6 +11,7 @@ import { UI } from './ui.js';
 import { thingDef, thingName } from './things.js';
 import { setCharacterPBR, characterThumbs } from './characters.js';
 import { SplatView } from './splatview.js';
+import { Chat } from './chat.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -96,7 +97,11 @@ function applyRes() {
 }
 function applyGfx() {
   const low = gfx === 'low';
-  world.sun.castShadow = !low;
+  world.sun.castShadow = !low && world.sunShadow !== false;
+  if (world.keyLight) world.keyLight.castShadow = !low;
+  // dark maps (the crypt) turn the soft room light almost off
+  if (scene.environment) scene.environmentIntensity = world.envI ?? 0.5;
+  renderer.toneMappingExposure = world.exposure ?? 1.05;
   applyRes();
   const b = $('mGfx');
   if (b) b.textContent = `Graphics: ${low ? 'low (faster)' : 'high'}`;
@@ -202,7 +207,7 @@ const myAvatar = () => S.players.get(S.me)?.av;
 const nameOf = (id) => S.room?.players.find((p) => p.id === id)?.name || 'Someone';
 const propGame = () => S.room?.settings?.game === 'prop';
 const splatGame = () => S.room?.settings?.game === 'splat';
-// Color Splat: the table takes over the camera, controls and HUD while a game is on.
+// Black Roulette: the table takes over the camera, controls and HUD while a game is on.
 const atTable = () => splatGame() && !!S.room?.splat && ['play', 'results', 'final'].includes(S.room.phase);
 const amPropHider = () => propGame() && amHiderAlive();
 
@@ -257,12 +262,26 @@ const ui = new UI({
 });
 const splatView = new SplatView({
   scene, camera, sfx, fx, ui,
+  world: () => world,
   send: {
     fire: (target) => socket.emit('splat:fire', { target }),
-    item: (slot, target, cb) => socket.emit('splat:item', { slot, target }, cb),
+    item: (slot, target, item, cb) => socket.emit('splat:item', { slot, target, item }, cb),
   },
 });
 for (const ev of ['splat:load', 'splat:fire', 'splat:result', 'splat:item', 'splat:skip', 'splat:timeout']) socket.on(ev, (d) => splatView.on(ev, d));
+
+const chat = new Chat({
+  send: (text) => socket.emit('chat', text),
+  opened: () => input.exitLock(),
+  ping: () => sfx.pick(),
+});
+socket.on('chat:history', (list) => chat.history(list));
+socket.on('chat', (m) => {
+  if (!m || typeof m.text !== 'string') return;
+  chat.add(m);
+  // at the Black Roulette table everyone's seat is known, so the line also pops up over their character
+  if (atTable()) splatView.say(m.id, m.text);
+});
 ui.setMuted(sfx.muted);
 toastLater = (m) => ui.toast(m);
 applyGfx();
@@ -290,6 +309,8 @@ function onJoined(res) {
   const fresh = S.code !== res.code || S.me !== res.you;
   S.me = res.you;
   S.code = res.code;
+  chat.me = res.you;
+  chat.enable(true);
   store.sset('hs:room', res.code);
   history.replaceState(null, '', `/?room=${res.code}`);
   ui.showGame();
@@ -320,6 +341,7 @@ function setInviteBase(base) {
 }
 
 function resetLocal() {
+  document.body.classList.remove('roulette');
   closePaint(true);
   input.exitLock();
   for (const P of S.players.values()) {
@@ -341,6 +363,7 @@ function resetLocal() {
   ui.scoreboard(false);
   ui.hideResults();
   ui.blind(false, 0);
+  chat.enable(false);
 }
 
 function leaveRoom(msg) {
@@ -576,14 +599,14 @@ function enterPhase(phase, prev) {
       } else if (S.mode !== 'spectate') startSpectating();
       break;
     case 'play':
-      // Color Splat: everyone sits down at the table.
+      // Black Roulette: everyone sits down at the table.
       warmShaders();
       closePaint(true);
       fx.clear();
       input.exitLock();
       ui.setLobbyOpen(false);
-      sfx.start();
-      if (me?.role === 'player') ui.banner(`Color Splat · round ${S.room.round}`, `${S.room.splat?.max || 3} clean stars each. Last one standing wins!`, 3200);
+      sfx.toll(0.7);
+      if (me?.role === 'player') ui.banner(`Black Roulette · round ${S.room.round}`, `${S.room.splat?.max || 3} candles each. Last one alive wins.`, 3200);
       else ui.banner('Round in progress', 'The table is full or the round started. Watch and join the next game.', 3200);
       break;
     case 'results': {
@@ -1576,7 +1599,7 @@ function sendState(now, force = false) {
 // ---------------------------------------------------------------------------
 // HUD
 // ---------------------------------------------------------------------------
-const PHASE_NAMES = { lobby: 'LOBBY', hide: 'HIDE', seek: 'HUNT', play: 'SPLAT', results: 'ROUND OVER', final: 'FINAL' };
+const PHASE_NAMES = { lobby: 'LOBBY', hide: 'HIDE', seek: 'HUNT', play: 'ROULETTE', results: 'ROUND OVER', final: 'FINAL' };
 const fmt = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
 
 function updateHud(now) {
@@ -1648,16 +1671,16 @@ function updateHud(now) {
     else hint = isTouch ? 'Practise: aim at a thing and tap 🎭' : 'Practise: click, aim at any thing, press E to become it';
   } else if (s.phase === 'hide' && myRole() === 'hider') hint = isTouch ? 'Find a spot, then tap 🎨 Paint' : 'Find a spot, press E to paint · 1–0 to pose · Space to climb';
   else if (seekNow && amHiderAlive()) hint = 'Stay still! Moving leaves drips · Taunt for points';
-  else if (s.phase === 'lobby') hint = isTouch ? 'Practise: tap 🎨 Paint to try camouflage' : 'Click to look around · WASD move · Space jump · E paint · 1–0 poses';
+  else if (s.phase === 'lobby') hint = isTouch ? 'Practise: tap 🎨 Paint to try camouflage' : 'Click to look around · WASD move · Space jump · E paint · 1–0 poses · Enter chat';
   ui.hint(hint);
 }
 
-// Color Splat: whose turn it is and their clock; the table view draws the rest.
+// Black Roulette: whose turn it is and their clock; the table view draws the rest.
 function updateTableHud(s, me, secs) {
   if (s.phase === 'play') {
     const left = splatView.turnSeconds(S.offset);
     const mine = s.splat.turn === S.me;
-    ui.phase(splatView.turnLabel() || 'SPLAT', left !== null ? fmt(left) : '', mine && left !== null && left <= 5);
+    ui.phase(splatView.turnLabel() || 'ROULETTE', left !== null ? fmt(left) : '', mine && left !== null && left <= 5);
     if (mine && left !== null && left <= 5 && left > 0 && left !== S.lastBeep) {
       S.lastBeep = left;
       sfx.beep();
@@ -1665,7 +1688,7 @@ function updateTableHud(s, me, secs) {
     if (!mine || left === null || left > 5) S.lastBeep = -1;
   } else ui.phase(PHASE_NAMES[s.phase] || '', s.phaseEnd ? fmt(secs) : '', false);
   ui.hiders([]);
-  ui.role(me.role === 'player' ? (me.alive ? '🎯 AT THE TABLE' : '💥 PAINTED OUT') : '👀 WATCHING', me.role === 'player' && me.alive ? 'hider' : '');
+  ui.role(me.role === 'player' ? (me.alive ? '🕯️ AT THE TABLE' : '☠️ SLAIN') : '👀 WATCHING', me.role === 'player' && me.alive ? 'hider' : '');
   ui.blind(false, 0);
   ui.actions({ taunt: false, pose: false });
   ui.crosshair(false, 0);
@@ -1699,6 +1722,7 @@ function frame(now) {
     camera.position.set(Math.cos(a) * 24, 10, Math.sin(a) * 24);
     camera.lookAt(0, 1.5, 0);
   }
+  if (world.tick) world.tick(dt, t);
   fx.update(dt);
   for (const [id, P] of S.players) P.av.update(dt, t, id === S.me ? S.moving && S.onGround : !!(P.tgt && P.tgt.mv));
   renderer.render(scene, camera);
@@ -1729,4 +1753,4 @@ if (urlRoom && store.sget('hs:room') === urlRoom) {
 }
 
 // Debug handle for the browser console (world is a getter because maps rebuild it).
-window.__hs = { S, camera, scene, painter, input, sfx, fx, get world() { return world; } };
+window.__hs = { S, camera, scene, painter, input, sfx, fx, splatView, chat, get world() { return world; } };

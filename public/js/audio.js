@@ -55,7 +55,7 @@ export class Sfx {
     o.stop(t + dur + 0.02);
   }
 
-  noise({ dur = 0.2, vol = 0.3, freq = 1200, q = 1, delay = 0, pan = 0 } = {}) {
+  noise({ dur = 0.2, vol = 0.3, freq = 1200, q = 1, delay = 0, pan = 0, type = 'bandpass' } = {}) {
     const dest = this.out(pan);
     if (!dest) return;
     const t = this.ctx.currentTime + delay;
@@ -66,7 +66,7 @@ export class Sfx {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const f = this.ctx.createBiquadFilter();
-    f.type = 'bandpass';
+    f.type = type;
     f.frequency.value = freq;
     f.Q.value = q;
     const g = this.ctx.createGain();
@@ -103,6 +103,62 @@ export class Sfx {
   }
   pop(vol = 1, pan = 0) { this.tone({ f: 300, to: 1200, dur: 0.1, type: 'square', vol: 0.15 * vol, pan }); this.noise({ dur: 0.15, vol: 0.4 * vol, freq: 900, pan }); }
   lock(on) { this.tone({ f: on ? 400 : 600, to: on ? 250 : 900, dur: 0.09, type: 'square', vol: 0.1 }); }
+  // ---- Black Roulette ----
+  // A revolver shot in a stone room: the crack, the boom, then the walls answer.
+  gunshot(vol = 1, pan = 0) {
+    this.noise({ dur: 0.45, vol: 0.9 * vol, freq: 1100, q: 0.3, pan });
+    this.noise({ dur: 0.9, vol: 0.85 * vol, freq: 220, q: 0.7, type: 'lowpass', pan });
+    this.tone({ f: 120, to: 30, dur: 0.5, type: 'sine', vol: 0.6 * vol, pan });
+    this.noise({ dur: 0.55, vol: 0.22 * vol, freq: 520, q: 0.4, delay: 0.17, pan: -pan });
+    this.noise({ dur: 0.7, vol: 0.11 * vol, freq: 380, q: 0.4, delay: 0.36, pan });
+  }
+  // The hammer falls on a blank: just a dry click.
+  click(vol = 1, delay = 0) {
+    this.tone({ f: 2600, to: 1700, dur: 0.025, type: 'square', vol: 0.16 * vol, delay });
+    this.noise({ dur: 0.045, vol: 0.4 * vol, freq: 4200, q: 2.5, delay });
+  }
+  cock() {
+    this.click(0.7);
+    this.noise({ dur: 0.06, vol: 0.3, freq: 2200, q: 3, delay: 0.1 });
+    this.click(1, 0.16);
+  }
+  // A round sliding into a chamber.
+  chamber(delay = 0) {
+    this.tone({ f: 1500, to: 950, dur: 0.05, type: 'triangle', vol: 0.12, delay });
+    this.noise({ dur: 0.035, vol: 0.3, freq: 3200, q: 3, delay: delay + 0.03 });
+  }
+  // The cylinder spun: a ratchet that slows to a stop.
+  spin(dur = 1.3) {
+    let t = 0;
+    let gap = 0.028;
+    while (t < dur) {
+      this.noise({ dur: 0.018, vol: 0.22, freq: 3800, q: 3, delay: t });
+      t += gap;
+      gap *= 1.11;
+    }
+    this.click(0.9, t);
+  }
+  heartbeat(vol = 1) {
+    this.tone({ f: 62, to: 40, dur: 0.15, type: 'sine', vol: 0.55 * vol });
+    this.tone({ f: 56, to: 36, dur: 0.17, type: 'sine', vol: 0.4 * vol, delay: 0.23 });
+  }
+  ricochet() {
+    this.noise({ dur: 0.08, vol: 0.4, freq: 2600, q: 1 });
+    this.tone({ f: 3300, to: 800, dur: 0.42, type: 'triangle', vol: 0.1, delay: 0.02 });
+  }
+  drink() { for (let i = 0; i < 3; i++) this.tone({ f: 330 - i * 30, to: 170, dur: 0.09, type: 'sine', vol: 0.22, delay: i * 0.13 }); }
+  chains() { for (let i = 0; i < 5; i++) this.noise({ dur: 0.05, vol: 0.22, freq: 2800 + (i % 2) * 900, q: 4, delay: i * 0.06 }); }
+  // A deep bell for a death at the table.
+  toll(vol = 1) {
+    for (const [f, v] of [[98, 0.32], [196, 0.14], [233, 0.08], [294, 0.06]]) this.tone({ f, dur: 2.6, type: 'sine', vol: v * vol });
+  }
+  // A low rumble and a choir-ish drone when a round starts.
+  dread() {
+    this.tone({ f: 55, dur: 2.4, type: 'sawtooth', vol: 0.05 });
+    this.tone({ f: 82.4, dur: 2.4, type: 'sine', vol: 0.12 });
+    this.tone({ f: 110, to: 104, dur: 2.4, type: 'triangle', vol: 0.06 });
+  }
+
   sniff(level) {
     const f = level === 'hot' ? 980 : level === 'warm' ? 640 : 330;
     for (let i = 0; i < 3; i++) this.tone({ f, dur: 0.09, type: 'sine', vol: 0.2, delay: i * 0.11 });

@@ -333,7 +333,7 @@ body.painting #actions, body.painting #poseBar, body.painting #stick, body.paint
   .act-fire { width: 70px; height: 70px; }
 }
 
-/* ===================== Color Splat ===================== */
+/* ===================== Black Roulette (the table) ===================== */
 .mode[data-game="splat"] { grid-column: 1 / -1; }
 #settingsBox.splat .cb-only { display: none; }
 #settingsBox:not(.splat) .splat-only { display: none; }
@@ -402,3 +402,92 @@ body.at-table #stick, body.at-table #poseBar, body.at-table #actions, body.at-ta
   #splatBar .item span { display: none; }
   #splatBar .tgt { padding: 8px 10px; font-size: 0.85rem; }
 }
+
+/* ===================== Chat ===================== */
+#chatBtn { top: calc(10px + var(--safe-t)); right: 116px; z-index: 21; display: none; }
+body.chat-on #chatBtn { display: block; }
+#chatBadge { position: absolute; top: -3px; right: -3px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--ink); font-size: 0.7rem; font-weight: 800; line-height: 19px; text-align: center; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
+#chat { position: fixed; left: 12px; bottom: calc(84px + var(--safe-b)); width: min(340px, calc(100vw - 24px)); z-index: 21; display: none; flex-direction: column; gap: 6px; pointer-events: none; }
+body.chat-on #chat { display: flex; }
+#chatLog { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: min(40vh, 320px); overflow-y: auto; overscroll-behavior: contain; }
+#chatLog:empty { display: none; }
+@keyframes chatIn { from { transform: translateX(-16px); opacity: 0; } }
+#chatLog li { align-self: flex-start; max-width: 100%; background: rgba(27, 21, 48, 0.8); padding: 5px 10px; border-radius: 12px; font-size: 0.85rem; line-height: 1.3; overflow-wrap: anywhere; animation: chatIn 0.25s ease-out; }
+#chatLog li b { margin-right: 2px; }
+#chatLog li.me { background: rgba(58, 42, 104, 0.88); }
+/* closed: only the newest few, and they fade away */
+#chat:not(.open) #chatLog li { animation: chatIn 0.25s ease-out, fadeOut 0.6s ease-in 10s forwards; }
+#chat:not(.open) #chatLog li.old, #chat:not(.open) #chatLog li:nth-last-child(n+6) { display: none; }
+#chat.open #chatLog { pointer-events: auto; background: var(--panel); padding: 8px; border-radius: 14px; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35); }
+#chat.open #chatLog li { background: rgba(255, 255, 255, 0.07); animation: none; }
+#chatForm { display: none; gap: 6px; pointer-events: auto; }
+#chat.open #chatForm { display: flex; }
+#chatInput { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--accent); background: var(--panel); color: var(--text); outline: none; }
+#chatSend { width: 46px; border: 0; border-radius: 12px; background: var(--accent); color: var(--ink); font-size: 1.1rem; font-weight: 800; }
+body.lobby-open #chat { left: 404px; width: min(340px, calc(100vw - 416px)); }
+body.touch #chat { bottom: calc(176px + var(--safe-b)); }
+body.at-table #chat { bottom: calc(180px + var(--safe-b)); }
+body.painting #chat:not(.open) { display: none; }
+@media (max-width: 720px) {
+  #chatBtn { top: calc(62px + var(--safe-t)); right: 12px; }
+  body.chat-on #feed, body.chat-on.at-table #feed { top: calc(112px + var(--safe-t)); }
+  #chat { width: min(300px, calc(100vw - 24px)); }
+  #chatLog li { font-size: 0.78rem; padding: 4px 9px; }
+  /* the lobby fills the screen on phones: no pop-ups over it, the badge counts new messages instead */
+  body.lobby-open #chat { left: 12px; width: calc(100vw - 24px); }
+  body.lobby-open #chat:not(.open) #chatLog { display: none; }
+  body.at-table #chat { bottom: calc(166px + var(--safe-b)); }
+}
+
+/* ----------------------------------------------------------- Black Roulette: the dark theme */
+body.roulette {
+  --ink: #0b0606;
+  --panel: rgba(16, 9, 8, 0.93);
+  --panel-solid: #1a0f0c;
+  --line: rgba(165, 130, 61, 0.28);
+  --text: #ecdfc2;
+  --muted: #a8977a;
+  --accent: #c9a24a;
+  --accent-2: #c9a24a;
+  --pink: #c8352b;
+  background: #050303;
+}
+body.roulette .card, body.roulette .panel { box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7), inset 0 0 0 1px rgba(165, 130, 61, 0.16); }
+body.roulette .overlay { background: radial-gradient(ellipse at center, rgba(24, 4, 4, 0.55), rgba(0, 0, 0, 0.85)); }
+body.roulette h2, body.roulette h3.section, body.roulette #phaseName, body.roulette .room-code, body.roulette #splatPrompt { font-family: Georgia, "Times New Roman", serif; }
+body.roulette #banner h2 { font-family: Georgia, "Times New Roman", serif; font-weight: 700; letter-spacing: 2px; color: #e9d6a6; text-shadow: 0 2px 0 #000, 0 0 26px rgba(200, 30, 20, 0.65), 0 8px 30px rgba(0, 0, 0, 0.85); }
+body.roulette #banner p { border: 1px solid rgba(165, 130, 61, 0.3); }
+body.roulette #phaseName { color: #d2352a; letter-spacing: 3px; }
+body.roulette #phasePill, body.roulette #roleBadge { border: 1px solid rgba(165, 130, 61, 0.28); }
+body.roulette .btn.primary { background: linear-gradient(180deg, #8a1a14, #4a0a08); color: #f2e2bf; border: 1px solid rgba(201, 162, 74, 0.5); }
+body.roulette #toast .t { background: #120808; color: #ecdfc2; border: 1px solid rgba(165, 130, 61, 0.4); }
+body.roulette #feed .item { border: 1px solid rgba(165, 130, 61, 0.2); }
+body.roulette .mode.on { box-shadow: 0 0 0 2px #c8352b, 0 0 18px rgba(200, 40, 30, 0.35); }
+/* the table HUD */
+body.roulette #splatHud::before { content: ""; position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, rgba(0, 0, 0, 0) 52%, rgba(0, 0, 0, 0.6) 100%); }
+body.roulette #splatPods { border: 1px solid rgba(165, 130, 61, 0.35); }
+body.roulette #splatPods .pc.paint { background: rgba(170, 20, 20, 0.35); }
+body.roulette #splatPods .pc.dud { background: rgba(220, 210, 190, 0.12); }
+body.roulette #splatPods .flag { background: #5a0d0a; color: #f2d9a0; border: 1px solid rgba(201, 162, 74, 0.5); }
+body.roulette #splatSeats li { border: 1px solid rgba(165, 130, 61, 0.2); border-left: 5px solid var(--c); }
+body.roulette #splatSeats li.turn { box-shadow: 0 0 0 2px #c8352b, 0 0 18px rgba(200, 40, 30, 0.55); }
+body.roulette #splatSeats .st { letter-spacing: 0; padding-top: 6px; }
+body.roulette #splatSeats .st i { position: relative; display: inline-block; width: 7px; height: 14px; margin: 0 3px; border-radius: 2px 2px 1px 1px; background: #4d433c; vertical-align: middle; }
+body.roulette #splatSeats .st i.on { background: #e8dcc0; }
+body.roulette #splatSeats .st i.on::before { content: ""; position: absolute; left: 0; top: -9px; width: 7px; height: 9px; border-radius: 50% 50% 45% 45%; background: radial-gradient(circle at 50% 70%, #fff3c4, #ff9a2a 55%, rgba(255, 80, 0, 0) 75%); }
+body.roulette #splatBar { border: 1px solid rgba(165, 130, 61, 0.3); box-shadow: 0 6px 30px rgba(0, 0, 0, 0.7); }
+body.roulette #splatBar.mine { border-color: #c8352b; box-shadow: 0 0 0 1px #c8352b, 0 0 26px rgba(200, 40, 30, 0.4); }
+body.roulette #splatBar .tgt { color: #f2e2bf; background: linear-gradient(180deg, color-mix(in srgb, var(--c, #6c1a14) 50%, #1a0d0a), #140908); border: 1px solid rgba(201, 162, 74, 0.4); box-shadow: 0 3px 0 rgba(0, 0, 0, 0.6); }
+body.roulette #splatBar .tgt.self { background: linear-gradient(180deg, #8a1a14, #3a0806); }
+body.roulette #splatBar .tgt.cancel { background: rgba(255, 255, 255, 0.06); }
+body.roulette #splatBar .item { background: rgba(165, 130, 61, 0.1); border-color: rgba(165, 130, 61, 0.25); }
+body.roulette #splatBar .item.on { border-color: #c8352b; background: rgba(200, 40, 30, 0.2); }
+/* the character picker */
+body.roulette .char-card { background: linear-gradient(170deg, color-mix(in srgb, var(--c) 40%, #0b0606), #0b0606 85%); border-color: rgba(165, 130, 61, 0.25); }
+body.roulette .char-card.on { border-color: #c8352b; box-shadow: 0 0 0 3px rgba(200, 40, 30, 0.35); }
+body.roulette .char-card b { font-family: Georgia, "Times New Roman", serif; color: #ecdfc2; }
+body.roulette .act-paint { background: linear-gradient(135deg, #5a0d0a, #2a0605); color: #f2e2bf; border: 1px solid rgba(201, 162, 74, 0.45); }
+/* shot: your screen goes red at the edges */
+#splatFlash { position: fixed; inset: 0; pointer-events: none; z-index: 19; opacity: 0; background: radial-gradient(ellipse at center, rgba(120, 0, 0, 0) 38%, rgba(150, 0, 0, 0.82) 100%); }
+#splatFlash.on { animation: hurt 1.2s ease-out; }
+@keyframes hurt { 0% { opacity: 1; } 100% { opacity: 0; } }

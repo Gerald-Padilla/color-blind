@@ -11,7 +11,7 @@ The host picks the mode in the lobby:
 
 - **Color Blind**: paint your mannequin to blend into the scenery and strike a pose. Move slowly during the hunt, because you leave paint drips.
 - **Prop Blind**: turn into the everyday things around you (a chair, a lamp, a laundry basket, a fire extinguisher…) and hide in plain sight. Props run much faster than Color Blind hiders but noticeably slower than seekers (6.4 vs 7.6 m/s), so you can break away, change into something else and hide again. Inspired by Call of Duty's Prop Hunt, with its lock, decoy and whistle rules plus a burst into copies (see [Prop Blind](#prop-blind) below).
-- **Color Splat**: a turn-based paint showdown for 2–6 players around a round table, with bots to fill empty seats. Pick one of eight colourful characters, then take turns firing the Splatter (at someone else or at yourself) and use items to tip the odds. Last one with clean stars wins the round. The turn and loading loop is inspired by Buckshot Roulette; the items, characters, room and look are Color Blind's own (see [Color Splat](#color-splat) below).
+- **Black Roulette**: a dark, turn-based revolver showdown for 2–6 players around a table in a candle-lit crypt, with bots to fill empty seats. Pick one of eight gothic characters, then take turns pulling the trigger (on someone else or on yourself) and use cursed items to tip the odds. Last one alive wins the round. The turn and loading loop is inspired by Buckshot Roulette; the items, characters, crypt and look are this game's own (see [Black Roulette](#black-roulette) below).
 
 ### Color Blind maps
 
@@ -36,11 +36,11 @@ Real-life places at real-life size, filled with about 70 kinds of everyday thing
 
 The loose things (boxes, bins, plants, toys, tools, cushions…) are re-shuffled every round.
 
-### Color Splat map
+### Black Roulette map
 
 | Map | What's there |
 |---|---|
-| **Paint Studio** | A bright art studio with a palette-topped round table on a rainbow rug, easels, paintings, bookshelves, paint cans and bunting. Walk around it in the lobby; the game seats everyone at the table |
+| **The Crypt** | A dark stone vault lit by wall torches, a brazier and a candle chandelier, with coffins, a sarcophagus, skull piles, cobwebs, a hanging cage and drifting embers. In the middle stands a round table carved with glowing runes. Walk around it in the lobby; the game seats everyone at the table |
 
 ## Run it
 
@@ -104,7 +104,7 @@ The same steps work on other Node.js hosts that support WebSockets (Railway, Fly
 
 **Scoring:** Seekers get 100 per splat and +50 each if every hider is found. Hiders get 1 point per second survived during the hunt, +100 for surviving the round, and +15 per taunt.
 
-**Host settings:** game mode, map, hide time (default 2 minutes), hunt time, number of seekers (auto = 1 per 4 players), rounds, and an option where splatted hiders join the seekers. Seeker duty rotates so everyone gets a turn. In Color Splat the hide, hunt and seeker settings are hidden and a **Bots** setting appears instead.
+**Host settings:** game mode, map, hide time (default 2 minutes), hunt time, number of seekers (auto = 1 per 4 players), rounds, and an option where splatted hiders join the seekers. Seeker duty rotates so everyone gets a turn. In Black Roulette the hide, hunt and seeker settings are hidden and a **Bots** setting appears instead.
 
 ### Prop Blind
 
@@ -123,7 +123,7 @@ The rounds, timers, roles and scoring are the same as Color Blind. What changes:
 
 The abilities follow Call of Duty's Prop Hunt ([Black Ops 6 guide](https://www.destructoid.com/black-ops-6-prop-hunt-guide-how-to-play-and-all-available-maps/), [Cold War mode guide](https://callofduty.com/blog/2020/12/black-ops-cold-war-prop-hunt-mode-spotlight-guide)), with a burst into copies instead of a stun.
 
-### Color Splat
+### Black Roulette
 
 Up to 6 seats around the table. Humans sit first; the host's **Bots** setting (0–5, default 1) fills the rest, so you can play alone against bots. Anyone who joins after the round starts watches until the next one.
 
@@ -131,38 +131,48 @@ Up to 6 seats around the table. Humans sit first; the host's **Bots** setting (0
 
 | Character | | |
 |---|---|---|
-| 🦊 **Tango** the Fox | 🫧 **Bloop** the Slime | 🐰 **Rosie** the Bunny |
-| 🤖 **Sprocket** the Robot | 🐸 **Moss** the Frog | 🐙 **Inky** the Octopus |
-| 🐻 **Cobalt** the Bear | 🐲 **Ember** the Dragon | |
+| 💀 **Mortis** the Skeleton | 🧛 **Vesper** the Vampire | ⚗️ **Morrow** the Plague Doctor |
+| 🧙 **Agatha** the Witch | 🌑 **Grim** the Hooded One | 🧟 **Gristle** the Ghoul |
+| 😈 **Cinder** the Imp | ⚔️ **Sable** the Dark Knight | |
 
 **A round:**
 
-1. Everyone starts with the same number of **clean stars** (2–4, random each round).
-2. The **Splatter** is loaded with 2–8 pods, some **paint** and some **duds** (always at least one of each). Everyone sees how many of each go in, but not the order.
-3. On your turn, use as many items as you like, then fire at anyone, yourself included. Paint wipes off one of their stars. A dud does nothing.
-4. Fire a dud at yourself and you **go again**. Anything else passes the turn.
-5. When the Splatter is empty it's loaded again, and everyone gets new items: 1 each in round 1 and 2 each after that, up to 6 held.
-6. Lose all your stars and you're painted out. The last one with clean stars wins the round.
+1. Everyone starts with the same number of **candles** (lives): 2–4, random each round.
+2. The **revolver** is loaded with 2–6 rounds, some **live** and some **blanks** (always at least one of each). Everyone sees how many of each go in, but not the order: the rounds stand on the table, go into the cylinder one by one, and the cylinder is spun.
+3. On your turn, use as many items as you like, then shoot anyone, yourself included. A live round snuffs out one of their candles. A blank only clicks.
+4. Shoot yourself with a blank and you **go again**. Anything else passes the turn.
+5. When the revolver is empty it's loaded again, and everyone gets new items: 1 each in round 1 and 2 each after that, up to 6 held.
+6. Lose your last candle and you're slain. The last one alive wins the round.
 
-You have 30 seconds per turn. After that, the Splatter fires at a random opponent by itself.
+You have 30 seconds per turn. After that, the revolver goes off at a random opponent by itself.
 
 **Items:**
 
 | Item | What it does |
 |---|---|
-| 🔍 Peek Lens | See whether the next pod is paint or a dud. Only you see it |
-| 🧽 Sponge | Get one clean star back |
-| 🌀 Pump | Pop the next pod out without firing it. Everyone sees what it was |
-| 🖌️ Big Brush | Your next paint hit wipes off 2 stars |
-| 🍯 Glue Pot | Pick a player: they skip their next turn |
-| 🔄 Color Swap | Flip the next pod: paint becomes a dud, a dud becomes paint |
-| ☂️ Umbrella | Blocks the next paint pod that would hit you |
-| ↩️ Spinner | Reverse the turn order |
-| 🧲 Magnet | Pull a random item out of another player's tray |
+| 👁️ Seer's Eye | See whether the next round is live or a blank. Only you see it |
+| 🩸 Blood Vial | Relight one of your candles (one life back) |
+| 🪝 Grave Hook | Pull the next round out without firing it. Everyone sees what it was |
+| 🔥 Hellfire Round | Your next live hit snuffs out 2 candles |
+| ⛓️ Shackles | Pick a player: they lose their next turn |
+| 🔮 Hex | Curse the next round: live becomes a blank, a blank becomes live |
+| 🛡️ Ward | Stops the next live round that would hit you |
+| ⏳ Hourglass | Reverse the turn order (only with 3 or more players alive) |
+| ✋ Thief's Hand | Steal a random item from another player's tray |
 
-**Scoring:** +25 for every star you wipe off someone else, +10 each time you bravely fire a dud at yourself, and +100 for winning the round. Scores add up over the rounds.
+After you use an item, your buttons come back about a second later, so you can use another or shoot.
 
-The turn-and-load loop follows Buckshot Roulette's rules as described in these guides: [casino.org](https://www.casino.org/blog/how-to-play-buckshot-roulette-rules-items-strategy/), [Wikipedia](https://en.wikipedia.org/wiki/Buckshot_Roulette), [Dot Esports](https://dotesports.com/indies/news/all-items-in-buckshot-roulette-listed), [Destructoid](https://www.destructoid.com/all-items-and-uses-in-buckshot-roulette/). Color Splat swaps the shotgun for a paint Splatter, the health charges for clean stars and the items for paint-themed ones, and seats up to 6 players instead of 2.
+**Scoring:** +25 for every candle you snuff out on someone else, +10 each time you bravely shoot yourself with a blank, and +100 for winning the round. Scores add up over the rounds.
+
+**Look and sound:** the crypt is kept as dark as it can be while staying playable, lit mostly by torches, candles and one lamp over the table. The hammer cocks before every shot. A live round gives a muzzle flash, smoke, recoil and a screen shake, and the one it hits bleeds: a spray of blood and drops that leave stains on the table and floor for the rest of the round. A Ward makes the shot ricochet instead. When you're shot your screen flashes red at the edges. Every sound is made in code: the gunshot, the dry click of a blank, the cylinder spinning, rounds being chambered, a heartbeat when the gun points at you and a bell when someone dies. The blood is stylised, with no gore beyond that.
+
+The turn-and-load loop follows Buckshot Roulette's rules as described in these guides: [casino.org](https://www.casino.org/blog/how-to-play-buckshot-roulette-rules-items-strategy/), [Wikipedia](https://en.wikipedia.org/wiki/Buckshot_Roulette), [Dot Esports](https://dotesports.com/indies/news/all-items-in-buckshot-roulette-listed), [Destructoid](https://www.destructoid.com/all-items-and-uses-in-buckshot-roulette/). Black Roulette swaps the shotgun for a six-chamber revolver, the health charges for candles and the items for its own, and seats up to 6 players instead of 2. The dark gothic look (crypt, characters, items, HUD) is original to this game.
+
+### Chat
+
+Everyone in the room can chat: in the lobby, during rounds and on the results screens. Press **Enter** (or tap 💬) to type, **Enter** to send and **Esc** to close. New messages pop up at the bottom left for a few seconds, and the 💬 button counts the ones you haven't seen. At the Black Roulette table, other players' messages also appear as speech bubbles over their characters. In the hide-and-seek modes there are no bubbles, so chatting never gives away a hiding spot.
+
+Players who join late see the last 40 messages. Messages are plain text, up to 120 characters. Each player can send 5 in a row, then about one every 1.5 seconds, so nobody can flood the room.
 
 ### Controls
 
@@ -183,10 +193,11 @@ On a computer, every button shows its keyboard shortcut.
 | Lock in place (Prop Blind) | R | 🔒 button |
 | Decoy (Prop Blind) | G | 👥 button |
 | Burst into copies (Prop Blind) | V | ✨ button |
-| Use an item (Color Splat) | 1–6 | Tap it in your tray |
-| Splat someone (Color Splat) | Click their button | Tap their button |
-| Splat yourself (Color Splat) | S | Tap **Splat yourself** |
-| Cancel picking a target (Color Splat) | Esc | Tap **Cancel** |
+| Use an item (Black Roulette) | 1–6 | Tap it in your tray |
+| Shoot someone (Black Roulette) | Click their 🔫 button | Tap their 🔫 button |
+| Shoot yourself (Black Roulette) | S | Tap **Shoot yourself** |
+| Cancel picking a target (Black Roulette) | Esc | Tap **Cancel** |
+| Chat | Enter, type, Enter to send (Esc closes) | 💬 button |
 | Scores | Hold Tab | Menu |
 
 Slow device? The game lowers its resolution automatically when frames get slow, and switches to low graphics if that isn't enough. You can also set **Graphics** to low in the menu (☰).
@@ -198,8 +209,8 @@ The seeker's camera keeps 0.3 m away from walls and props, so you can't see thro
 ## Project layout
 
 ```
-server.js            rooms, round flow, scoring, join links and QR codes (Express + Socket.IO)
-splat-game.js        Color Splat rules: seats, pods, turns, items, bots
+server.js            rooms, round flow, scoring, chat, join links and QR codes (Express + Socket.IO)
+splat-game.js        Black Roulette rules: seats, rounds in the revolver, turns, items, bots
 public/index.html    page layout: home, lobby, HUD, paint panel, overlays
 public/style.css     styling (desktop + phone)
 public/js/main.js    game loop, networking, movement, camera, splatting
@@ -207,9 +218,10 @@ public/js/world.js   building toolkit: lighting, materials, colliders, stairs, w
 public/js/maps.js    the four Color Blind maps
 public/js/propmaps.js the three Prop Blind maps (house, office, diner)
 public/js/things.js  the everyday things players can turn into (Prop Blind)
-public/js/splatmap.js the Color Splat paint studio and its table
-public/js/characters.js the eight Color Splat characters and their reactions
-public/js/splatview.js the Color Splat table: seats, the Splatter, camera, HUD and controls
+public/js/splatmap.js the Black Roulette crypt, its lighting and its table
+public/js/characters.js the eight Black Roulette characters and their reactions
+public/js/splatview.js the Black Roulette table: seats, the revolver and rounds, gunshots and blood, camera, HUD and controls
+public/js/chat.js    room chat: the 💬 button, the message log and the typing box
 public/js/props.js   furniture and decorations, including framed procedural paintings
 public/js/avatar.js  the paintable human mannequin, its poses, disguises and collision size
 public/js/painter.js paint mode: tools, colour picker, undo
