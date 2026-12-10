@@ -138,11 +138,11 @@ Up to 6 seats around the table. Humans sit first; the host's **Bots** setting (0
 **A round:**
 
 1. Everyone starts with the same number of **candles** (lives): 2–4, random each round.
-2. The **revolver** is loaded with 2–6 rounds, some **live** and some **blanks** (always at least one of each). Everyone sees how many of each go in, but not the order: the rounds stand on the table, go into the cylinder one by one, and the cylinder is spun.
+2. The **revolver** is loaded with 2–6 rounds, some **live** and some **blanks** (always at least one of each). Everyone sees how many of each go in, but not the order: the rounds stand on the table, go into the cylinder one by one, and the cylinder is spun. The **In the cylinder** strip at the top shows what's left as cartridges: brass with a copper bullet for each live round, a crimped nickel case for each blank.
 3. On your turn, use as many items as you like, then shoot anyone, yourself included. A live round snuffs out one of their candles. A blank only clicks.
 4. Shoot yourself with a blank and you **go again**. Anything else passes the turn.
 5. When the revolver is empty it's loaded again, and everyone gets new items: 1 each in round 1 and 2 each after that, up to 6 held.
-6. Lose your last candle and you're slain. The last one alive wins the round.
+6. Lose your last candle and you're slain: you fall off your stool and lie on the floor for the rest of the round. The last one alive wins the round.
 
 You have 30 seconds per turn. After that, the revolver goes off at a random opponent by itself.
 
@@ -150,7 +150,7 @@ You have 30 seconds per turn. After that, the revolver goes off at a random oppo
 
 | Item | What it does |
 |---|---|
-| 👁️ Seer's Eye | See whether the next round is live or a blank. Only you see it |
+| 👁️ Seer's Eye | See whether the next round is live or a blank (it shows you the cartridge). Only you see it |
 | 🩸 Blood Vial | Relight one of your candles (one life back) |
 | 🪝 Grave Hook | Pull the next round out without firing it. Everyone sees what it was |
 | 🔥 Hellfire Round | Your next live hit snuffs out 2 candles |
@@ -164,7 +164,13 @@ After you use an item, your buttons come back about a second later, so you can u
 
 **Scoring:** +25 for every candle you snuff out on someone else, +10 each time you bravely shoot yourself with a blank, and +100 for winning the round. Scores add up over the rounds.
 
-**Look and sound:** the crypt is kept as dark as it can be while staying playable, lit mostly by torches, candles and one lamp over the table. The hammer cocks before every shot. A live round gives a muzzle flash, smoke, recoil and a screen shake, and the one it hits bleeds: a spray of blood and drops that leave stains on the table and floor for the rest of the round. A Ward makes the shot ricochet instead. When you're shot your screen flashes red at the edges. Every sound is made in code: the gunshot, the dry click of a blank, the cylinder spinning, rounds being chambered, a heartbeat when the gun points at you and a bell when someone dies. The blood is stylised, with no gore beyond that.
+**Look and sound:** the crypt is kept as dark as it can be while staying playable, lit mostly by torches, candles and one lamp over the table. The hammer cocks before every shot. A live round gives a muzzle flash, smoke, recoil and a screen shake. A Ward makes the shot ricochet instead.
+
+**Blood:** whoever is hit bleeds: a burst of red mist, blood on their character, and a spray of drops that land on the table and floor (fast ones smear into streaks). A pool spreads on the table in front of them, they keep dripping for a few seconds, and the blood runs over the table's edge onto the floor. It all stays until the round ends. When you're the one shot, your screen flashes red and blood splatters across the edges of it and runs down. The blood is stylised, with no gore beyond that.
+
+**Death:** a slain player is thrown back by the shot, topples off their stool and hits the floor with a thud. A pool of blood spreads out from under them and their soul drifts up and fades. The game waits a moment longer after a death so everyone sees it. If it's you, the camera floats up over your body, **YOU ARE DEAD** fills the screen, the crypt loses its colour for the rest of the round, and a "You are dead" tag stays on your bar while you watch.
+
+Every sound is made in code: the gunshot, the dry click of a blank, the cylinder spinning, rounds being chambered, a heartbeat when the gun points at you, a body hitting the floor, blood dripping, and a bell when someone dies.
 
 The turn-and-load loop follows Buckshot Roulette's rules as described in these guides: [casino.org](https://www.casino.org/blog/how-to-play-buckshot-roulette-rules-items-strategy/), [Wikipedia](https://en.wikipedia.org/wiki/Buckshot_Roulette), [Dot Esports](https://dotesports.com/indies/news/all-items-in-buckshot-roulette-listed), [Destructoid](https://www.destructoid.com/all-items-and-uses-in-buckshot-roulette/). Black Roulette swaps the shotgun for a six-chamber revolver, the health charges for candles and the items for its own, and seats up to 6 players instead of 2. The dark gothic look (crypt, characters, items, HUD) is original to this game.
 
@@ -220,7 +226,7 @@ public/js/propmaps.js the three Prop Blind maps (house, office, diner)
 public/js/things.js  the everyday things players can turn into (Prop Blind)
 public/js/splatmap.js the Black Roulette crypt, its lighting and its table
 public/js/characters.js the eight Black Roulette characters and their reactions
-public/js/splatview.js the Black Roulette table: seats, the revolver and rounds, gunshots and blood, camera, HUD and controls
+public/js/splatview.js the Black Roulette table: seats, the revolver and rounds, gunshots, blood and deaths, camera, HUD and controls
 public/js/chat.js    room chat: the 💬 button, the message log and the typing box
 public/js/props.js   furniture and decorations, including framed procedural paintings
 public/js/avatar.js  the paintable human mannequin, its poses, disguises and collision size

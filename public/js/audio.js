@@ -152,6 +152,22 @@ export class Sfx {
   toll(vol = 1) {
     for (const [f, v] of [[98, 0.32], [196, 0.14], [233, 0.08], [294, 0.06]]) this.tone({ f, dur: 2.6, type: 'sine', vol: v * vol });
   }
+  // a body hitting the stone floor
+  thud(vol = 1, pan = 0) {
+    this.tone({ f: 85, to: 38, dur: 0.28, type: 'sine', vol: 0.55 * vol, pan });
+    this.noise({ dur: 0.22, vol: 0.4 * vol, freq: 260, q: 0.8, type: 'lowpass', pan });
+    this.noise({ dur: 0.12, vol: 0.18 * vol, freq: 900, q: 0.6, delay: 0.02, pan });
+  }
+  // a breath of air rising as the soul leaves
+  soul(vol = 1) {
+    this.noise({ dur: 1.8, vol: 0.07 * vol, freq: 1700, q: 6 });
+    this.tone({ f: 330, to: 660, dur: 1.9, type: 'sine', vol: 0.035 * vol });
+    this.tone({ f: 494, to: 990, dur: 1.9, type: 'sine', vol: 0.02 * vol, delay: 0.15 });
+  }
+  // a slow drip onto stone
+  drip(vol = 1) {
+    this.tone({ f: 1400 + Math.random() * 500, to: 700, dur: 0.06, type: 'sine', vol: 0.05 * vol });
+  }
   // A low rumble and a choir-ish drone when a round starts.
   dread() {
     this.tone({ f: 55, dur: 2.4, type: 'sawtooth', vol: 0.05 });

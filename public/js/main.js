@@ -1688,7 +1688,7 @@ function updateTableHud(s, me, secs) {
     if (!mine || left === null || left > 5) S.lastBeep = -1;
   } else ui.phase(PHASE_NAMES[s.phase] || '', s.phaseEnd ? fmt(secs) : '', false);
   ui.hiders([]);
-  ui.role(me.role === 'player' ? (me.alive ? '🕯️ AT THE TABLE' : '☠️ SLAIN') : '👀 WATCHING', me.role === 'player' && me.alive ? 'hider' : '');
+  ui.role(me.role === 'player' ? (me.alive ? '🕯️ AT THE TABLE' : '☠️ YOU ARE DEAD') : '👀 WATCHING', me.role === 'player' && me.alive ? 'hider' : '');
   ui.blind(false, 0);
   ui.actions({ taunt: false, pose: false });
   ui.crosshair(false, 0);

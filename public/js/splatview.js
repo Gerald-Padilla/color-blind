@@ -3,7 +3,7 @@
 // only shows them and sends choices. (Messages still say "splat", "paint" and "dud": a live round is
 // a "paint" pod and a blank a "dud", from when this mode was Color Splat.)
 import * as THREE from 'three';
-import { Character, CHARACTERS } from './characters.js';
+import { Character, CHARACTERS, DIE_LAND } from './characters.js';
 import { TABLE } from './splatmap.js';
 
 export const ITEM_INFO = {
@@ -207,6 +207,71 @@ function blot(g, x, y, r, color) {
     g.fill();
   }
 }
+// ---------------------------------------------------------------- cartridges, drawn
+// A revolver cartridge standing up, its base at (x, y), h tall. A live round is a brass case with
+// a copper bullet and a red seal at the mouth; a blank is a longer nickel case crimped shut.
+function metal(g, l, r, cols) {
+  const grd = g.createLinearGradient(l, 0, r, 0);
+  cols.forEach((c, i) => grd.addColorStop(i / (cols.length - 1), c));
+  return grd;
+}
+function drawCartridge(g, x, y, h, live) {
+  const w = h * 0.36;
+  const l = x - w / 2;
+  const r = x + w / 2;
+  const rimH = h * 0.065;
+  const caseH = live ? h * 0.56 : h * 0.78;
+  const top = y - rimH - caseH;
+  const shell = live ? ['#6b480f', '#f6d983', '#c8952f', '#563a0b'] : ['#4e5156', '#f1f3f5', '#a9adb4', '#3d4044'];
+  g.save();
+  g.lineWidth = Math.max(1, h * 0.025);
+  g.strokeStyle = 'rgba(0,0,0,0.6)';
+  // the bullet (live) or the crimp (blank)
+  g.beginPath();
+  if (live) {
+    g.moveTo(l + w * 0.05, top + 1);
+    g.quadraticCurveTo(l + w * 0.02, y - h + h * 0.13, x, y - h);
+    g.quadraticCurveTo(r - w * 0.02, y - h + h * 0.13, r - w * 0.05, top + 1);
+    g.fillStyle = metal(g, l, r, ['#4d1c06', '#f0a06a', '#b9592a', '#3f1504']);
+  } else {
+    const ch = h * 0.13;
+    g.moveTo(l, top + 1);
+    for (let i = 0; i <= 6; i++) {
+      const px = l + (w * i) / 6;
+      g.lineTo(px, top - (i % 2 ? ch : ch * 0.55) * Math.sin((i / 6) * Math.PI) - (i % 2 ? 0 : ch * 0.2));
+    }
+    g.lineTo(r, top + 1);
+    g.fillStyle = metal(g, l, r, ['#3d4044', '#d9dce0', '#8c9097', '#2f3235']);
+  }
+  g.closePath();
+  g.fill();
+  g.stroke();
+  // the case and its rim
+  g.fillStyle = metal(g, l, r, shell);
+  g.fillRect(l, top, w, caseH + 1);
+  g.strokeRect(l, top, w, caseH + 1);
+  g.fillStyle = metal(g, l - w * 0.08, r + w * 0.08, shell);
+  g.fillRect(l - w * 0.08, y - rimH, w * 1.16, rimH);
+  g.strokeRect(l - w * 0.08, y - rimH, w * 1.16, rimH);
+  if (live) {
+    g.fillStyle = '#b3121a';
+    g.fillRect(l + 1, top + h * 0.015, w - 2, h * 0.04);
+  } else {
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    g.fillRect(l + 1, top + h * 0.05, w - 2, h * 0.015);
+  }
+  g.restore();
+}
+function cartridgeURL(live) {
+  const cv = document.createElement('canvas');
+  cv.width = 32;
+  cv.height = 80;
+  drawCartridge(cv.getContext('2d'), 16, 78, 75, live);
+  return cv.toDataURL();
+}
+const BULLET = { live: cartridgeURL(true), blank: cartridgeURL(false) };
+const bulletImg = (live, cls = 'bul') => `<img class="${cls}" src="${live ? BULLET.live : BULLET.blank}" alt="${live ? 'live round' : 'blank'}">`;
+
 // a ragged star of fire for the muzzle flash
 const FLASH_TEX = spriteTex((g, w) => {
   const c = w / 2;
@@ -226,6 +291,7 @@ const FLASH_TEX = spriteTex((g, w) => {
 });
 const SMOKE_TEX = spriteTex(radial([[0, 'rgba(170,162,150,0.6)'], [0.6, 'rgba(120,112,104,0.25)'], [1, 'rgba(90,85,80,0)']]), 64);
 const MIST_TEX = spriteTex(radial([[0, 'rgba(140,4,10,0.95)'], [0.5, 'rgba(110,2,8,0.55)'], [1, 'rgba(70,0,4,0)']]), 64);
+const SOUL_TEX = spriteTex(radial([[0, 'rgba(225,238,255,0.95)'], [0.3, 'rgba(160,190,240,0.5)'], [1, 'rgba(70,90,150,0)']]), 64);
 const WARD_TEX = spriteTex(radial([[0, 'rgba(200,240,255,0.9)'], [0.5, 'rgba(110,200,255,0.35)'], [1, 'rgba(60,140,255,0)']]), 64);
 const POOL_TEX = spriteTex((g, w) => {
   blot(g, w / 2, w / 2, w * 0.3, 'rgba(70,2,6,0.95)');
@@ -233,6 +299,16 @@ const POOL_TEX = spriteTex((g, w) => {
 }, 256);
 const DROP_GEO = new THREE.SphereGeometry(1, 6, 4);
 const DROP_MAT = new THREE.MeshBasicMaterial({ color: '#6a0309' });
+const STAIN_MAX = 1500; // blood stains kept on the table and floor this round (oldest go first)
+const DROP_MAX = 800; // drops of blood in the air at once
+const _m4 = new THREE.Matrix4();
+const _p = new THREE.Vector3();
+const _p2 = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _s = new THREE.Vector3();
+const _qq = new THREE.Quaternion();
+const _yAxis = new THREE.Vector3(0, 1, 0);
+const _zAxis = new THREE.Vector3(0, 0, 1);
 const STAIN_GEO = new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2);
 const STAIN_MAT = new THREE.MeshStandardMaterial({ color: BLOOD, roughness: 0.2, metalness: 0, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
 const POOL_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
@@ -423,8 +499,22 @@ export class SplatView {
     this.hammerWant = 0;
     this.hellfire = false;
     this.flashT = 0;
-    this.parts = []; // smoke, flashes, sparks and drops of blood in flight
-    this.stains = []; // blood left on the table and the floor this round
+    this.parts = []; // smoke, flashes and sparks
+    // Blood: drops in flight and the stains they leave, each drawn as one instanced mesh, so a
+    // table soaked in it still draws fast. Pools are a few big flat shapes.
+    this.drops = [];
+    this.dropMesh = new THREE.InstancedMesh(DROP_GEO, DROP_MAT, DROP_MAX);
+    this.stainMesh = new THREE.InstancedMesh(STAIN_GEO, STAIN_MAT, STAIN_MAX);
+    for (const m of [this.dropMesh, this.stainMesh]) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.frustumCulled = false;
+      m.count = 0; // drawn (as nothing) from the start, so their shaders are ready before the first shot
+      this.group.add(m);
+    }
+    this.stainN = 0;
+    this.pools = [];
+    this.bleeders = []; // the wounded keep bleeding for a while
+    this.deathCam = null; // you were just slain: the camera rises over your body
     this.label = labelSprite(400, 128, 1.4);
     this.label.position.set(0, TOP + 0.85, 0);
     this.label.visible = false;
@@ -457,6 +547,9 @@ export class SplatView {
     for (const p of this.parts) this.endPart(p);
     this.parts = [];
     this.clearStains();
+    this.deathCam = null;
+    this.showDead(false);
+    document.body.classList.remove('dead-view');
     this.recoil = 0;
     const flash = this.world()?.flash;
     if (flash) flash.intensity = 0;
@@ -511,6 +604,8 @@ export class SplatView {
         seat.ch.setOut(false);
       }
       this.clearStains();
+      this.deathCam = null;
+      this.showDead(false);
       this.targeting = null;
     }
 
@@ -739,7 +834,7 @@ export class SplatView {
       this.group.add(m);
       rounds.push(m);
     }
-    this.drawLabel(`🔴 ${d.paint} live  ·  ⚪ ${d.dud} blank${d.dud === 1 ? '' : 's'}`);
+    this.drawLoadLabel(d.paint, d.dud);
     this.label.visible = true;
     this.restGun(this.s?.turn);
     rounds.forEach((m, i) => this.tween(0.35, (k) => {
@@ -767,11 +862,39 @@ export class SplatView {
       this.spinCyl(TAU * (2 + Math.floor(Math.random() * 6) / 6), 1.05);
     }, loaded);
     this.tween(0.1, null, () => { this.label.visible = false; }, loaded + 0.5);
-    this.ui.feed(`🕯️ The revolver is loaded: <b>${d.paint}</b> live, <b>${d.dud}</b> blank${d.dud === 1 ? '' : 's'}`);
+    this.ui.feed(`🕯️ The revolver is loaded: <b>${d.paint}</b> ${bulletImg(true, 'bul-i')} live, <b>${d.dud}</b> ${bulletImg(false, 'bul-i')} blank${d.dud === 1 ? '' : 's'}`);
     const mine = d.dealt?.[this.me];
     if (mine && mine.length) this.ui.toast(`You got ${mine.map((it) => `${ITEM_INFO[it].icon} ${ITEM_INFO[it].name}`).join(' and ')}`);
     this.sfx.dread();
     this.busyUntil = performance.now() + 600;
+  }
+
+  // Over the table while loading: the rounds lined up as cartridges, and how many of each.
+  drawLoadLabel(paint, dud) {
+    const cv = this.label.userData.cv;
+    const g = cv.getContext('2d');
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.fillStyle = 'rgba(14,8,7,0.92)';
+    roundRect(g, 6, 6, cv.width - 12, cv.height - 12, 18);
+    g.fill();
+    g.lineWidth = 5;
+    g.strokeStyle = '#8a6a30';
+    g.stroke();
+    const step = 30;
+    const gap = 22;
+    const total = (paint + dud) * step + (paint && dud ? gap : 0);
+    let x = cv.width / 2 - total / 2 + step / 2;
+    for (let i = 0; i < paint + dud; i++) {
+      if (i === paint && paint) x += gap;
+      drawCartridge(g, x, 78, 62, i < paint);
+      x += step;
+    }
+    g.fillStyle = '#ead9b3';
+    g.font = `bold 26px ${SERIF}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(`${paint} live  ·  ${dud} blank${dud === 1 ? '' : 's'}`, cv.width / 2, 100);
+    this.label.material.map.needsUpdate = true;
   }
 
   drawLabel(text) {
@@ -859,10 +982,18 @@ export class SplatView {
       } else {
         this.bleed(to, dir, at, d.dmg, d.out);
         at.ch.flinch('hit');
-        if (d.at === this.me) this.hurtFlash();
+        if (d.at === this.me) {
+          this.hurtFlash();
+          this.bloodScreen(d.out || d.dmg > 1);
+        }
         if (d.out) {
-          at.ch.setOut(true);
+          at.ch.die();
           this.tween(0.01, null, () => this.sfx.toll(), 0.4);
+          this.tween(0.01, null, () => this.landed(at), DIE_LAND);
+          if (d.at === this.me) {
+            this.deathCam = { t: 0, dur: 4.8 }; // (frame time, so it keeps pace with the fall)
+            this.tween(0.01, null, () => this.showDead(true), 0.75);
+          }
         }
       }
     } else {
@@ -878,13 +1009,14 @@ export class SplatView {
     else if (d.blocked) msg = `🛡️ ${shooter} shot ${victim}, but the Ward turned the bullet`;
     else msg = `🩸 ${shooter} shot ${victim}${d.big ? ' with a Hellfire Round' : ''}${d.dmg > 1 ? ` (−${d.dmg} 🕯️)` : ''}${d.out ? ': ☠️ slain!' : ''}`;
     setTimeout(() => this.ui.feed(msg), 200);
-    // put the revolver back down
+    // put the revolver back down (and watch someone who was slain fall)
+    if (d.out && !d.blocked && d.paint) this.focus = at.root.position.clone().setY(0.7);
     this.tween(0.1, null, () => {
       by.ch.setAiming(false);
       this.aim = null;
       this.restGun(this.s?.turn);
-      this.focus = null;
     }, 1.1);
+    this.tween(0.1, null, () => { this.focus = null; }, d.out ? 2.4 : 1.1);
     this.busyUntil = performance.now() + 1200;
   }
 
@@ -924,7 +1056,7 @@ export class SplatView {
         sound = 'drink';
         break;
       case 'pump': {
-        msg = `🪝 ${who} hooked out a ${d.paint ? '<b>live</b> round 🔴' : '<b>blank</b> ⚪'}`;
+        msg = `🪝 ${who} hooked out a ${d.paint ? '<b>live</b> round' : '<b>blank</b>'} ${bulletImg(!!d.paint, 'bul-i')}`;
         const r = makeRound(d.paint);
         const a = this.gun.position.clone();
         r.position.copy(a);
@@ -1057,70 +1189,245 @@ export class SplatView {
     this.tween(1.3, null, () => m0.dispose());
   }
 
-  // A hit: red mist, blood on the character, a spray of drops that land on the table and the
-  // floor, and a pool spreading in front of them.
+  // A hit: a burst of red mist, blood on the character, a spray of drops that land on the table
+  // and the floor (fast ones smear into streaks), a pool spreading on the table in front of them,
+  // and they keep bleeding for a while.
   bleed(at, dir, seat, dmg, out) {
-    seat.ch.splat(BLOOD, 3 + dmg * 3, this.gun.position.clone());
-    for (let i = 0; i < 3; i++) {
+    seat.ch.splat(BLOOD, 6 + dmg * 3, this.gun.position.clone());
+    for (let i = 0; i < 5; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: MIST_TEX, depthWrite: false, transparent: true, rotation: Math.random() * TAU }));
-      s.position.copy(at).addScaledVector(dir, 0.1 + i * 0.09);
-      const size = 0.22 + i * 0.12;
-      this.part(s, 0.4 + i * 0.12, (k) => {
-        s.scale.setScalar(size * (0.5 + k * 1.3));
-        s.material.opacity = 0.9 * (1 - k);
+      s.position.copy(at).addScaledVector(dir, 0.08 + i * 0.08).add(_p.set((Math.random() - 0.5) * 0.1, (Math.random() - 0.5) * 0.1, (Math.random() - 0.5) * 0.1));
+      const size = 0.24 + i * 0.12 + (out ? 0.1 : 0);
+      this.part(s, 0.45 + i * 0.13, (k, dt) => {
+        s.position.y -= dt * 0.12;
+        s.scale.setScalar(size * (0.5 + k * 1.4));
+        s.material.opacity = 0.92 * (1 - k);
       }, true);
     }
-    const n = (out ? 44 : 28) + dmg * 8;
+    const n = (out ? 130 : 80) + dmg * 24;
     for (let i = 0; i < n; i++) {
-      const back = Math.random() < 0.25; // most go on past the head, some spray back
-      const v = dir.clone().multiplyScalar((back ? -0.7 : 1) * (1.1 + Math.random() * 2.4))
-        .add(new THREE.Vector3((Math.random() - 0.5) * 1.6, Math.random() * 1.4 + 0.3, (Math.random() - 0.5) * 1.6));
-      this.drop(at.clone().addScaledVector(dir, back ? -0.15 : 0.12), v, 0.007 + Math.random() * 0.016);
+      const back = Math.random() < 0.22; // most go on past the head, some spray back
+      const v = dir.clone().multiplyScalar((back ? -0.7 : 1) * (1.2 + Math.random() * 2.8))
+        .add(_p.set((Math.random() - 0.5) * 1.8, Math.random() * 1.5 + 0.3, (Math.random() - 0.5) * 1.8));
+      const r = 0.006 + Math.random() ** 2 * 0.024;
+      this.drop(at.clone().addScaledVector(dir, back ? -0.15 : 0.12), v, r);
     }
-    this.pool(seat, out ? 0.62 : 0.34, out ? 2.4 : 1.3);
+    // a few heavy gouts that land close by
+    for (let i = 0; i < 10 + dmg * 4; i++) {
+      const v = dir.clone().multiplyScalar(0.4 + Math.random() * 0.9).add(_p.set((Math.random() - 0.5) * 0.7, Math.random() * 0.6, (Math.random() - 0.5) * 0.7));
+      this.drop(at.clone().addScaledVector(dir, 0.05), v, 0.018 + Math.random() * 0.016);
+    }
+    this.pool(seat, out ? 0.8 : 0.45, out ? 2.8 : 1.6);
+    const now = performance.now();
+    this.bleeders.push({ seat, until: now + (out ? 0 : 5500), edgeAt: now + 1000, edgeUntil: now + (out ? 12000 : 8000), next: 0, nextEdge: 0 });
   }
 
+  // A drop of blood in flight (it leaves a stain where it lands).
   drop(p, v, r) {
-    const m = new THREE.Mesh(DROP_GEO, DROP_MAT);
-    m.position.copy(p);
-    m.scale.setScalar(r);
-    this.part(m, 3, (k, dt) => {
-      v.y -= 9.8 * dt;
-      m.position.addScaledVector(v, dt);
-      const onTable = Math.hypot(m.position.x, m.position.z) < TABLE.r - 0.01 && m.position.y > TOP - 0.06;
+    if (this.drops.length >= DROP_MAX) return;
+    this.drops.push({ p: p.clone(), v: v.clone(), r, t: 0 });
+  }
+
+  updateDrops(dt) {
+    const m = this.dropMesh;
+    let n = 0;
+    this.drops = this.drops.filter((d) => {
+      d.t += dt;
+      d.v.y -= 9.8 * dt;
+      d.p.addScaledVector(d.v, dt);
+      const onTable = Math.hypot(d.p.x, d.p.z) < TABLE.r - 0.01 && d.p.y > TOP - 0.06;
       const floor = onTable ? TOP : 0;
-      if (m.position.y <= floor + 0.004) {
-        this.stain(m.position.x, floor, m.position.z, r * (2.2 + Math.random() * 2.6));
+      if (d.p.y <= floor + 0.004) {
+        this.stain(d.p.x, floor, d.p.z, d.r * (2.2 + Math.random() * 2.6), d.v);
         return false;
       }
+      if (d.t > 3) return false;
+      // stretched along its path, like a falling drop
+      const sp = d.v.length();
+      _qq.setFromUnitVectors(_yAxis, _dir.copy(d.v).divideScalar(sp || 1));
+      _m4.compose(d.p, _qq, _s.set(d.r, d.r * (1 + Math.min(2.2, sp * 0.28)), d.r));
+      m.setMatrixAt(n++, _m4);
       return true;
     });
+    m.count = n;
+    if (n) m.instanceMatrix.needsUpdate = true;
   }
 
-  stain(x, y, z, r) {
-    const m = new THREE.Mesh(STAIN_GEO, STAIN_MAT);
-    m.position.set(x, y + 0.003 + Math.random() * 0.001, z);
-    m.scale.set(r, 1, r * (0.7 + Math.random() * 0.6));
-    m.rotation.y = Math.random() * TAU;
-    this.group.add(m);
-    this.stains.push(m);
-    if (this.stains.length > 320) this.stains.shift().removeFromParent();
+  // A stain where a drop landed: round if it fell slowly, a streak if it was flying fast.
+  stain(x, y, z, r, v = null) {
+    const i = this.stainN % STAIN_MAX;
+    this.stainN += 1;
+    const sp = v ? Math.hypot(v.x, v.z) : 0;
+    const yaw = sp > 0.05 ? Math.atan2(v.x, v.z) : Math.random() * TAU;
+    _qq.setFromAxisAngle(_yAxis, yaw);
+    _m4.compose(_p.set(x, y + 0.003 + (i % 9) * 0.00012, z), _qq, _s.set(r * (0.7 + Math.random() * 0.35), 1, r * (1 + Math.min(2.4, sp * 0.6))));
+    const m = this.stainMesh;
+    m.setMatrixAt(i, _m4);
+    m.count = Math.min(this.stainN, STAIN_MAX);
+    m.instanceMatrix.needsUpdate = true;
   }
 
+  // A pool spreading on the table in front of someone who was hit.
   pool(seat, size, dur) {
     const r = TABLE.r - 0.36;
+    this.spread(_p.set(Math.cos(seat.angle) * r, TOP + 0.004, Math.sin(seat.angle) * r), size, dur, 0.25);
+  }
+
+  spread(at, size, dur, delay = 0) {
     const m = new THREE.Mesh(POOL_GEO, POOL_MAT);
-    m.position.set(Math.cos(seat.angle) * r, TOP + 0.004, Math.sin(seat.angle) * r);
+    m.position.copy(at);
     m.rotation.y = Math.random() * TAU;
     m.scale.setScalar(0.01);
     this.group.add(m);
-    this.stains.push(m);
-    this.tween(dur, (k) => m.scale.setScalar(Math.max(0.01, size * Math.sqrt(k))), null, 0.25);
+    this.pools.push(m);
+    this.tween(dur, (k) => m.scale.setScalar(Math.max(0.01, size * Math.sqrt(k))), null, delay);
   }
 
   clearStains() {
-    for (const m of this.stains) m.removeFromParent();
-    this.stains = [];
+    for (const m of this.pools) m.removeFromParent();
+    this.pools = [];
+    this.drops = [];
+    this.bleeders = [];
+    this.stainN = 0;
+    this.dropMesh.count = 0;
+    this.stainMesh.count = 0;
+  }
+
+  // The wounded drip onto the table for a while, and the blood on the table runs over the edge
+  // and drips onto the floor.
+  updateBleeding(dt) {
+    const now = performance.now();
+    this.bleeders = this.bleeders.filter((b) => {
+      const { seat } = b;
+      const inward = _dir.set(-seat.root.position.x, 0, -seat.root.position.z).normalize();
+      if (now < b.until && seat.ch.dieT < 0) {
+        b.next -= dt;
+        if (b.next <= 0) {
+          b.next = 0.06 + Math.random() * 0.14;
+          const h = seat.ch.head.getWorldPosition(_p2).addScaledVector(inward, 0.16);
+          h.y -= 0.12 + Math.random() * 0.08;
+          h.x += (Math.random() - 0.5) * 0.12;
+          h.z += (Math.random() - 0.5) * 0.12;
+          this.drop(h, inward.clone().multiplyScalar(0.4 + Math.random() * 0.6).setY(0.1), 0.006 + Math.random() * 0.008);
+        }
+      }
+      if (now > b.edgeAt && now < b.edgeUntil) {
+        b.nextEdge -= dt;
+        if (b.nextEdge <= 0) {
+          b.nextEdge = 0.18 + Math.random() * 0.4;
+          const a = seat.angle + (Math.random() - 0.5) * 0.25;
+          const R = TABLE.r + 0.006;
+          this.drop(_p2.set(Math.cos(a) * R, TOP - 0.03, Math.sin(a) * R), _p.set(0, -0.05, 0), 0.007 + Math.random() * 0.007);
+          if (Math.random() < 0.3) this.sfx.drip?.(0.7);
+        }
+      }
+      return now < Math.max(b.until, b.edgeUntil);
+    });
+  }
+
+  // A slain body hits the floor: a thud, dust, splashes, a pool spreading out from under it, and
+  // the soul drifting up out of it.
+  landed(seat) {
+    if (!this.active || seat.ch.dieT < 0) return;
+    const p = seat.ch.bodyPoint(new THREE.Vector3());
+    this.sfx.thud(1, this.panOf(p));
+    this.shake = Math.max(this.shake, 0.25);
+    this.puff(p.clone().setY(0.06), _dir.set(0, 0.15, 0), 6, 0.8);
+    for (let i = 0; i < 26; i++) {
+      this.drop(p.clone().setY(0.22), _p.set((Math.random() - 0.5) * 2.4, 0.6 + Math.random() * 1.3, (Math.random() - 0.5) * 2.4), 0.007 + Math.random() * 0.014);
+    }
+    const head = seat.ch.head.getWorldPosition(new THREE.Vector3());
+    this.spread(head.lerp(p, 0.45).setY(0.004), 1.35, 4.5);
+    this.soul(p);
+  }
+
+  soul(p) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: SOUL_TEX, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0, fog: false }));
+    const from = p.clone();
+    this.part(s, 3.4, (k) => {
+      s.position.set(from.x + Math.sin(k * 7) * 0.07, from.y + 0.1 + smooth(k) * 2.4, from.z + Math.cos(k * 5) * 0.05);
+      s.scale.set(0.32 + k * 0.3, 0.62 + k * 0.6, 1);
+      s.material.opacity = Math.min(1, k * 5) * (1 - k) * 0.7;
+    }, true);
+    for (let i = 0; i < 12; i++) {
+      const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: SOUL_TEX, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0, fog: false }));
+      const o = new THREE.Vector3((Math.random() - 0.5) * 0.5, Math.random() * 0.3, (Math.random() - 0.5) * 0.5);
+      const rise = 1.2 + Math.random() * 1.6;
+      const size = 0.04 + Math.random() * 0.05;
+      const delay = Math.random() * 0.4;
+      this.part(m, 2.6 + Math.random(), (k) => {
+        const kk = Math.max(0, k - delay);
+        m.position.copy(from).add(o).setY(from.y + o.y + kk * rise);
+        m.scale.setScalar(size);
+        m.material.opacity = kk > 0 ? Math.min(1, kk * 8) * (1 - k) : 0;
+      }, true);
+    }
+    this.sfx.soul?.();
+  }
+
+  // Blood on your screen when you're hit: splatters near the edges that run down and fade.
+  bloodScreen(heavy) {
+    const cv = this.bloodCv;
+    if (!cv) return;
+    const W = Math.max(64, Math.round(innerWidth / 2));
+    const H = Math.max(64, Math.round(innerHeight / 2));
+    if (cv.width !== W || cv.height !== H) {
+      cv.width = W;
+      cv.height = H;
+    }
+    const g = cv.getContext('2d');
+    g.clearRect(0, 0, W, H);
+    const m = Math.min(W, H);
+    const n = heavy ? 16 : 8;
+    for (let i = 0; i < n; i++) {
+      let x = Math.random() * W;
+      let y = Math.random() * H;
+      const edge = i % 4;
+      if (edge === 0) y = Math.random() * m * 0.2;
+      else if (edge === 1) y = H - Math.random() * m * 0.15;
+      else if (edge === 2) x = Math.random() * m * 0.2;
+      else x = W - Math.random() * m * 0.2;
+      const r = m * (0.025 + Math.random() * (heavy ? 0.08 : 0.05));
+      const col = Math.random() < 0.5 ? 'rgba(120,0,8,0.93)' : 'rgba(82,0,5,0.9)';
+      blot(g, x, y, r, col);
+      if (Math.random() < 0.75) {
+        // a run down the glass
+        const len = r * (1.5 + Math.random() * 4.5);
+        g.fillStyle = col;
+        g.fillRect(x - r * 0.11, y, r * 0.22, len);
+        g.beginPath();
+        g.arc(x, y + len, r * 0.18, 0, TAU);
+        g.fill();
+      }
+    }
+    cv.classList.remove('on');
+    void cv.offsetWidth;
+    cv.classList.add('on');
+  }
+
+  // "You are dead": big for a few seconds when you're slain.
+  showDead(on) {
+    const el = this.deadEl;
+    if (!el) return;
+    clearTimeout(this.deadT);
+    el.classList.toggle('show', !!on);
+    if (on) {
+      this.sfx.dread?.();
+      this.deadT = setTimeout(() => el.classList.remove('show'), 4200);
+    }
+  }
+
+  // The Seer's Eye shows you the next round (only you).
+  reveal(live) {
+    const el = this.seerEl;
+    if (!el) return;
+    el.innerHTML = `${bulletImg(live, 'bul-big')}<div><b>Next round: ${live ? 'LIVE' : 'BLANK'}</b><span>Only you can see this.</span></div>`;
+    el.classList.toggle('live', live);
+    el.classList.remove('show');
+    void el.offsetWidth;
+    el.classList.add('show');
+    clearTimeout(this.seerT);
+    this.seerT = setTimeout(() => el.classList.remove('show'), 2800);
   }
 
   // A Ward stopping a bullet: a flash of pale light and sparks.
@@ -1208,6 +1515,8 @@ export class SplatView {
       }
       return true;
     });
+    this.updateDrops(dt);
+    this.updateBleeding(dt);
 
     // everyone looks at the action: the target being aimed at, else whoever's turn it is
     const turnSeat = this.s?.turn ? this.seats.get(this.s.turn) : null;
@@ -1236,7 +1545,16 @@ export class SplatView {
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
-    if (mine) {
+    const dc = this.deathCam;
+    if (dc && (dc.t += dt) > dc.dur) this.deathCam = null;
+    if (mine && this.deathCam) {
+      // you were just slain: the camera floats up over your own body on the floor
+      const body = mine.ch.bodyPoint(new THREE.Vector3());
+      const k = Math.min(1, dc.t / dc.dur);
+      const inward = new THREE.Vector3(-body.x, 0, -body.z).normalize();
+      want.copy(body).addScaledVector(inward, 1.6 - k * 0.3).setY(2.1 + k * 1.1);
+      look.copy(body).lerp(new THREE.Vector3(0, TOP, 0), 0.18);
+    } else if (mine) {
       const p = mine.root.position;
       const out = new THREE.Vector3(p.x, 0, p.z).normalize();
       // high behind your own character and off to the side, so they don't hide the table
@@ -1325,10 +1643,7 @@ export class SplatView {
         if (res?.error) this.ui.toast(res.error);
         return this.renderHud();
       }
-      if (item === 'lens' && res.peek) {
-        const live = res.peek === 'paint';
-        this.ui.banner(live ? '🔴 Next round: LIVE' : '⚪ Next round: BLANK', 'Only you can see this.', 2600);
-      }
+      if (item === 'lens' && res.peek) this.reveal(res.peek === 'paint');
     });
     this.renderHud();
   }
@@ -1353,6 +1668,16 @@ export class SplatView {
     this.flashEl = document.createElement('div');
     this.flashEl.id = 'splatFlash';
     document.body.appendChild(this.flashEl);
+    this.bloodCv = document.createElement('canvas');
+    this.bloodCv.id = 'splatBlood';
+    $('splatHud').prepend(this.bloodCv); // over the table, under the HUD
+    this.seerEl = document.createElement('div');
+    this.seerEl.id = 'seerCard';
+    $('splatHud').appendChild(this.seerEl);
+    this.deadEl = document.createElement('div');
+    this.deadEl.id = 'deadTag';
+    this.deadEl.innerHTML = '<div class="dt-skull">☠</div><div class="dt-title">You are dead</div><div class="dt-sub">Your last candle has gone out. Watch the rest of the round.</div>';
+    document.body.appendChild(this.deadEl);
     $('splatTray').addEventListener('click', (e) => {
       const b = e.target.closest('[data-slot]');
       if (b) this.useSlot(Number(b.dataset.slot));
@@ -1406,7 +1731,14 @@ export class SplatView {
     const flags = [];
     if (s.swapped) flags.push('<span class="flag swap">🔮 next round hexed</span>');
     if (s.brush) flags.push('<span class="flag brush">🔥 Hellfire loaded</span>');
-    $('splatPods').innerHTML = `<span class="pl">In the cylinder</span><span class="pc paint" title="Live rounds">🔴 ${Math.max(0, lp)}</span><span class="pc dud" title="Blanks">⚪ ${Math.max(0, ld)}</span><span class="dir" title="Turn order">${s.dir > 0 ? '↻' : '↺'}</span>${flags.join('')}`;
+    const nl = Math.max(0, lp);
+    const nd = Math.max(0, ld);
+    const rounds = nl + nd
+      ? `<span class="rounds">${nl ? `<span class="pc paint" title="${nl} live round${nl === 1 ? '' : 's'}">${bulletImg(true).repeat(nl)}</span>` : ''}${nd ? `<span class="pc dud" title="${nd} blank${nd === 1 ? '' : 's'}">${bulletImg(false).repeat(nd)}</span>` : ''}</span>`
+      : '<span class="pc empty">empty</span>';
+    $('splatPods').innerHTML = `<span class="pl">In the cylinder</span>${rounds}<span class="dir" title="Turn order">${s.dir > 0 ? '↻' : '↺'}</span>${flags.join('')}`;
+    const deadNow = play && seated && !(s.hp[me] > 0);
+    document.body.classList.toggle('dead-view', deadNow);
 
     // everyone at the table
     $('splatSeats').innerHTML = s.seats.map((id) => {
@@ -1436,7 +1768,7 @@ export class SplatView {
     const others = s.seats.filter((id) => id !== me && s.hp[id] > 0);
     if (!play) prompt = '';
     else if (!seated) prompt = '👀 Watching the table';
-    else if (!(s.hp[me] > 0)) prompt = '☠️ You are dead this round. Watch the rest…';
+    else if (!(s.hp[me] > 0)) prompt = '<span class="dead-pill">☠ You are dead</span> Watch the rest of the round…';
     else if (s.turn === me) {
       if (this.targeting) {
         const info = ITEM_INFO[this.targeting.item];

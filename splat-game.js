@@ -19,6 +19,7 @@ const TURN_MS = 30000; // then the revolver goes off at a random opponent by its
 const AWAY_MS = 6000; // the same for a player who dropped out
 const FIRE_MS = 1100; // aim and cock the hammer before the shot
 const AFTER_MS = 1400; // pause to see what happened
+const DEATH_MS = 1700; // and a little longer when someone is slain, to see them fall
 const LOAD_MS = 3800; // rounds are shown on the table, loaded and the cylinder spun
 const SKIP_MS = 1600;
 const ITEM_MS = 950;
@@ -261,9 +262,11 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
         delete s.glued[target];
         delete s.umbrella[target];
       }
+      const wait = AFTER_MS + (out ? DEATH_MS : 0);
+      s.busy = now() + wait + 400;
       emit(room, 'splat:result', { by: id, at: target, paint: pod, dmg, blocked, out, big, self, no: s.shotNo });
       broadcast(room);
-      later(room, AFTER_MS, () => nextTurn(room, id, self && !pod));
+      later(room, wait, () => nextTurn(room, id, self && !pod));
     });
     return true;
   }

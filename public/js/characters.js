@@ -1,6 +1,6 @@
 // Black Roulette characters: eight grim regulars of the crypt table.
 // Each is built from simple shapes on the same rig (body, head, two arms, eyes), so the table can
-// animate any of them: idle, blink, aim, flinch when shot, slump when slain.
+// animate any of them: idle, blink, aim, flinch when shot, and fall off the stool when slain.
 import * as THREE from 'three';
 
 export const CHARACTERS = [
@@ -15,6 +15,10 @@ export const CHARACTERS = [
 ];
 
 const SEAT_Y = 0.5; // stool height
+const LIE_Y = 0.3; // where the body ends up when it lies on the floor
+// The death fall: thrown back by the shot, off the stool, onto the floor (seconds from the shot).
+export const DIE_LAND = 0.74; // when the body hits the floor
+const DIE_END = 4;
 let PBR = false;
 export function setCharacterPBR(v) {
   PBR = !!v;
@@ -314,6 +318,7 @@ const _v = new THREE.Vector3();
 const _n = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 0, 1);
+const _axis = new THREE.Vector3();
 const paintMats = new Map();
 
 export class Character {
@@ -342,6 +347,9 @@ export class Character {
     this.lookYaw = 0;
     this.lookWant = 0;
     this.blobs = [];
+    this.dieT = -1; // seconds into the death fall (-1: alive)
+    this.fallDir = new THREE.Vector3(0, 0, -1); // which way the body falls (local, away from the table)
+    this.side = 1;
   }
 
   // Head height above the root (for name tags and aiming).
@@ -364,8 +372,37 @@ export class Character {
     this.aimWant = on ? 1 : 0;
   }
 
-  setOut(on) {
-    this.outWant = on ? 1 : 0;
+  // Slain (or back at the start of a round). `fall`: play the death fall; otherwise someone who
+  // is already dead (say, when you join mid-round) is simply lying on the floor.
+  setOut(on, fall = false) {
+    if (on) {
+      if (this.outWant === 1) return;
+      this.outWant = 1;
+      this.side = Math.random() < 0.5 ? -1 : 1;
+      // backwards, away from the table, and well to one side (so it's seen from across the table)
+      const a = this.side * (0.7 + Math.random() * 0.25);
+      this.fallDir.set(Math.sin(a), 0, -Math.cos(a));
+      this.dieT = fall ? 0 : DIE_END;
+      if (!fall) this.out = 1;
+    } else {
+      this.outWant = 0;
+      this.out = 0;
+      this.dieT = -1;
+      this.body.quaternion.identity();
+      this.body.position.set(0, SEAT_Y, 0);
+      this.head.rotation.set(0, 0, 0);
+    }
+  }
+
+  die() {
+    this.react = null;
+    this.body.position.x = 0;
+    this.setOut(true, true);
+  }
+
+  // Where the body is now (world): the middle of the torso.
+  bodyPoint(v = new THREE.Vector3()) {
+    return this.body.localToWorld(v.set(0, 0.3, 0));
   }
 
   flinch(kind) {
@@ -434,9 +471,10 @@ export class Character {
     this.lookYaw += (this.lookWant - this.lookYaw) * (1 - Math.exp(-dt * 5));
     const ph = this.phase;
     const breathe = Math.sin(t * 2.1 + ph);
-    this.body.position.y = SEAT_Y + breathe * 0.008 - this.out * 0.06;
+    if (this.dieT >= 0) return this.updateDeath(dt);
+    this.body.position.set(0, SEAT_Y + breathe * 0.008 - this.out * 0.06, 0);
     this.body.scale.set(1 + breathe * 0.012, 1 - breathe * 0.01, 1);
-    this.body.rotation.x = this.out * 0.32;
+    this.body.rotation.set(this.out * 0.32, 0, 0);
     this.head.rotation.set(this.out * 0.45, this.lookYaw * (1 - this.out), Math.sin(t * 0.9 + ph) * 0.05 * (1 - this.out));
 
     // reactions
@@ -479,6 +517,32 @@ export class Character {
     this.blinkT = Math.max(0, this.blinkT - dt);
     const open = this.out > 0.5 ? 0.12 : this.blinkT > 0 ? 0.12 : 1;
     for (const e of this.eyes) e.scale.y += (open - e.scale.y) * Math.min(1, dt * 30);
+  }
+
+  // Slain: the shot throws the head and shoulders back, the body topples off the stool (faster
+  // and faster, like a real fall), hits the floor with a small bounce and lies still, limp.
+  updateDeath(dt) {
+    this.dieT = Math.min(DIE_END, this.dieT + dt);
+    const T = this.dieT;
+    const kick = T < 0.14 ? Math.sin((T / 0.14) * (Math.PI / 2)) : Math.max(0, 1 - (T - 0.14) / 0.35);
+    const f = Math.min(1, Math.max(0, (T - 0.08) / (DIE_LAND - 0.08)));
+    const fall = f * f;
+    const after = T - DIE_LAND;
+    const bounce = after > 0 && after < 0.35 ? Math.sin((after / 0.35) * Math.PI) * 0.045 : 0;
+    const d = this.fallDir;
+    _axis.set(d.z, 0, -d.x); // turning about this tips the body's up towards d
+    this.body.quaternion.setFromAxisAngle(_axis, Math.min(1.52, kick * 0.38 + fall * 1.5) - bounce * 1.4);
+    this.body.position.set(d.x * 0.52 * fall, SEAT_Y + (LIE_Y - SEAT_Y) * fall + bounce, d.z * 0.52 * fall);
+    this.body.scale.set(1, 1, 1);
+    // the head snaps back, then rolls limply to one side
+    this.head.rotation.set(-kick * 0.55 + fall * 0.15, this.side * 0.55 * fall, this.side * 0.3 * fall);
+    // arms flung up by the shot, then lying along the body
+    this.arms.forEach((a, i) => {
+      const s = i === 0 ? -1 : 1;
+      a.rotation.x = -1.05 - kick * 0.9 + (0.8 + kick * 0.9) * fall;
+      a.rotation.z = s * (-0.18 + 0.55 * fall);
+    });
+    for (const e of this.eyes) e.scale.y += (0.12 - e.scale.y) * Math.min(1, dt * 30);
   }
 
   dispose() {
