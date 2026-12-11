@@ -6,6 +6,7 @@
 // in the vault, rats creep along the walls, and a cage hangs on a long chain in one corner.
 import * as THREE from 'three';
 import { toTexture } from './textures.js';
+import { Reflector } from '/vendor/three/examples/jsm/objects/Reflector.js';
 
 export const TABLE = { r: 1.2, h: 0.8 }; // table radius and top height (metres)
 const H = 4.8; // wall height; the vault above is lost in the dark
@@ -479,6 +480,8 @@ const MIST_FRAG = /* glsl */ `
   uniform float uLayer;
   uniform float uLamp;
   uniform float uFlash;
+  uniform float uThick; // 1, or more in a fog
+  uniform vec3 uTint; // the weather's colour in it
   uniform vec4 uBodies[6];
   varying vec3 vW;
   ${NOISE}
@@ -502,39 +505,186 @@ const MIST_FRAG = /* glsl */ `
     float wall = max(abs(vW.x) / 7.9, abs(vW.z) / 6.9);
     dens += m * mix(0.3, 1.0, smoothstep(0.45, 0.98, wall));
     float pool = (1.0 - smoothstep(1.0, 3.4, length(vW.xz))) * uLamp;
-    vec3 col = mix(vec3(0.03, 0.032, 0.045), vec3(0.3, 0.18, 0.1), pool) + vec3(0.4, 0.46, 0.7) * uFlash;
-    gl_FragColor = vec4(col, clamp(dens, 0.0, 1.0) * (0.42 - uLayer * 0.09));
+    vec3 col = mix(vec3(0.03, 0.032, 0.045), vec3(0.3, 0.18, 0.1), pool) + vec3(0.4, 0.46, 0.7) * uFlash + uTint;
+    gl_FragColor = vec4(col, clamp(dens * uThick, 0.0, 1.0) * (0.42 - uLayer * 0.09));
     ${OUT}
   }
 `;
 // The night outside a barred window: dark clouds, rain streaking down, and the lightning.
 const SKY_VERT = /* glsl */ `
   varying vec2 vUv;
+  varying vec3 vW;
   void main() {
     vUv = uv;
+    vW = (modelMatrix * vec4(position, 1.0)).xyz;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 const SKY_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uFlash;
+  uniform float uKind; // 0 storm, 1 fog, 2 blood moon, 3 snow
   varying vec2 vUv;
+  varying vec3 vW;
   ${NOISE}
   void main() {
     vec2 uv = vUv;
     float c = fbm(uv * vec2(2.2, 3.0) + vec2(uTime * 0.015, 0.0));
-    vec3 col = mix(vec3(0.006, 0.008, 0.016), vec3(0.035, 0.042, 0.07), smoothstep(0.3, 0.85, c));
-    float x = uv.x * 30.0 + uv.y * 4.0;
-    float id = floor(x);
-    float s = fract(uv.y * 1.6 + uTime * (2.4 + hash(vec2(id, 3.0))) + hash(vec2(id, 5.0)) * 9.0);
-    float line = 1.0 - smoothstep(0.0, 0.12, abs(fract(x) - 0.5));
-    float rain = step(0.45, hash(vec2(id, 7.0))) * line * smoothstep(0.0, 0.04, s) * (1.0 - smoothstep(0.04, 0.3, s));
-    col += vec3(0.35, 0.4, 0.5) * rain * 0.16;
+    vec3 col;
+    if (uKind < 0.5) {
+      col = mix(vec3(0.006, 0.008, 0.016), vec3(0.035, 0.042, 0.07), smoothstep(0.3, 0.85, c));
+      float x = uv.x * 30.0 + uv.y * 4.0;
+      float id = floor(x);
+      float s = fract(uv.y * 1.6 + uTime * (2.4 + hash(vec2(id, 3.0))) + hash(vec2(id, 5.0)) * 9.0);
+      float line = 1.0 - smoothstep(0.0, 0.12, abs(fract(x) - 0.5));
+      float rain = step(0.45, hash(vec2(id, 7.0))) * line * smoothstep(0.0, 0.04, s) * (1.0 - smoothstep(0.04, 0.3, s));
+      col += vec3(0.35, 0.4, 0.5) * rain * 0.16;
+    } else if (uKind < 1.5) {
+      // fog: a pale murk drifting past
+      float f = fbm(uv * vec2(1.4, 2.0) + vec2(uTime * 0.03, uTime * 0.008));
+      col = mix(vec3(0.045, 0.05, 0.055), vec3(0.13, 0.135, 0.14), smoothstep(0.2, 0.9, f));
+    } else if (uKind < 2.5) {
+      // a blood moon behind thin, dark cloud (it hangs in the right-hand window)
+      col = mix(vec3(0.012, 0.002, 0.003), vec3(0.07, 0.012, 0.012), smoothstep(0.3, 0.85, c));
+      vec2 m = vW.xy - vec2(3.55, 4.15);
+      float d = length(m);
+      float disk = 1.0 - smoothstep(0.19, 0.205, d);
+      float shade = fbm(m * 9.0 + 4.0) * 0.4;
+      float veil = 1.0 - 0.55 * smoothstep(0.5, 0.85, c);
+      col += vec3(0.85, 0.1, 0.05) * disk * (0.9 - shade) * veil;
+      col += vec3(0.4, 0.035, 0.02) * (1.0 - smoothstep(0.18, 0.75, d)) * 0.55 * veil;
+    } else {
+      // snow: big flakes tumbling past, smaller ones behind
+      col = mix(vec3(0.03, 0.035, 0.05), vec3(0.085, 0.095, 0.115), smoothstep(0.3, 0.85, c));
+      for (int k = 0; k < 2; k++) {
+        float fk = float(k);
+        vec2 g = uv * vec2(9.0 + fk * 9.0, 12.0 + fk * 12.0) + vec2(sin(uTime * 0.7 + uv.y * 5.0 + fk) * 0.35, uTime * (0.9 + fk * 0.6));
+        vec2 id = floor(g);
+        vec2 f = fract(g) - 0.5;
+        vec2 o = (vec2(hash(id), hash(id + 3.1)) - 0.5) * 0.6;
+        float flake = (1.0 - smoothstep(0.04 - fk * 0.015, 0.11 - fk * 0.04, length(f - o))) * step(0.45, hash(id + 7.7));
+        col += vec3(0.5, 0.53, 0.6) * flake * (1.0 - fk * 0.45);
+      }
+    }
     col += vec3(0.75, 0.82, 1.0) * uFlash * (0.55 + 0.6 * c);
     gl_FragColor = vec4(col, 1.0);
     ${OUT}
   }
 `;
+
+// Gunsmoke hanging in the air over the table: every shot adds to it (it clears between rounds),
+// lit warm where the lamp's light passes through it.
+const HAZE_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uHaze;
+  uniform float uLamp;
+  uniform float uLayer;
+  uniform float uFlash;
+  uniform vec3 uLampPos;
+  varying vec3 vW;
+  ${NOISE}
+  void main() {
+    vec2 q = vW.xz * 0.55 + vec2(uTime * 0.02, -uTime * 0.013) * (1.0 + uLayer) + uLayer * 5.1;
+    float m = fbm(q) * 0.7 + fbm(q * 2.3 + vec2(uTime * 0.04, 0.0)) * 0.45;
+    m = smoothstep(0.3, 0.95, m);
+    float r = length(vW.xz);
+    float spread = 1.0 - smoothstep(0.9 + uHaze * 1.2, 2.6 + uHaze * 1.8, r);
+    float lit = (1.0 - smoothstep(0.3, 1.9, length(vW.xz - uLampPos.xz))) * uLamp;
+    vec3 col = mix(vec3(0.05, 0.048, 0.046), vec3(0.3, 0.24, 0.17), lit) + vec3(0.3, 0.34, 0.5) * uFlash;
+    gl_FragColor = vec4(col, m * spread * uHaze * (0.085 - uLayer * 0.025));
+    ${OUT}
+  }
+`;
+
+// Light through a barred window: a soft shaft from the window down to the floor (aK: 0 at the
+// window, 1 on the floor).
+const SHAFT_VERT = /* glsl */ `
+  attribute float aK;
+  varying float vK;
+  varying vec3 vN;
+  varying vec3 vW;
+  void main() {
+    vK = aK;
+    vN = normalize(mat3(modelMatrix) * normal);
+    vec4 w = modelMatrix * vec4(position, 1.0);
+    vW = w.xyz;
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }
+`;
+const SHAFT_FRAG = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uOp;
+  uniform float uTime;
+  varying float vK;
+  varying vec3 vN;
+  varying vec3 vW;
+  ${NOISE}
+  void main() {
+    vec3 v = normalize(cameraPosition - vW);
+    float soft = pow(abs(dot(normalize(vN), v)), 1.3);
+    float along = smoothstep(0.0, 0.08, vK) * (1.0 - 0.75 * vK);
+    float motes = 0.75 + 0.25 * noise(vec2(vW.x * 3.0 + vW.z * 2.0 + uTime * 0.05, vW.y * 2.5 - uTime * 0.08));
+    float nearCam = smoothstep(0.6, 2.6, distance(cameraPosition, vW)); // (no wall of light in your face)
+    vec3 col = uColor * uOp * soft * along * motes * nearCam;
+    #ifdef TONE_MAPPING
+      col *= 0.45;
+    #endif
+    gl_FragColor = vec4(col, 1.0);
+    ${OUT}
+  }
+`;
+// Puddles that mirror the room (on computers at high graphics): the reflection, masked to the
+// puddles' shapes, trembling a little.
+const PUDDLE_SHADER = {
+  name: 'Puddles',
+  uniforms: {
+    color: { value: null },
+    tDiffuse: { value: null },
+    textureMatrix: { value: null },
+    tMask: { value: null },
+    uTime: { value: 0 },
+    uFlash: { value: 0 },
+    uRipple: { value: 1 },
+  },
+  vertexShader: /* glsl */ `
+    uniform mat4 textureMatrix;
+    varying vec4 vUvR;
+    varying vec2 vUv;
+    #include <common>
+    #include <logdepthbuf_pars_vertex>
+    void main() {
+      vUv = uv;
+      vUvR = textureMatrix * vec4(position, 1.0);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      #include <logdepthbuf_vertex>
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform vec3 color;
+    uniform sampler2D tDiffuse;
+    uniform sampler2D tMask;
+    uniform float uTime;
+    uniform float uFlash;
+    uniform float uRipple;
+    varying vec4 vUvR;
+    varying vec2 vUv;
+    #include <logdepthbuf_pars_fragment>
+    ${NOISE}
+    void main() {
+      #include <logdepthbuf_fragment>
+      float m = texture2D(tMask, vUv).r;
+      if (m < 0.02) discard;
+      vec2 wob = vec2(noise(vUv * 170.0 + uTime * 0.7), noise(vUv * 170.0 - uTime * 0.6 + 3.7)) - 0.5;
+      vec4 uvr = vUvR;
+      uvr.xy += wob * 0.01 * uRipple * uvr.w;
+      vec3 refl = texture2DProj(tDiffuse, uvr).rgb;
+      vec3 col = refl * color + vec3(0.008, 0.008, 0.011) + vec3(0.2, 0.23, 0.3) * uFlash * 0.2;
+      gl_FragColor = vec4(col, smoothstep(0.02, 0.5, m) * 0.94);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }
+  `,
+};
 
 function crypt(K) {
   const { W, col, lowSpec } = K;
@@ -767,6 +917,7 @@ function crypt(K) {
   const pend = { ax: 0, az: 0, vx: 0, vz: 0 };
   const W2 = 9.8 / (PIVOT - CH); // (its natural frequency, squared)
   let gutter = 0; // seconds left of the torches guttering (a ghost's doing)
+  let flashNow = 0; // the lightning's brightness this frame
   let gutterDur = 1;
   let bolt = -1; // seconds since a lightning strike (-1: none)
   let boltPow = 1;
@@ -899,7 +1050,7 @@ function crypt(K) {
   const torches = [torch(-3.4, -6.85, '+z'), torch(3.4, -6.85, '+z'), torch(-7.85, 0, '+x'), torch(7.85, 0, '-x'), torch(0, 6.85, '-z')];
 
   // two barred windows high in the back wall, onto a stormy night
-  const skyMat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uFlash: { value: 0 } }, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG });
+  const skyMat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uFlash: { value: 0 }, uKind: { value: 0 } }, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG });
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   for (const x of [-3.4, 3.4]) {
     const z = -6.84;
@@ -1154,7 +1305,7 @@ function crypt(K) {
   const mistMats = [];
   for (let i = 0; i < (lowSpec ? 1 : 3); i++) {
     const m = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uLayer: { value: i }, uLamp: { value: 1 }, uFlash: { value: 0 }, uBodies: { value: mistBodies } },
+      uniforms: { uTime: { value: 0 }, uLayer: { value: i }, uLamp: { value: 1 }, uFlash: { value: 0 }, uThick: { value: 1 }, uTint: { value: new THREE.Vector3() }, uBodies: { value: mistBodies } },
       vertexShader: MIST_VERT,
       fragmentShader: MIST_FRAG,
       transparent: true,
@@ -1298,6 +1449,7 @@ function crypt(K) {
       fl = (bolt < 0.07 ? 1 : bolt < 0.16 ? 0.12 : bolt < 0.26 ? 1.3 : 1.3 * Math.exp(-(bolt - 0.26) * 6)) * boltPow;
       if (bolt > 1.6) bolt = -1;
     }
+    flashNow = fl;
     skyMat.uniforms.uTime.value = t;
     skyMat.uniforms.uFlash.value = fl;
     boltLight.intensity = fl * 4.5;
@@ -1399,6 +1551,286 @@ function crypt(K) {
       halo.intensity = 0;
     }
   };
+  // ---------------------------------------------------------------- weather, window light, puddles
+  // The light from the windows: moonlight (or the storm's lightning) down through the bars in soft
+  // shafts, and the windows' barred shapes on the floor where it lands.
+  const sunDir = new THREE.Vector3(-1.2, -7.5, 12.5).normalize(); // the same way the lightning comes
+  const barsTex = (() => {
+    const cv = document.createElement('canvas');
+    cv.width = 128;
+    cv.height = 256;
+    const g = cv.getContext('2d');
+    g.filter = 'blur(3px)';
+    g.fillStyle = '#ffffff';
+    g.fillRect(8, 8, 112, 240);
+    g.fillStyle = '#000000';
+    for (let i = 1; i < 4; i++) g.fillRect(8 + (i * 112) / 4 - 4, 0, 8, 256); // the bars
+    g.fillRect(0, 8 + 240 * (1 - 0.58) - 4, 128, 8); // the cross bar
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
+  const shaftMat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color('#8ea6ff') }, uOp: { value: 0 }, uTime: { value: 0 } },
+    vertexShader: SHAFT_VERT,
+    fragmentShader: SHAFT_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  const patchMat = new THREE.MeshBasicMaterial({ map: barsTex, color: '#8ea6ff', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  for (const x0 of [-3.4, 3.4]) {
+    const z = -6.82;
+    const win = [V(x0 - 0.4, 3.35, z), V(x0 + 0.4, 3.35, z), V(x0 + 0.4, 4.45, z), V(x0 - 0.4, 4.45, z)];
+    const floor = win.map((c) => c.clone().addScaledVector(sunDir, (c.y - 0.012) / -sunDir.y));
+    // the shaft: four sides from the window to the floor
+    const pos = [];
+    const ks = [];
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      for (const [p, k] of [[win[i], 0], [win[j], 0], [floor[j], 1], [win[i], 0], [floor[j], 1], [floor[i], 1]]) {
+        pos.push(p.x, p.y, p.z);
+        ks.push(k);
+      }
+    }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    sg.setAttribute('aK', new THREE.Float32BufferAttribute(ks, 1));
+    sg.computeVertexNormals();
+    const shaft = new THREE.Mesh(sg, shaftMat);
+    shaft.userData.dynamic = true;
+    shaft.renderOrder = 2;
+    shaft.frustumCulled = false;
+    K.root.add(shaft);
+    // the patch on the floor: the window's shape, bars and all
+    const pg = new THREE.BufferGeometry();
+    const f = floor;
+    pg.setAttribute('position', new THREE.Float32BufferAttribute([f[0].x, f[0].y, f[0].z, f[1].x, f[1].y, f[1].z, f[2].x, f[2].y, f[2].z, f[3].x, f[3].y, f[3].z], 3));
+    pg.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+    pg.setIndex([0, 2, 1, 0, 3, 2]);
+    const patch = new THREE.Mesh(pg, patchMat);
+    patch.userData.dynamic = true;
+    patch.renderOrder = 1;
+    K.root.add(patch);
+  }
+
+  // Puddles: dark water in the low places of the floor. On computers at high graphics they mirror
+  // the room (the torches, the candles, the lightning); otherwise they're just wet and glossy.
+  const PW = 16;
+  const PD = 14;
+  const maskTex = (() => {
+    const cv = document.createElement('canvas');
+    cv.width = 512;
+    cv.height = 448;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, cv.width, cv.height);
+    g.fillStyle = '#fff';
+    g.filter = 'blur(2px)';
+    const spots = [[-3.5, -6.0, 0.75], [3.3, -6.1, 0.6], [-5.5, 2.7, 0.55], [5.0, 3.5, 0.7], [1.0, 5.1, 0.5], [-2.3, 4.2, 0.45], [4.3, -2.7, 0.5], [-3.3, -1.7, 0.6], [2.7, 2.6, 0.38], [-1.2, -3.4, 0.35]];
+    const rnd = K.rng(K.seed * 31 + 7);
+    for (const [x, z, r] of spots) {
+      const cx = ((x + PW / 2) / PW) * cv.width;
+      const cy = ((z + PD / 2) / PD) * cv.height;
+      const s = (r / PW) * cv.width;
+      for (let i = 0; i < 6; i++) {
+        const a = rnd() * Math.PI * 2;
+        const d = rnd() * s * 0.6;
+        g.beginPath();
+        g.ellipse(cx + Math.cos(a) * d, cy + Math.sin(a) * d * 0.8, s * (0.45 + rnd() * 0.45), s * (0.3 + rnd() * 0.35), rnd() * Math.PI, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    return new THREE.CanvasTexture(cv);
+  })();
+  const pudGeo = new THREE.PlaneGeometry(PW, PD);
+  const gloss = new THREE.Mesh(pudGeo, lowSpec
+    ? new THREE.MeshPhongMaterial({ color: '#040405', specular: '#707078', shininess: 160, alphaMap: maskTex, transparent: true, depthWrite: false })
+    : new THREE.MeshStandardMaterial({ color: '#050507', roughness: 0.03, metalness: 0.35, alphaMap: maskTex, transparent: true, depthWrite: false }));
+  gloss.rotation.x = -Math.PI / 2;
+  gloss.position.y = 0.006;
+  gloss.userData.dynamic = true;
+  gloss.receiveShadow = !lowSpec;
+  K.root.add(gloss);
+  let mirror = null;
+  if (!lowSpec) {
+    mirror = new Reflector(pudGeo, { textureWidth: 768, textureHeight: 768, clipBias: 0.003, color: 0x7c7c86, shader: PUDDLE_SHADER, multisample: 0 });
+    mirror.material.transparent = true;
+    mirror.material.depthWrite = false;
+    mirror.material.uniforms.tMask.value = maskTex;
+    mirror.rotation.x = -Math.PI / 2;
+    mirror.position.y = 0.007;
+    mirror.userData.dynamic = true;
+    mirror.visible = false;
+    K.root.add(mirror);
+  }
+  // high graphics: mirrored puddles and the candles' shadows (see W.quality)
+  let highQ = !lowSpec;
+  const setQuality = () => {
+    if (mirror) mirror.visible = highQ;
+    gloss.visible = !mirror || !highQ;
+  };
+  setQuality();
+  W.quality = (high) => {
+    highQ = !!high && !lowSpec;
+    setQuality();
+  };
+
+  // The candles on the table throw everyone's shadows up the walls, huge and flickering.
+  const tableLight = new THREE.PointLight('#ff9a52', 0, 0, 1.15);
+  tableLight.position.set(0, TABLE.h + 0.32, 0);
+  tableLight.shadow.mapSize.set(512, 512);
+  tableLight.shadow.bias = -0.004;
+  tableLight.shadow.normalBias = 0.03;
+  tableLight.shadow.camera.near = 0.15;
+  tableLight.shadow.camera.far = 16;
+  K.root.add(tableLight);
+  let tableWant = 0;
+  let tableK = 0;
+
+  // Snow drifting in through the bars (in the snow).
+  const SN = lowSpec ? 90 : 220;
+  const snowPos = new Float32Array(SN * 3);
+  const snowVel = new Float32Array(SN * 3);
+  const snowSeed = (i, anyHeight) => {
+    const x0 = i % 2 ? 3.4 : -3.4;
+    snowPos[i * 3] = x0 + (Math.random() - 0.5) * 0.75;
+    snowPos[i * 3 + 1] = anyHeight ? Math.random() * 4.4 : 3.4 + Math.random() * 1.0;
+    snowPos[i * 3 + 2] = anyHeight ? -6.7 + Math.random() * 4 : -6.75;
+    snowVel[i * 3] = (Math.random() - 0.5) * 0.06;
+    snowVel[i * 3 + 1] = -(0.16 + Math.random() * 0.14);
+    snowVel[i * 3 + 2] = 0.1 + Math.random() * 0.2;
+  };
+  for (let i = 0; i < SN; i++) snowSeed(i, true);
+  const snowGeo = new THREE.BufferGeometry();
+  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+  const flakeTex = (() => {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 32;
+    const g = cv.getContext('2d');
+    const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+    gr.addColorStop(0, 'rgba(255,255,255,1)');
+    gr.addColorStop(0.4, 'rgba(235,242,255,0.7)');
+    gr.addColorStop(1, 'rgba(220,230,255,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 32, 32);
+    return new THREE.CanvasTexture(cv);
+  })();
+  const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({ size: 0.04, map: flakeTex, color: '#dfe7f5', transparent: true, opacity: 0.85, depthWrite: false }));
+  snow.frustumCulled = false;
+  snow.visible = false;
+  snow.userData.dynamic = true;
+  K.root.add(snow);
+
+  // what each weather does: moonlight colour and strength, mist, rain, lightning
+  const WEATHER = {
+    storm: { kind: 0, moon: '#8ea6ff', shaft: 0.03, patch: 0.05, thick: 1, tint: [0, 0, 0], ripple: 1.6 },
+    fog: { kind: 1, moon: '#c9d2dc', shaft: 0.075, patch: 0.05, thick: 1.9, tint: [0.012, 0.013, 0.015], ripple: 0.5 },
+    bloodmoon: { kind: 2, moon: '#ff6a4e', shaft: 0.055, patch: 0.09, thick: 1.1, tint: [0.02, 0.0, 0.0], ripple: 0.5 },
+    snow: { kind: 3, moon: '#cfdcff', shaft: 0.06, patch: 0.09, thick: 1.15, tint: [0.008, 0.01, 0.016], ripple: 0.4 },
+  };
+  let wx = WEATHER.storm;
+  let wxName = 'storm';
+  const setWeather = (name) => {
+    wxName = WEATHER[name] ? name : 'storm';
+    wx = WEATHER[wxName];
+    W.crypt.weatherName = wxName;
+    skyMat.uniforms.uKind.value = wx.kind;
+    shaftMat.uniforms.uColor.value.set(wx.moon);
+    patchMat.color.set(wx.moon);
+    for (const m of mistMats) {
+      m.uniforms.uThick.value = wx.thick;
+      m.uniforms.uTint.value.set(...wx.tint);
+    }
+    if (mirror) mirror.material.uniforms.uRipple.value = wx.ripple;
+    snow.visible = wxName === 'snow';
+  };
+  setWeather('storm');
+  Object.assign(W.crypt, {
+    // 'storm', 'fog', 'bloodmoon' or 'snow' (lightning only comes with the storm)
+    // (weatherName: which it is now, kept up to date by setWeather)
+    weather: setWeather,
+    // how brightly the candles on the table burn, 0..1 (their light and the shadows it throws)
+    tableGlow(k) {
+      tableWant = Math.max(0, Math.min(1, k));
+    },
+  });
+
+  const baseTick = W.tick;
+  W.tick = (dt, t) => {
+    baseTick(dt, t);
+    const fl = flashNow;
+    shaftMat.uniforms.uTime.value = t;
+    shaftMat.uniforms.uOp.value = wx.shaft + fl * 0.15;
+    patchMat.opacity = Math.min(1, wx.patch + fl * 0.85);
+    if (mirror) {
+      mirror.material.uniforms.uTime.value = t;
+      mirror.material.uniforms.uFlash.value = fl;
+    }
+    // the table candles' light: it trembles with the flames
+    tableK += (tableWant - tableK) * Math.min(1, dt * 3);
+    const flick = 0.88 + Math.sin(t * 11.3) * 0.05 + Math.sin(t * 23.7 + 1.3) * 0.04 + Math.sin(t * 4.1) * 0.03;
+    tableLight.intensity = 5.5 * tableK * flick;
+    tableLight.castShadow = highQ && tableK > 0.02;
+    // the snow
+    if (snow.visible) {
+      for (let i = 0; i < SN; i++) {
+        const j = i * 3;
+        snowPos[j] += (snowVel[j] + Math.sin(t * 0.9 + i) * 0.05) * dt;
+        snowPos[j + 1] += snowVel[j + 1] * dt;
+        snowPos[j + 2] += snowVel[j + 2] * dt;
+        if (snowPos[j + 1] < 0.02) snowSeed(i, false);
+      }
+      snowGeo.attributes.position.needsUpdate = true;
+    }
+  };
+
+  // gunsmoke hanging over the table, in two layers
+  const hazeMats = [];
+  for (let i = 0; i < (lowSpec ? 1 : 2); i++) {
+    const m = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uHaze: { value: 0 }, uLamp: { value: 1 }, uLayer: { value: i }, uFlash: { value: 0 }, uLampPos: { value: new THREE.Vector3() } },
+      vertexShader: MIST_VERT,
+      fragmentShader: HAZE_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(14, 12).rotateX(-Math.PI / 2), m);
+    mesh.position.y = 2.05 + i * 0.5;
+    mesh.userData.dynamic = true;
+    mesh.renderOrder = 2;
+    K.root.add(mesh);
+    hazeMats.push(m);
+  }
+  let haze = 0;
+  let hazeClear = false;
+  Object.assign(W.crypt, {
+    // a shot fills the air with a little more smoke (amount ~0.2 for a live round)
+    smoke(amount) {
+      haze = Math.min(1, haze + amount);
+      hazeClear = false;
+    },
+    // a new round: the air clears
+    clearSmoke() {
+      hazeClear = true;
+    },
+  });
+  const tick2 = W.tick;
+  W.tick = (dt, t) => {
+    tick2(dt, t);
+    haze = Math.max(0, haze - dt * (hazeClear ? 0.5 : 0.01));
+    lamp.getWorldPosition(_wp);
+    for (const m of hazeMats) {
+      m.uniforms.uTime.value = t;
+      m.uniforms.uHaze.value = haze;
+      m.uniforms.uLamp.value = lamp.intensity / LAMP;
+      m.uniforms.uFlash.value = flashNow * 0.3;
+      m.uniforms.uLampPos.value.copy(_wp);
+    }
+  };
+
   // where the air shimmers with heat: just over the torch flames and the brazier
   W.heat = torches.map(([x, y, z]) => new THREE.Vector3(x, y - 0.06, z));
 

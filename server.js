@@ -647,6 +647,14 @@ io.on('connection', (socket) => {
     reply(splat.useItem(room, p.id, Math.round(num(d.slot, 0, 9, -1)), d.target ? String(d.target) : null, want));
   });
 
+  // Black Roulette: take an item in the draft after a reload (when it's your pick).
+  socket.on('splat:pick', (d) => {
+    const { room, p } = ctxOf(socket);
+    if (!room || !room.splat || !d) return;
+    const item = splat.ITEMS.includes(d.item) ? d.item : null;
+    splat.draftPick(room, p.id, Math.round(num(d.idx, 0, 20, -1)), item);
+  });
+
   // Black Roulette: the slain make the torches gutter (once a round).
   socket.on('splat:haunt', () => {
     const { room, p } = ctxOf(socket);

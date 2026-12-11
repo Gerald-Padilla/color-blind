@@ -103,6 +103,7 @@ function applyGfx() {
   const low = gfx === 'low';
   world.sun.castShadow = !low && world.sunShadow !== false;
   if (world.keyLight) world.keyLight.castShadow = !low;
+  world.quality?.(!low); // (the crypt: mirrored puddles and the table candles' shadows)
   // dark maps (the crypt) turn the soft room light almost off
   if (scene.environment) scene.environmentIntensity = world.envI ?? 0.5;
   renderer.toneMappingExposure = world.exposure ?? 1.05;
@@ -273,9 +274,10 @@ const splatView = new SplatView({
     haunt: () => socket.emit('splat:haunt'),
     look: (y, p) => socket.emit('splat:look', { y, p }),
     emote: (kind) => socket.emit('splat:emote', { kind }),
+    pick: (idx, item) => socket.emit('splat:pick', { idx, item }),
   },
 });
-for (const ev of ['splat:load', 'splat:fire', 'splat:result', 'splat:item', 'splat:skip', 'splat:timeout', 'splat:haunt', 'splat:look', 'splat:emote']) socket.on(ev, (d) => splatView.on(ev, d));
+for (const ev of ['splat:load', 'splat:fire', 'splat:result', 'splat:item', 'splat:skip', 'splat:timeout', 'splat:haunt', 'splat:look', 'splat:emote', 'splat:draft']) socket.on(ev, (d) => splatView.on(ev, d));
 
 const chat = new Chat({
   send: (text) => socket.emit('chat', text),
@@ -1687,7 +1689,7 @@ function updateHud(now) {
 function updateTableHud(s, me, secs) {
   if (s.phase === 'play') {
     const left = splatView.turnSeconds(S.offset);
-    const mine = s.splat.turn === S.me;
+    const mine = splatView.clockMine;
     ui.phase(splatView.turnLabel() || 'ROULETTE', left !== null ? fmt(left) : '', mine && left !== null && left <= 5);
     if (mine && left !== null && left <= 5 && left > 0 && left !== S.lastBeep) {
       S.lastBeep = left;

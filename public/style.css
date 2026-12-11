@@ -515,6 +515,8 @@ body.roulette .act-paint { background: linear-gradient(135deg, #5a0d0a, #2a0605)
 @media (max-width: 700px) { .bul { height: 20px; } }
 /* blood on your screen when you're shot */
 #splatBlood { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; }
+/* your heartbeat: the edges of the screen darken and pulse with it when the gun's on you */
+#heartVeil { position: fixed; inset: 0; pointer-events: none; opacity: 0; --hp: 0; background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) calc(50% - var(--hp) * 12%), rgba(58, 0, 6, 0.5) calc(76% - var(--hp) * 9%), rgba(12, 0, 2, 0.9) 100%); }
 #splatBlood.on { animation: bloodRun 5s ease-in forwards; }
 @keyframes bloodRun { 0% { opacity: 0.96; transform: translateY(0); } 45% { opacity: 0.85; } 100% { opacity: 0; transform: translateY(2.5%); } }
 /* the Seer's Eye: the next round, for your eyes only */
@@ -553,3 +555,16 @@ body.replay.dead-view #scene { filter: none; transition: none; }
 body.roulette #splatBar .tgt.haunt { color: #dbe8ff; background: linear-gradient(180deg, rgba(60, 90, 150, 0.55), rgba(16, 24, 48, 0.9)); border-color: rgba(160, 196, 255, 0.5); }
 #chatLog li.ghost { font-style: italic; font-family: Georgia, "Times New Roman", serif; color: #dbe8ff; background: rgba(36, 56, 104, 0.55); }
 #chatLog li.ghost b { color: #a8c8ff !important; }
+
+/* Black Roulette: the item draft, picked from cards in the bar */
+#splatBar .tgt.pick { position: relative; flex-direction: column; align-items: center; gap: 2px; width: 118px; padding: 8px 6px 7px; text-align: center; }
+#splatBar .tgt.pick i { font-style: normal; font-size: 1.55rem; line-height: 1.1; }
+#splatBar .tgt.pick b { font-size: 0.78rem; }
+#splatBar .tgt.pick small { font-size: 0.62rem; font-weight: 600; line-height: 1.2; opacity: 0.8; }
+#splatBar .tgt.pick kbd { position: absolute; top: 4px; right: 5px; }
+#splatPrompt .next { font-weight: 600; opacity: 0.7; font-size: 0.8rem; }
+body.roulette #splatBar .tgt.pick { --c: #3a2412; }
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  #splatBar .tgt.pick { width: 76px; padding: 6px 4px; }
+  #splatBar .tgt.pick small { display: none; }
+}

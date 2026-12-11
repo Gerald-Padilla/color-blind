@@ -137,11 +137,11 @@ Up to 6 seats around the table. Humans sit first; the host's **Bots** setting (0
 
 **A round:**
 
-1. Everyone starts with the same number of **candles** (lives): 2–4, random each round.
+1. Everyone starts with the same number of **candles** (lives): 2–4, random each round. They burn in a row on the table in front of each player.
 2. The **revolver** is loaded with 2–6 rounds, some **live** and some **blanks** (always at least one of each). Everyone sees how many of each go in, but not the order: the rounds stand on the table, go into the cylinder one by one, and the cylinder is spun. The **In the cylinder** strip at the top shows what's left as cartridges: brass with a copper bullet for each live round, a crimped nickel case for each blank. A round leaves the strip when the shot goes off, not when the trigger is pulled.
 3. On your turn, use as many items as you like, then shoot anyone, yourself included. A live round snuffs out one of their candles. A blank only clicks.
 4. Shoot yourself with a blank and you **go again**. Anything else passes the turn.
-5. When the revolver is empty it's loaded again, and everyone gets new items: 1 each in round 1 and 2 each after that, up to 6 held.
+5. When the revolver is empty it's loaded again, and new items are **drafted** (see below): 1 each in round 1 and 2 each after that, up to 6 held.
 6. Lose your last candle and you're slain: you fall off your stool, and your ghost drifts round the table for the rest of the round. The last one alive wins the round.
 
 You have 30 seconds per turn. After that, the revolver goes off at a random opponent by itself.
@@ -162,6 +162,8 @@ You have 30 seconds per turn. After that, the revolver goes off at a random oppo
 
 After you use an item, your buttons come back about a second later, so you can use another or shoot.
 
+**The item draft:** at every reload the new items are laid out in a ring on the table, with a couple to spare, and everyone takes one in turn: whoever has the fewest candles first (on a tie, the lower score), and when there are two picks each the order runs back the other way for the second. Pick with **1–9** or tap a card; you have 12 seconds, after which the best item is taken for you. What nobody takes burns away.
+
 **Scoring:** +25 for every candle you snuff out on someone else, +10 each time you bravely shoot yourself with a blank, and +100 for winning the round. Scores add up over the rounds.
 
 **Look and sound:** the crypt is kept as dark as it can be while staying playable, lit mostly by torches, candles and one lamp hanging in the chandelier over the table. The hammer cocks before every shot. A live round gives a muzzle flash, smoke, recoil and a screen shake, and sets the chandelier swinging, so the shadows sway. A Ward makes the shot ricochet instead.
@@ -170,15 +172,23 @@ After you use an item, your buttons come back about a second later, so you can u
 
 **Your shot:** when you pull the trigger the camera comes in over your shoulder and down the barrel (or round in front of your face, with the gun to your own head). If it's the last round in the cylinder and it's live, time slows to a crawl for a moment. On a phone, the gunfire buzzes (harder when it's you), and so does the start of your turn.
 
-**The final shot:** the shot that ends a round is replayed in slow motion from low beside the table, between black bars, before the results.
+**The final shot:** the shot that ends a round is replayed in slow motion from low beside the table, between black bars, before the results. If someone else fired it, the camera rides the bullet out of the barrel and across the table, with time all but stopped, until it hits.
 
 **Blood:** whoever is hit bleeds: a burst of red mist, blood on their character, and a spray of drops that land on the table and floor (fast ones smear into streaks). A pool spreads on the table in front of them, they keep dripping for a few seconds, and the blood runs over the table's edge onto the floor. It all stays until the round ends. When you're the one shot, your screen flashes red and blood splatters across the edges of it and runs down. The blood is stylised, with no gore beyond that.
 
-**Death:** a slain player is thrown back by the shot, topples off their stool and hits the floor with a thud. A pool of blood spreads out from under them, their soul drifts up, and one of the chandelier's eight candles goes out (the room gets a little darker with every death). The game waits a moment longer after a death so everyone sees it. If it's you, the camera floats up over your body, **YOU ARE DEAD** fills the screen, the crypt loses its colour for the rest of the round, and a "You are dead" tag stays on your bar while you watch.
+**Death:** a slain player goes down in one of four ways: off the stool backwards to one side, thrown straight back (always, by a Hellfire Round), toppled over sideways, or slumped forward face-down on the table. Every screen sees the same fall, and so does the replay. A pool of blood spreads out from under them, their soul drifts up, and one of the chandelier's eight candles goes out (the room gets a little darker with every death). The game waits a moment longer after a death so everyone sees it. If it's you, the camera floats up over your body, **YOU ARE DEAD** fills the screen, the crypt loses its colour for the rest of the round, and a "You are dead" tag stays on your bar while you watch.
 
 **Start and end of a round:** each round opens in the dark: the camera sweeps down out of the vault while the chandelier's candles are lit one by one. When a round is decided, a pale light falls on the one left alive, the rest of the table dims, and the ghosts fade away.
 
 **The crypt reacts:** every live shot shakes dust and grit down from the vault through the lamp's light, sends the rats running for the cracks in the walls, and sometimes startles the bats out of the rafters. A bullet that goes through someone carries on into the stone behind them and leaves a scorched bullet hole (with some of their blood). A bullet turned by a Ward whines off into the room: it chips the stone where it lands, or now and then rings off the hanging cage and sets it swinging. Every so often lightning flickers through the windows, lighting the room cold and blue, and the thunder follows (a near strike makes the nervous jump).
+
+**Candles and wounds:** a hit snuffs one of the candles in front of you (a Hellfire hit two) with a thread of smoke, and a Blood Vial lights one again. The candles light the table, so it dims as the round goes on. You can see it on the characters too: every hit leaves a gash (a crack on the Skeleton and the Dark Knight), healing wraps a bandage round an arm, and the more candles they've lost, the more they slump, droop their head and breathe hard.
+
+**Item magic:** each item has its own effect. The Seer's Eye opens over the revolver, looks about and stares down into the cylinder. Runes rise round the table and spiral into the gun for a Hex, which then glows violet. A ghostly hand reaches across to snatch the stolen item for the Thief's Hand. The Hourglass turns over, runs its sand and swings round to show the new turn order. A Grave Hook comes down, hooks the round and yanks it out. The Ward, Hellfire Round and Shackles have their own looks too.
+
+**Weather:** the weather outside the windows changes every round (the same for everyone in the room): a storm with rain and lightning, a thick fog that creeps in over the floor, a blood moon hanging red in one window, or snow that drifts in through the bars. Moonlight falls through the windows in soft shafts and lays the bars' shadows on the floor, flaring bright with each lightning flash. Water stands in puddles on the floor: on computers at High graphics they mirror the room (flames, candles and lightning), otherwise they shine wet.
+
+**Smoke, breath and drying blood:** gunsmoke builds up under the lamp with every shot and clears between rounds. Everyone alive breathes little clouds into the cold air, faster when they're scared and thicker in the snow (not the Skeleton, who has nothing to breathe with). Blood dries as the round goes on, from wet red to dark and dull.
 
 **Scars:** the bullet holes, the blood on the walls and the spent shells stay until the round ends. At each reload the shells of the rounds already fired tumble out onto the table: brass for live rounds, dull nickel for blanks.
 
@@ -188,11 +198,15 @@ After you use an item, your buttons come back about a second later, so you can u
 
 **Emotes:** taunt 😈, pray 🙏, laugh 😂 or shrug 🤷 with **7**, **8**, **9** and **0**, or tap the buttons on the right. Your character acts it out with a voice to match, and its sign floats up over their head. Living players can emote during the round and on the results; bots gloat over a hit, laugh off a blank at their own head and sometimes pray on their last candle.
 
+**Your heartbeat on screen:** when the gun points at you, or you're down to your last candle, the edges of the screen darken and pulse with your heartbeat.
+
+**Shadows:** on computers at High graphics, the candles on the table throw everyone's shadows, huge and flickering, up the walls of the crypt. (They come from the table's candles rather than the wall torches: the torches are too far from the table to throw a shadow you'd see.)
+
 **Picture:** on computers (with the Graphics setting on High) the table gets a glow on the flames, the muzzle flash, the runes and the glowing eyes, a dark vignette, a little film grain, a split-colour fringe on each gunshot, heat shimmer over the torches, and a focus blur that softens the background while you aim and during the replay. The lamp's light hangs in the air as a hazy cone with dust turning in it, the flames are living, licking flames, and the stone, wood and steel are bumpy and scratched where the light catches them; fresh blood shines wet. Things standing on the floor have soft contact shadows. Phones get the same room with lighter effects.
 
 **Ghosts:** the slain rise as pale, glowing ghosts that drift slowly round the table (they fade when they float close to your camera). If you're dead, your view drifts high round the table with your ghost. A ghost's chat is a whisper: it shows in italics with a 👻 in the chat and over the ghost, with a hushed whisper sound. Once a round, each ghost can make every flame in the crypt gutter in a cold gust (**H**, or tap **Make the torches gutter**). It changes nothing in the game; slain bots sometimes do it too.
 
-Every sound is made in code: the gunshot, the dry click of a blank, the cylinder spinning, rounds being chambered, shells tumbling on the table, bullets chipping stone, a body hitting the floor, blood dripping, a bell when someone dies, thunder, bats and rats, and the characters' voices. Under it all the crypt has its own sounds: wind moaning through the vault, rain outside, a low drone, torches crackling, water dripping somewhere and chains creaking. Your heartbeat sits under that too, faster as the cylinder empties and pounding when a gun points at you. At the table every sound rings on in the stone room's long, dark echo, and comes from where it happens: the torches crackle from the walls, the voices from each character's seat, the chandelier's chain creaks overhead (best with headphones).
+Every sound is made in code: the gunshot, the dry click of a blank, the cylinder spinning, rounds being chambered, shells tumbling on the table, bullets chipping stone, a body hitting the floor, blood dripping, a bell when someone dies, thunder, bats and rats, and the characters' voices. Under it all the crypt has its own sounds: wind moaning through the vault, rain outside (in a storm), a low drone, torches crackling, water dripping somewhere and chains creaking. Your heartbeat sits under that too, faster as the cylinder empties and pounding when a gun points at you. At the table every sound rings on in the stone room's long, dark echo, and comes from where it happens: the torches crackle from the walls, the voices from each character's seat, the chandelier's chain creaks overhead (best with headphones).
 
 The turn-and-load loop follows Buckshot Roulette's rules as described in these guides: [casino.org](https://www.casino.org/blog/how-to-play-buckshot-roulette-rules-items-strategy/), [Wikipedia](https://en.wikipedia.org/wiki/Buckshot_Roulette), [Dot Esports](https://dotesports.com/indies/news/all-items-in-buckshot-roulette-listed), [Destructoid](https://www.destructoid.com/all-items-and-uses-in-buckshot-roulette/). Black Roulette swaps the shotgun for a six-chamber revolver, the health charges for candles and the items for its own, and seats up to 6 players instead of 2. The dark gothic look (crypt, characters, items, HUD) is original to this game.
 
@@ -222,6 +236,7 @@ On a computer, every button shows its keyboard shortcut.
 | Decoy (Prop Blind) | G | 👥 button |
 | Burst into copies (Prop Blind) | V | ✨ button |
 | Use an item (Black Roulette) | 1–6 | Tap it in your tray |
+| Take an item in the draft (Black Roulette) | 1–9 | Tap its card |
 | Shoot someone (Black Roulette) | Click their 🔫 button | Tap their 🔫 button |
 | Shoot yourself (Black Roulette) | S | Tap **Shoot yourself** |
 | Cancel picking a target (Black Roulette) | Esc | Tap **Cancel** |
@@ -241,7 +256,7 @@ The seeker's camera keeps 0.3 m away from walls and props, so you can't see thro
 
 ```
 server.js            rooms, round flow, scoring, chat, join links and QR codes (Express + Socket.IO)
-splat-game.js        Black Roulette rules: seats, rounds in the revolver, turns, items, haunting, emotes, bots
+splat-game.js        Black Roulette rules: seats, rounds in the revolver, the item draft, turns, items, haunting, emotes, bots
 public/index.html    page layout: home, lobby, HUD, paint panel, overlays
 public/style.css     styling (desktop + phone)
 public/js/main.js    game loop, networking, movement, camera, splatting
@@ -249,9 +264,9 @@ public/js/world.js   building toolkit: lighting, materials, colliders, stairs, w
 public/js/maps.js    the four Color Blind maps
 public/js/propmaps.js the three Prop Blind maps (house, office, diner)
 public/js/things.js  the everyday things players can turn into (Prop Blind)
-public/js/splatmap.js the Black Roulette crypt: its lighting (the swinging chandelier and its light cone), flames, mist, storm, bats, rats, the hanging cage and the table
-public/js/characters.js the eight Black Roulette characters, their faces, nerves, reactions and emotes, and their ghosts
-public/js/splatview.js the Black Roulette table: seats, the revolver and rounds, gunshots, blood and deaths, bullet holes and shells, ghosts, slow motion and the replay, the round's opening and close, looking round, camera, HUD and controls
+public/js/splatmap.js the Black Roulette crypt: its lighting (the swinging chandelier and its light cone, the table candles' shadows), flames, mist, gunsmoke, the weather and the moonlight through the windows, puddles, bats, rats, the hanging cage and the table
+public/js/characters.js the eight Black Roulette characters, their faces, nerves, wounds, reactions, emotes and ways of dying, and their ghosts
+public/js/splatview.js the Black Roulette table: seats, the revolver and rounds, the item draft, the life candles, item effects, gunshots, blood (and its drying) and deaths, breath, bullet holes and shells, ghosts, slow motion and the replay (with its bullet cam), the round's opening and close, looking round, camera, HUD and controls
 public/js/post.js    the picture's finish at the Black Roulette table: glow, vignette, grain, gunshot fringe, heat shimmer and focus blur
 public/js/chat.js    room chat: the 💬 button, the message log and the typing box
 public/js/props.js   furniture and decorations, including framed procedural paintings

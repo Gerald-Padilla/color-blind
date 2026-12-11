@@ -3,7 +3,7 @@
 // only shows them and sends choices. (Messages still say "splat", "paint" and "dud": a live round is
 // a "paint" pod and a blank a "dud", from when this mode was Color Splat.)
 import * as THREE from 'three';
-import { Character, CHARACTERS, DIE_LAND, EMOTES, ghostGeometry } from './characters.js';
+import { Character, CHARACTERS, DEATHS, DIE_LAND, EMOTES, ghostGeometry } from './characters.js';
 import { TABLE, aoTexture } from './splatmap.js';
 
 export const ITEM_INFO = {
@@ -351,11 +351,229 @@ const HOLE_TEX = spriteTex((g, w) => {
 const DECAL_GEO = new THREE.PlaneGeometry(1, 1);
 const HOLE_MAT = new THREE.MeshStandardMaterial({ map: HOLE_TEX, transparent: true, depthWrite: false, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
 const SPLASH_MAT = new THREE.MeshStandardMaterial({ map: POOL_TEX, transparent: true, depthWrite: false, roughness: 0.12, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+// Fresh blood is red and wet; it darkens and goes dull as the round goes on (per stain: its colour
+// multiplier drops, and the roughness follows it).
+function dries(m) {
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      #ifdef USE_COLOR
+        roughnessFactor = mix(0.7, roughnessFactor, clamp((vColor.r - 0.26) / 0.74, 0.0, 1.0));
+      #endif`);
+  };
+  m.customProgramCacheKey = () => 'dries';
+}
+dries(STAIN_MAT);
+dries(SPLASH_MAT);
+const DRY_DELAY = 8000; // ms fresh, then
+const DRY_TIME = 50000; // ms to dry
+const _wet = new THREE.Color(1, 1, 1);
+const _c1 = new THREE.Color();
 const SHELL_MAX = 60;
 const SHELL_SCALE = 1.9;
 const SHELL_R = 0.011 * SHELL_SCALE;
 const SHELL_COL = { live: new THREE.Color('#c09848'), blank: new THREE.Color('#8d8a84') };
 const BAT_GAP = 20000; // ms: the bats need a while to settle again
+// Each player's lives stand as candles on the table in front of them.
+const LIFE_FLAME_TEX = spriteTex((g, w, h) => {
+  const gr = g.createRadialGradient(w / 2, h * 0.7, 1, w / 2, h * 0.62, w * 0.55);
+  gr.addColorStop(0, 'rgba(255,252,232,1)');
+  gr.addColorStop(0.3, 'rgba(255,200,105,0.95)');
+  gr.addColorStop(0.7, 'rgba(225,95,25,0.4)');
+  gr.addColorStop(1, 'rgba(150,40,0,0)');
+  g.fillStyle = gr;
+  g.beginPath();
+  g.moveTo(w / 2, h * 0.03);
+  g.bezierCurveTo(w * 0.8, h * 0.42, w * 0.9, h * 0.8, w / 2, h * 0.97);
+  g.bezierCurveTo(w * 0.1, h * 0.8, w * 0.2, h * 0.42, w / 2, h * 0.03);
+  g.fill();
+}, 64, 128);
+const LIFE_GLOW_TEX = spriteTex(radial([[0, 'rgba(255,190,110,0.9)'], [0.35, 'rgba(255,130,50,0.3)'], [1, 'rgba(255,90,20,0)']]), 64);
+const LIFE_WAX_GEO = new THREE.CylinderGeometry(1, 1.06, 1, 12).translate(0, 0.5, 0);
+const LIFE_DISH_GEO = new THREE.CylinderGeometry(1, 0.75, 1, 14);
+const LIFE_WICK_GEO = new THREE.CylinderGeometry(0.0016, 0.0016, 0.012, 4).translate(0, 0.006, 0);
+const LIFE_DISH_MAT = new THREE.MeshStandardMaterial({ color: '#2c2622', roughness: 0.45, metalness: 0.65 });
+const LIFE_WICK_MAT = new THREE.MeshBasicMaterial({ color: '#120c08' });
+const LIFE_POOL_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+
+// ---------------------------------------------------------------- item magic: pictures and models
+// The Seer's Eye: an almond eye (its iris is a separate sprite, so it can look about).
+const EYE_TEX = spriteTex((g, w, h) => {
+  g.save();
+  g.beginPath();
+  g.moveTo(w * 0.04, h / 2);
+  g.quadraticCurveTo(w / 2, -h * 0.35, w * 0.96, h / 2);
+  g.quadraticCurveTo(w / 2, h * 1.35, w * 0.04, h / 2);
+  g.closePath();
+  const gr = g.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w * 0.48);
+  gr.addColorStop(0, '#f3ead2');
+  gr.addColorStop(0.7, '#d8c9a8');
+  gr.addColorStop(1, '#8a5a4a');
+  g.fillStyle = gr;
+  g.fill();
+  g.clip();
+  g.strokeStyle = 'rgba(170,20,30,0.55)';
+  g.lineWidth = 1.5;
+  for (let i = 0; i < 14; i++) {
+    const side = i % 2 ? 1 : -1;
+    let x = side > 0 ? w * 0.96 : w * 0.04;
+    let y = h / 2 + (Math.random() - 0.5) * h * 0.5;
+    g.beginPath();
+    g.moveTo(x, y);
+    for (let k = 0; k < 4; k++) {
+      x -= side * (10 + Math.random() * 16);
+      y += (Math.random() - 0.5) * 14;
+      g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+  g.restore();
+  g.strokeStyle = '#120806';
+  g.lineWidth = 7;
+  g.beginPath();
+  g.moveTo(w * 0.04, h / 2);
+  g.quadraticCurveTo(w / 2, -h * 0.35, w * 0.96, h / 2);
+  g.quadraticCurveTo(w / 2, h * 1.35, w * 0.04, h / 2);
+  g.stroke();
+}, 256, 128);
+const IRIS_TEX = spriteTex((g, w) => {
+  const c = w / 2;
+  const gr = g.createRadialGradient(c, c, w * 0.08, c, c, c);
+  gr.addColorStop(0, '#050208');
+  gr.addColorStop(0.3, '#120420');
+  gr.addColorStop(0.34, '#d6a6ff');
+  gr.addColorStop(0.75, '#6a22b8');
+  gr.addColorStop(0.97, '#200838');
+  gr.addColorStop(1, 'rgba(20,8,40,0)');
+  g.fillStyle = gr;
+  g.beginPath();
+  g.arc(c, c, c, 0, TAU);
+  g.fill();
+  g.strokeStyle = 'rgba(230,200,255,0.35)';
+  g.lineWidth = 1.5;
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * TAU;
+    g.beginPath();
+    g.moveTo(c + Math.cos(a) * w * 0.17, c + Math.sin(a) * w * 0.17);
+    g.lineTo(c + Math.cos(a) * w * 0.44, c + Math.sin(a) * w * 0.44);
+    g.stroke();
+  }
+  g.fillStyle = 'rgba(255,255,255,0.9)';
+  g.beginPath();
+  g.arc(c - w * 0.12, c - w * 0.12, w * 0.06, 0, TAU);
+  g.fill();
+}, 128);
+// The Hex: glowing runes (drawn from a few strokes each).
+const RUNE_TEX = [0, 1, 2, 3, 4].map((n) => spriteTex((g, w) => {
+  g.shadowColor = '#b060ff';
+  g.shadowBlur = 10;
+  g.strokeStyle = '#efd8ff';
+  g.lineWidth = 5;
+  g.lineCap = 'round';
+  const P = [
+    [[0.5, 0.12, 0.5, 0.88], [0.5, 0.35, 0.78, 0.18], [0.5, 0.55, 0.22, 0.38]],
+    [[0.3, 0.12, 0.3, 0.88], [0.3, 0.15, 0.72, 0.5], [0.72, 0.5, 0.3, 0.85]],
+    [[0.2, 0.2, 0.8, 0.8], [0.8, 0.2, 0.2, 0.8], [0.5, 0.1, 0.5, 0.35]],
+    [[0.5, 0.1, 0.18, 0.5], [0.18, 0.5, 0.5, 0.9], [0.5, 0.9, 0.82, 0.5], [0.82, 0.5, 0.5, 0.1]],
+    [[0.35, 0.1, 0.35, 0.9], [0.65, 0.1, 0.65, 0.9], [0.35, 0.3, 0.65, 0.55]],
+  ][n];
+  for (const [a, b, c2, d] of P) {
+    g.beginPath();
+    g.moveTo(a * w, b * w);
+    g.lineTo(c2 * w, d * w);
+    g.stroke();
+  }
+}, 64));
+// The Hourglass: chevrons swinging round the table the new way.
+const CHEVRON_TEX = spriteTex((g, w) => {
+  g.strokeStyle = '#ffd27a';
+  g.shadowColor = '#ff9a2a';
+  g.shadowBlur = 8;
+  g.lineWidth = 9;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.beginPath();
+  g.moveTo(w * 0.3, w * 0.18);
+  g.lineTo(w * 0.7, w * 0.5);
+  g.lineTo(w * 0.3, w * 0.82);
+  g.stroke();
+}, 64);
+const GHOSTLY = new THREE.MeshBasicMaterial({ color: '#9cc4ff', transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
+const CAPSULE_GEO = new THREE.CapsuleGeometry(1, 1, 4, 8);
+// The Thief's Hand: a ghostly hand whose fingers can curl (userData.fingers: their pivots).
+function makeHand() {
+  const g = new THREE.Group();
+  const m = GHOSTLY.clone();
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), m);
+  palm.scale.set(0.05, 0.02, 0.055);
+  g.add(palm);
+  const fingers = [];
+  for (let i = 0; i < 5; i++) {
+    const thumb = i === 4;
+    const f = new THREE.Group();
+    f.position.set(thumb ? 0.05 : -0.033 + i * 0.022, 0, thumb ? 0.005 : 0.048);
+    f.rotation.y = thumb ? 1.0 : (i - 1.5) * 0.08;
+    const len = thumb ? 0.04 : 0.05 + (i === 1 || i === 2 ? 0.01 : 0);
+    const seg = new THREE.Mesh(CAPSULE_GEO, m);
+    seg.scale.set(0.009, len / 2, 0.009);
+    seg.rotation.x = Math.PI / 2;
+    seg.position.z = len / 2;
+    f.add(seg);
+    g.add(f);
+    fingers.push(f);
+  }
+  g.userData.fingers = fingers;
+  g.userData.mat = m;
+  return g;
+}
+// The Grave Hook: an iron hook on a short shaft.
+function makeHook() {
+  const g = new THREE.Group();
+  const iron = mat('hook', { color: '#3a3430', roughness: 0.5, metalness: 0.8 });
+  const hook = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.007, 6, 18, Math.PI * 1.3), iron);
+  hook.rotation.set(0, Math.PI / 2, Math.PI * 0.85);
+  hook.position.y = -0.04;
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.5, 6), iron);
+  shaft.position.set(0, 0.25, 0.045);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.025, 6), iron);
+  tip.position.set(0, -0.028, -0.045);
+  tip.rotation.x = Math.PI;
+  g.add(hook, shaft, tip);
+  return g;
+}
+// The Hourglass: glass bulbs, wooden caps and posts, and sand (userData.top/bottom/stream).
+function makeHourglass() {
+  const g = new THREE.Group();
+  const glass = new THREE.MeshStandardMaterial({ color: '#d6e6ff', roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.28, depthWrite: false });
+  const wood = mat('hgWood', { color: '#3b2414', roughness: 0.6 });
+  const sandM = new THREE.MeshStandardMaterial({ color: '#d8b06a', roughness: 0.9, emissive: '#5a3a10', emissiveIntensity: 0.4 });
+  for (const y of [-1, 1]) {
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 10), glass);
+    bulb.scale.set(1, 1.1, 1);
+    bulb.position.y = y * 0.06;
+    g.add(bulb);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.014, 16), wood);
+    cap.position.y = y * 0.13;
+    g.add(cap);
+  }
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * TAU;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.26, 6), wood);
+    post.position.set(Math.cos(a) * 0.064, 0, Math.sin(a) * 0.064);
+    g.add(post);
+  }
+  const cone = new THREE.ConeGeometry(0.045, 0.05, 14);
+  const a = new THREE.Mesh(cone, sandM); // starts full, at the bottom (the top, once turned)
+  a.position.y = -0.085;
+  const b = new THREE.Mesh(cone, sandM);
+  b.position.y = 0.085;
+  b.rotation.x = Math.PI;
+  b.scale.setScalar(0.01);
+  const stream = new THREE.Mesh(new THREE.CylinderGeometry(0.0025, 0.0025, 0.12, 5), sandM);
+  stream.visible = false;
+  g.add(a, b, stream);
+  g.userData = { a, b, stream, glass, sandM };
+  return g;
+}
 // the scratched steel of the revolver: fine scratches for the light to catch (roughness and bumps)
 function scratchTex() {
   const el = document.createElement('canvas');
@@ -419,10 +637,35 @@ const clamp01 = (k) => Math.max(0, Math.min(1, k));
 const EMOTE_ICON = { taunt: '😈', pray: '🙏', laugh: '😂', shrug: '🤷' };
 const EMOTE_KEY = { Digit7: 'taunt', Digit8: 'pray', Digit9: 'laugh', Digit0: 'shrug' };
 const INTRO = 3.4; // seconds the camera takes to sweep in at the start of a round
+// The weather outside changes from round to round (the same for everyone in the room).
+const WEATHERS = ['storm', 'fog', 'bloodmoon', 'snow'];
+const WEATHER_LINE = {
+  storm: '🌩️ A storm rages outside the windows',
+  fog: '🌫️ A thick fog creeps in under the door',
+  bloodmoon: '🌕 A blood moon rises over the crypt',
+  snow: '❄️ Snow drifts in through the bars',
+};
+function weatherFor(room) {
+  let h = 2166136261;
+  for (const ch of String(room.code || '')) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  return WEATHERS[(h + (room.round || 1) - 1) % WEATHERS.length];
+}
 const lerp = (a, b, k) => a + (b - a) * k;
 // Final-shot replay timeline (seconds of real time from its start).
 const RP_FIRE = 0.75;
 const RP_END = 4.4;
+const RP_FLY = 0.8; // (real) seconds the bullet takes across the table in the replay's bullet cam
+// the bullet, for the replay: a hot slug with a streak of light behind it
+const BULLET_GEO = new THREE.CapsuleGeometry(0.011, 0.026, 3, 8).rotateX(Math.PI / 2);
+const BULLET_MAT = new THREE.MeshStandardMaterial({ color: '#8a6a3a', metalness: 0.85, roughness: 0.3, emissive: '#ff7a2a', emissiveIntensity: 0.7 });
+const TRAIL_GEO = new THREE.CylinderGeometry(0.0045, 0.0004, 1, 6, 1, true).rotateX(Math.PI / 2).translate(0, 0, -0.5);
+const TRAIL_MAT = new THREE.MeshBasicMaterial({ color: '#ffd9a0', transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+// a little hash of a string (so every screen agrees on how someone falls)
+function hashStr(str) {
+  let h = 2166136261;
+  for (const ch of String(str)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  return h;
+}
 
 // ---------------------------------------------------------------- the revolver
 // A six-shooter from simple shapes: blued steel, a wooden grip, brass fittings. Forward (the
@@ -631,6 +874,8 @@ export class SplatView {
     this.drops = [];
     this.dropMesh = new THREE.InstancedMesh(DROP_GEO, DROP_MAT, DROP_MAX);
     this.stainMesh = new THREE.InstancedMesh(STAIN_GEO, STAIN_MAT, STAIN_MAX);
+    this.stainMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(STAIN_MAX * 3).fill(1), 3);
+    this.stainMesh.userData.born = new Float64Array(STAIN_MAX);
     for (const m of [this.dropMesh, this.stainMesh]) {
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.frustumCulled = false;
@@ -641,6 +886,8 @@ export class SplatView {
     // bullet holes, blood on the walls and spent shells: they stay until the round ends
     this.holeMesh = new THREE.InstancedMesh(DECAL_GEO, HOLE_MAT, HOLE_MAX);
     this.splashMesh = new THREE.InstancedMesh(DECAL_GEO, SPLASH_MAT, 24);
+    this.splashMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(24 * 3).fill(1), 3);
+    this.splashMesh.userData.born = new Float64Array(24);
     this.shellMesh = new THREE.InstancedMesh(ROUND_GEO.casing, shellMat, SHELL_MAX);
     this.shellMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(SHELL_MAX * 3), 3);
     this.shellMesh.castShadow = true;
@@ -656,6 +903,7 @@ export class SplatView {
     this.splashN = 0;
     this.shellN = 0;
     this.shells = []; // shells in the air
+    this.draftTokens = []; // the items laid out on the table in the draft
     this.spent = []; // rounds fired since the last reload ('live' / 'blank'): their shells come out next reload
     this.batsAt = 0;
     this.stormT = 8 + Math.random() * 12; // seconds to the next lightning
@@ -717,12 +965,17 @@ export class SplatView {
     document.body.classList.remove('dead-view');
     this.endMoments();
     this.sfx.heart?.(0);
+    this.hv = 0;
+    if (this.heartEl) this.heartEl.style.opacity = '0';
     this.sfx.ambience?.(false);
     this.sfx.places = null;
     this.ambOn = false;
     if (this.intro) this.world()?.crypt?.relight();
     this.intro = null;
     this.world()?.crypt?.spot(null);
+    this.world()?.crypt?.weather?.('storm');
+    this.world()?.crypt?.tableGlow?.(0);
+    this.sfx.weather?.('storm');
     this.world()?.crypt?.bodies([]);
     this.look.yaw = this.look.pitch = this.look.cy = this.look.cp = 0;
     this.recoil = 0;
@@ -738,6 +991,17 @@ export class SplatView {
       this.camera.fov = 70;
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  // your pick in the item draft
+  get myPick() {
+    const d = this.s?.draft;
+    return !!d && this.room?.phase === 'play' && !d.wait && d.order[d.i] === this.me;
+  }
+
+  // the clock running is yours (your turn, or your pick in the draft)
+  get clockMine() {
+    return this.s?.draft ? this.myPick : this.s?.turn === this.me;
   }
 
   get myTurn() {
@@ -787,6 +1051,14 @@ export class SplatView {
       this.spent = [];
       const crypt = this.world()?.crypt;
       crypt?.spot(null);
+      crypt?.clearSmoke?.();
+      // this round's weather
+      const wx = weatherFor(room);
+      if (crypt?.weather && crypt.weatherName !== wx) {
+        crypt.weather(wx);
+        if (room.phase === 'play') this.ui.feed(WEATHER_LINE[wx]);
+      }
+      this.sfx.weather?.(wx);
       // the very start of a round (not joining one half-played): the crypt goes dark, the camera
       // sweeps down out of the vault and the candles are lit one by one
       if (room.phase === 'play' && !s.turn && !s.out.length && crypt) {
@@ -833,7 +1105,9 @@ export class SplatView {
       seat.glue.visible = s.glued.includes(id) && !out;
       this.drawTag(seat, id);
       this.syncTokens(seat, s.items[id] || []);
+      this.syncLife(seat, id);
     });
+    this.syncDraft();
     if (this.targeting && (s.items[me] || [])[this.targeting.slot] !== this.targeting.item) {
       const k = (s.items[me] || []).indexOf(this.targeting.item);
       this.targeting = k >= 0 ? { slot: k, item: this.targeting.item } : null;
@@ -842,6 +1116,7 @@ export class SplatView {
     const P = this.podHold || s;
     this.gun.userData.tips.forEach((m, i) => { m.visible = i < P.left; });
     this.hellfire = !!P.brush;
+    this.hexed = !!P.swapped;
     if (s.turn !== prevTurn) this.onTurn(s.turn);
     if (room.phase === 'results' && room.result?.winner) {
       const w = this.seats.get(room.result.winner);
@@ -888,6 +1163,7 @@ export class SplatView {
   }
 
   removeSeat(seat) {
+    this.dropLife(seat);
     this.dropGhost(seat);
     seat.blob.removeFromParent();
     seat.emoji?.removeFromParent();
@@ -959,6 +1235,7 @@ export class SplatView {
 
   // Item tokens stand at the table edge in front of their owner.
   syncTokens(seat, items) {
+    if (seat.tokenHold && performance.now() < seat.tokenHold) return; // a Thief's Hand is still carrying it
     const same = seat.tokens.length === items.length && seat.tokens.every((t, i) => t.item === items[i]);
     if (!same) {
       const old = seat.tokens;
@@ -995,10 +1272,13 @@ export class SplatView {
         this.podHold = null;
         return this.showLoad(d);
       case 'splat:fire': return this.startAim(d);
-      case 'splat:result': return this.showResult(d);
+      case 'splat:result':
+        this.lastBy = d.by; // (their wound faces the shot)
+        return this.showResult(d);
       case 'splat:item': return this.showItem(d);
       case 'splat:haunt': return this.showHaunt(d);
       case 'splat:emote': return this.showEmote(d);
+      case 'splat:draft': return this.showDraft(d);
       case 'splat:look': {
         // someone looking round from their seat: their head turns with them
         const seat = d.id !== this.me && this.seats.get(d.id);
@@ -1089,8 +1369,6 @@ export class SplatView {
     }, loaded);
     this.tween(0.1, null, () => { this.label.visible = false; }, loaded + 0.5);
     this.ui.feed(`🕯️ The revolver is loaded: <b>${d.paint}</b> ${bulletImg(true, 'bul-i')} live, <b>${d.dud}</b> ${bulletImg(false, 'bul-i')} blank${d.dud === 1 ? '' : 's'}`);
-    const mine = d.dealt?.[this.me];
-    if (mine && mine.length) this.ui.toast(`You got ${mine.map((it) => `${ITEM_INFO[it].icon} ${ITEM_INFO[it].name}`).join(' and ')}`);
     this.sfx.dread();
     this.busyUntil = performance.now() + 600;
   }
@@ -1255,19 +1533,20 @@ export class SplatView {
 
   // The shot itself: the bang (or the click), the flash and smoke, the chandelier set swinging, the
   // blood, the cries, and a fall if it kills. Shared by the real shot and its replay (`slow`).
-  shotFx(d, slow = false, replay = false) {
+  shotFx(d, slow = false, replay = false, defer = false) {
     const by = this.seats.get(d.by);
     const at = this.seats.get(d.at);
-    if (!by || !at) return;
+    if (!by || !at) return null;
     this.gun.updateMatrixWorld(true);
     const tip = this.gun.localToWorld(this.gun.userData.tip.clone());
     const to = this.headPoint(d.at);
     const dir = to.clone().sub(tip).normalize();
     at.ch.setCower(false);
+    if (!replay) this.world()?.crypt?.smoke?.(d.paint ? 0.14 : 0.04); // the air gets smokier with every shot
     if (d.paint) {
       this.sfx.gunshot(1, this.panOf(tip), slow);
       this.muzzle(tip, dir);
-      this.beam(tip, to);
+      if (!defer) this.beam(tip, to); // (in the bullet cam the bullet itself is seen crossing)
       this.recoil = 1;
       this.shake = Math.max(this.shake, d.at === this.me ? 0.9 : 0.4);
       this.post?.kick(d.at === this.me ? 1.4 : 1);
@@ -1275,21 +1554,27 @@ export class SplatView {
       this.tween(0.01, null, () => this.sfx.creak?.(0.6, 0, null, 0), 0.5);
       for (const seat of this.seats.values()) seat.ch.kick(0.5); // capes and hoods jump at the bang
       if (!replay) this.startle();
-      if (d.blocked) {
-        this.wardFlash(to);
-        this.ricochet(to, dir);
-        this.tween(0.01, null, () => this.voice(d.at, 'sigh', 0.8), 0.4);
-      } else {
-        this.bleed(to, dir, at, d.dmg, d.out);
-        if (!replay) this.passThrough(to, dir);
-        at.ch.flinch('hit');
-        this.tween(0.01, null, () => this.voice(d.at, d.out ? 'cry' : 'groan', 0.95), 0.08);
-        if (d.out) {
-          at.ch.die();
-          this.tween(0.01, null, () => this.sfx.toll(), 0.4);
-          this.tween(0.01, null, () => this.landed(at), DIE_LAND);
+      const hit = () => {
+        if (!this.active || this.seats.get(d.at) !== at) return;
+        if (d.blocked) {
+          this.wardFlash(to);
+          this.ricochet(to, dir);
+          this.tween(0.01, null, () => this.voice(d.at, 'sigh', 0.8), 0.4);
+        } else {
+          this.bleed(to, dir, at, d.dmg, d.out);
+          if (!replay) this.passThrough(to, dir);
+          at.ch.flinch('hit');
+          this.tween(0.01, null, () => this.voice(d.at, d.out ? 'cry' : 'groan', 0.95), 0.08);
+          if (d.out) {
+            at.ch.die((d.death ??= this.deathFor(d))); // (the replay falls the same way)
+            this.tween(0.01, null, () => this.sfx.toll(), 0.4);
+            this.tween(0.01, null, () => this.landed(at), DIE_LAND);
+          }
         }
-      }
+        if (replay) this.buzz(60);
+      };
+      if (defer) return { hit, tip, to, dir };
+      hit();
     } else {
       this.sfx.click(1.2);
       this.puff(tip, dir, 2, 0.45);
@@ -1297,7 +1582,14 @@ export class SplatView {
       // relief: a breath out (a nervous laugh, sometimes, from someone who just shot themselves)
       this.tween(0.01, null, () => this.voice(d.at, d.self && Math.random() < 0.35 ? 'laugh' : 'sigh', 0.75), 0.35);
     }
-    if (replay && d.paint) this.buzz(60);
+    return null;
+  }
+
+  // How a killing shot takes them: Hellfire throws them straight back; otherwise one of the four,
+  // the same on every screen.
+  deathFor(d) {
+    if (d.dmg >= 2) return 'back';
+    return DEATHS[hashStr(`${d.at}:${this.room?.round || 0}:${this.s?.spent?.paint || 0}`) % DEATHS.length];
   }
 
   // A character's voice, from where they sit (pitched to suit them); their mouth moves with it.
@@ -1433,6 +1725,11 @@ export class SplatView {
     const q2 = new THREE.Quaternion().setFromAxisAngle(_zAxis, Math.random() * TAU);
     _m4.compose(_p, _qq.multiply(q2), _s.set(size, size, 1));
     mesh.setMatrixAt(i, _m4);
+    if (mesh.userData.born) {
+      mesh.userData.born[i] = performance.now();
+      mesh.setColorAt(i, _wet);
+      mesh.instanceColor.needsUpdate = true;
+    }
     mesh.count = Math.min(this[key], max);
     mesh.instanceMatrix.needsUpdate = true;
   }
@@ -1573,6 +1870,7 @@ export class SplatView {
   endMoments() {
     clearTimeout(this.replayTimer);
     if (this.replay) this.pending.delete(this.replay.d.at);
+    this.dropBullet();
     this.replay = null;
     this.slow = null;
     this.timeScale = 1;
@@ -1607,7 +1905,9 @@ export class SplatView {
     this.slow = null;
     document.body.classList.remove('slowmo');
     this.showDead(false);
-    this.replay = { d, t: 0, start: performance.now(), fired: false, closing: false };
+    // (shooting someone else: the camera rides the bullet across the table)
+    const cam = !!(d.paint && d.by !== d.at);
+    this.replay = { d, t: 0, start: performance.now(), fired: false, closing: false, cam, hitT: RP_FIRE + (cam ? RP_FLY : 0), end: RP_END + (cam ? RP_FLY : 0) };
     this.cinema(true);
     this.cineFade(true, true);
     this.tween(0.01, null, () => this.cineFade(false), 0); // (next frame: the scene is set by then)
@@ -1636,32 +1936,65 @@ export class SplatView {
     const r = this.replay;
     r.t = (performance.now() - r.start) / 1000;
     const t = r.t;
-    // slow before the shot, slowest just after it, then catching up while they fall
+    const h = r.hitT;
+    // slow before the shot, all but stopped while the bullet crosses, slowest just after it hits,
+    // then catching up while they fall
     if (t < RP_FIRE) this.timeScale = 0.35;
-    else if (t < RP_FIRE + 0.8) this.timeScale = 0.12;
-    else if (t < RP_FIRE + 1.9) this.timeScale = lerp(0.12, 0.55, (t - RP_FIRE - 0.8) / 1.1);
-    else this.timeScale = lerp(0.55, 1, clamp01((t - RP_FIRE - 1.9) / 0.7));
+    else if (t < h) this.timeScale = 0.07;
+    else if (t < h + 0.8) this.timeScale = 0.12;
+    else if (t < h + 1.9) this.timeScale = lerp(0.12, 0.55, (t - h - 0.8) / 1.1);
+    else this.timeScale = lerp(0.55, 1, clamp01((t - h - 1.9) / 0.7));
     if (!r.fired && t >= RP_FIRE) {
       r.fired = true;
       this.blWant.wobble = 0;
       this.hammerWant = 0;
-      this.shotFx(r.d, true, true);
+      const shot = this.shotFx(r.d, true, true, r.cam);
+      if (shot) {
+        Object.assign(r, shot);
+        r.bullet = new THREE.Group();
+        r.bullet.add(new THREE.Mesh(BULLET_GEO, BULLET_MAT));
+        r.trail = new THREE.Mesh(TRAIL_GEO, TRAIL_MAT);
+        r.bullet.add(r.trail);
+        r.bullet.position.copy(shot.tip);
+        r.bullet.lookAt(shot.to);
+        this.group.add(r.bullet);
+        this.sfx.whizz?.(RP_FLY);
+      }
       this.tween(0.1, null, () => {
         this.seats.get(r.d.by)?.ch.setAiming(false);
         this.aim = null;
         this.restGun(null);
       }, 1.1);
     }
-    if (!r.closing && t >= RP_END - 0.35) {
+    if (r.bullet) {
+      const k = clamp01((t - RP_FIRE) / RP_FLY);
+      r.bullet.position.lerpVectors(r.tip, r.to, k);
+      r.bullet.rotation.z = t * 40; // (spinning)
+      r.trail.scale.z = Math.max(0.001, Math.min(0.45, r.tip.distanceTo(r.to) * k));
+      if (k >= 1) {
+        this.dropBullet();
+        r.hit?.();
+        r.hit = null;
+      }
+    }
+    if (!r.closing && t >= r.end - 0.35) {
       r.closing = true;
       this.cineFade(true);
     }
-    if (t >= RP_END) this.finishReplay();
+    if (t >= r.end) this.finishReplay();
+  }
+
+  dropBullet() {
+    const r = this.replay;
+    if (!r?.bullet) return;
+    r.bullet.removeFromParent();
+    r.bullet = null;
   }
 
   finishReplay() {
     const r = this.replay;
     if (!r) return;
+    this.dropBullet();
     const at = this.seats.get(r.d.at);
     this.pending.delete(r.d.at);
     this.replay = null;
@@ -1759,6 +2092,7 @@ export class SplatView {
     this.world()?.crypt?.flicker(2.2);
     this.sfx.gust?.();
     if (seat) seat.hauntT = 2.2;
+    this.lifeGust = 1; // the candles on the table gutter too
     for (const s of this.seats.values()) {
       s.ch.gust = 1;
       if (s.id !== d.id && this.s.hp[s.id] > 0) s.ch.flinch('dud');
@@ -1795,6 +2129,8 @@ export class SplatView {
       case 'lens':
         msg = `👁️ ${who} looked into the Seer's Eye`;
         this.sparks(this.headPoint(d.by), '#c8a0ff', 12, 0.8);
+        this.seerFx();
+        sound = 'seer';
         break;
       case 'sponge':
         for (let i = 0; i < 6 && seat.ch.blobs.length; i++) seat.ch.blobs.pop().removeFromParent();
@@ -1808,18 +2144,34 @@ export class SplatView {
         const a = this.gun.position.clone();
         r.position.copy(a);
         r.scale.setScalar(ROUND_SCALE);
+        r.visible = false;
         this.group.add(r);
         const ang = Math.random() * TAU;
         const end = new THREE.Vector3(Math.cos(ang) * 0.45, TOP + 0.0125 * ROUND_SCALE, Math.sin(ang) * 0.45);
+        // the hook comes down out of the dark, catches the round and yanks it out
+        const hook = makeHook();
+        const high = a.clone().add(new THREE.Vector3(0, 1.1, 0));
+        const low = a.clone().add(new THREE.Vector3(0, 0.07, 0));
+        hook.position.copy(high);
+        hook.rotation.y = ang + Math.PI / 2;
+        this.group.add(hook);
+        this.tween(0.32, (k) => hook.position.lerpVectors(high, low, smooth(k)), () => {
+          this.sfx.hook?.();
+          this.spinCyl(TAU / 6, 0.14);
+        });
         this.tween(0.6, (k) => {
+          r.visible = true;
           r.position.lerpVectors(a, end, k);
           r.position.y += Math.sin(k * Math.PI) * 0.45;
           r.rotation.set(k * Math.PI * 3.5, ang, 0);
+          // the hook flings it, and is gone back up into the dark
+          hook.position.lerpVectors(low, end, Math.min(1, k * 1.6) * 0.5).setY(low.y + Math.sin(Math.min(1, k * 1.6) * Math.PI / 2) * 0.5 + k * 0.8);
+          hook.rotation.z = -k * 1.2;
         }, () => {
           this.sfx.click(0.5);
+          hook.removeFromParent();
           this.tween(0.1, null, () => r.removeFromParent(), 1.6);
-        });
-        this.spinCyl(TAU / 6, 0.14);
+        }, 0.32);
         sound = 'chamber';
         break;
       }
@@ -1834,9 +2186,13 @@ export class SplatView {
         break;
       case 'swap':
         msg = `🔮 ${who} hexed the next round`;
-        this.sparks(gunAt, '#a050ff', 24, 1.2);
+        this.hexFx();
         this.blWant.wobble = 1;
-        this.tween(0.1, null, () => { this.blWant.wobble = 0; }, 0.7);
+        this.tween(0.1, null, () => {
+          this.blWant.wobble = 0;
+          this.sparks(gunAt, '#a050ff', 24, 1.2);
+        }, 1.05);
+        sound = 'hex';
         break;
       case 'umbrella':
         msg = `🛡️ ${who} raised a Ward`;
@@ -1844,15 +2200,206 @@ export class SplatView {
         break;
       case 'spinner':
         msg = `⏳ ${who} turned the Hourglass: the order is reversed`;
+        this.hourglassFx(-(this.s?.dir || 1));
+        sound = 'sand';
         break;
       case 'magnet':
         msg = `✋ ${who} stole ${d.took ? `a ${ITEM_INFO[d.took].icon} ${ITEM_INFO[d.took].name}` : 'an item'} from ${tgt}`;
+        this.thiefFx(d.by, d.target, d.took);
+        sound = 'grab';
         break;
       default:
     }
     this.sfx[sound]?.();
     this.ui.feed(msg);
     this.busyUntil = performance.now() + 500;
+  }
+
+  // ---------------------------------------------------------------- item magic
+  // The Seer's Eye opens over the revolver, looks about, then stares down into the cylinder.
+  seerFx() {
+    const at = new THREE.Vector3(0, TOP + 0.66, 0);
+    const white = new THREE.Sprite(new THREE.SpriteMaterial({ map: EYE_TEX, transparent: true, depthWrite: false, opacity: 0 }));
+    const iris = new THREE.Sprite(new THREE.SpriteMaterial({ map: IRIS_TEX, transparent: true, depthWrite: false, opacity: 0 }));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: WARD_TEX, color: '#b78cff', blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 }));
+    white.renderOrder = 7;
+    iris.renderOrder = 8;
+    halo.renderOrder = 6;
+    for (const sp of [white, iris, halo]) sp.position.copy(at);
+    const cyl = this.gun.userData.cyl.getWorldPosition(new THREE.Vector3());
+    const beam = new THREE.Mesh(BEAM_GEO, new THREE.MeshBasicMaterial({ color: '#c49aff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    beam.position.copy(at);
+    beam.lookAt(cyl);
+    beam.scale.set(3, 3, at.distanceTo(cyl));
+    this.group.add(white, iris, halo, beam);
+    const dur = 2.3;
+    this.tween(dur, (k) => {
+      const open = smooth(Math.min(1, k / 0.14)) * smooth(Math.min(1, (1 - k) / 0.14));
+      const blink = k > 0.36 && k < 0.42 ? 0.15 : 1;
+      const o = open * blink;
+      white.scale.set(0.44, 0.22 * o, 1);
+      white.material.opacity = Math.min(1, o * 4);
+      // it looks about, then down into the cylinder
+      const look = k < 0.45 ? Math.sin(k * 15) * 0.55 : 0;
+      const down = smooth(Math.min(1, Math.max(0, (k - 0.45) / 0.15)));
+      iris.scale.set(0.16, 0.16 * Math.min(1, o * 1.15), 1);
+      iris.center.set(0.5 - look, 0.5 + down * 0.42);
+      iris.material.opacity = Math.min(1, o * 4);
+      halo.scale.setScalar(0.9 + Math.sin(k * 30) * 0.03);
+      halo.material.opacity = 0.45 * o;
+      beam.material.opacity = 0.75 * down * o * (0.8 + Math.sin(k * 60) * 0.2);
+    }, () => {
+      for (const sp of [white, iris, halo, beam]) {
+        sp.removeFromParent();
+        sp.material.dispose();
+      }
+    });
+  }
+
+  // The Hex: runes rise round the table and spiral into the cylinder, which takes on a violet glow.
+  hexFx() {
+    const cyl = this.gun.userData.cyl.getWorldPosition(new THREE.Vector3());
+    const n = 8;
+    const a0 = Math.random() * TAU;
+    for (let i = 0; i < n; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: RUNE_TEX[i % RUNE_TEX.length], color: '#d9b0ff', blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 }));
+      sp.renderOrder = 7;
+      this.group.add(sp);
+      const delay = i * 0.04;
+      this.tween(1.1, (k) => {
+        const e = smooth(k);
+        const a = a0 + (i / n) * TAU + e * 3.2;
+        const r = 0.62 * (1 - e) + 0.03;
+        sp.position.set(cyl.x + Math.cos(a) * r, cyl.y + 0.05 + Math.sin(k * Math.PI) * 0.32, cyl.z + Math.sin(a) * r);
+        sp.scale.setScalar(0.12 * (1 - e * 0.6));
+        sp.material.opacity = Math.min(1, k * 5) * (1 - Math.max(0, (k - 0.85) / 0.15));
+      }, () => {
+        sp.removeFromParent();
+        sp.material.dispose();
+      }, delay);
+    }
+    // a violet ring spreads over the table from the revolver
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#a060ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    ring.position.set(cyl.x, TOP + 0.006, cyl.z);
+    this.group.add(ring);
+    this.tween(0.9, (k) => {
+      ring.scale.setScalar(0.05 + smooth(k) * 0.9);
+      ring.material.opacity = 0.55 * (1 - k);
+    }, () => {
+      ring.removeFromParent();
+      ring.geometry.dispose();
+      ring.material.dispose();
+    }, 1.0);
+  }
+
+  // The Hourglass rises over the table and turns over; the sand runs, and chevrons swing round the
+  // table the new way.
+  hourglassFx(dir) {
+    const hg = makeHourglass();
+    const U = hg.userData;
+    hg.position.set(0, TOP, 0);
+    hg.scale.setScalar(0.01);
+    this.group.add(hg);
+    const dur = 2.8;
+    this.tween(dur, (k) => {
+      const t = k * dur;
+      const up = smooth(Math.min(1, t / 0.35)) * (1 - smooth(Math.max(0, (t - 2.4) / 0.4)));
+      hg.position.y = TOP + 0.12 + up * 0.5;
+      hg.scale.setScalar(Math.max(0.01, up * 1.25));
+      hg.rotation.z = smooth(Math.min(1, Math.max(0, (t - 0.35) / 0.55))) * Math.PI;
+      hg.rotation.y = t * 0.6;
+      // once turned, the sand runs down
+      const run = Math.min(1, Math.max(0, (t - 0.95) / 1.4));
+      U.a.scale.setScalar(Math.max(0.01, 1 - run));
+      U.b.scale.setScalar(Math.max(0.01, run));
+      U.stream.visible = run > 0 && run < 1;
+    }, () => {
+      hg.removeFromParent();
+      U.glass.dispose();
+      U.sandM.dispose();
+    });
+    // chevrons round the table, pointing (and swinging) the way the turns now go
+    const ring = new THREE.Group();
+    ring.position.y = TOP + 0.012;
+    const n = 10;
+    const mats = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU;
+      const m = new THREE.MeshBasicMaterial({ map: CHEVRON_TEX, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+      mats.push(m);
+      const c = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.13), m);
+      c.position.set(Math.cos(a) * (TABLE.r - 0.24), 0, Math.sin(a) * (TABLE.r - 0.24));
+      c.rotation.set(-Math.PI / 2, 0, -a - (dir > 0 ? -Math.PI / 2 : Math.PI / 2));
+      ring.add(c);
+    }
+    this.group.add(ring);
+    this.tween(2.4, (k) => {
+      ring.rotation.y = -dir * smooth(k) * 1.3;
+      const o = Math.min(1, k * 4) * (1 - Math.max(0, (k - 0.7) / 0.3));
+      mats.forEach((m, i) => { m.opacity = o * (0.55 + 0.45 * Math.sin(k * 14 - i * 0.7 * dir)); });
+    }, () => {
+      ring.removeFromParent();
+      ring.children.forEach((c) => c.geometry.dispose());
+      mats.forEach((m) => m.dispose());
+    }, 0.9);
+  }
+
+  // The Thief's Hand: a ghostly hand reaches across the table, takes the item from its owner's
+  // place and brings it back.
+  thiefFx(by, from, took) {
+    const thief = this.seats.get(by);
+    const victim = this.seats.get(from);
+    if (!thief || !victim) return;
+    const tok = victim.tokens.find((t) => t.item === took);
+    const target = tok ? tok.mesh.position.clone() : victim.root.position.clone().multiplyScalar(0.62).setY(TOP + 0.1);
+    target.y += 0.05;
+    const home = thief.root.position.clone().multiplyScalar(0.64).setY(TOP + 0.12);
+    const start = thief.root.position.clone().multiplyScalar(0.8).setY(TOP + 0.35);
+    const now = performance.now();
+    thief.tokenHold = victim.tokenHold = now + 900;
+    const hand = makeHand();
+    const F = hand.userData.fingers;
+    hand.position.copy(start);
+    this.group.add(hand);
+    const carry = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTex(ITEM_INFO[took]?.icon || '?'), transparent: true, depthWrite: false, opacity: 0 }));
+    carry.scale.setScalar(0.12);
+    carry.renderOrder = 6;
+    this.group.add(carry);
+    const look = new THREE.Vector3();
+    const lift = (k) => Math.sin(k * Math.PI) * 0.22;
+    this.tween(0.95, (k) => {
+      let curl = 0;
+      if (k < 0.42) {
+        const e = smooth(k / 0.42);
+        hand.position.lerpVectors(start, target, e).y += lift(e);
+        look.copy(target);
+      } else if (k < 0.52) {
+        hand.position.copy(target);
+        curl = (k - 0.42) / 0.1;
+        if (tok) tok.mesh.visible = false;
+        carry.material.opacity = 1;
+      } else {
+        const e = smooth((k - 0.52) / 0.48);
+        hand.position.lerpVectors(target, home, e).y += lift(e);
+        look.copy(home);
+        curl = 1;
+      }
+      // fingers first, palm down, a little ahead of where it goes
+      const fw = look.clone().sub(hand.position).setY(0);
+      if (fw.lengthSq() > 1e-6) hand.lookAt(hand.position.clone().add(fw));
+      hand.rotateX(0.35);
+      F.forEach((f, i) => { f.rotation.x = curl * (i === 4 ? 0.6 : 1.3); });
+      carry.position.copy(hand.position).add(new THREE.Vector3(0, -0.02, 0));
+      const fade = 1 - Math.max(0, (k - 0.85) / 0.15);
+      hand.userData.mat.opacity = 0.55 * Math.min(1, k * 6) * fade;
+      if (k >= 0.52) carry.material.opacity = fade;
+      if (Math.random() < 0.3) this.puff(hand.position.clone(), new THREE.Vector3(0, 0.05, 0), 1, 0.15);
+    }, () => {
+      hand.removeFromParent();
+      hand.userData.mat.dispose();
+      carry.removeFromParent();
+      carry.material.dispose();
+    });
   }
 
   // ---------------------------------------------------------------- gunfire and blood
@@ -2019,8 +2566,11 @@ export class SplatView {
     _m4.compose(_p.set(x, y + 0.003 + (i % 9) * 0.00012, z), _qq, _s.set(r * (0.7 + Math.random() * 0.35), 1, r * (1 + Math.min(2.4, sp * 0.6))));
     const m = this.stainMesh;
     m.setMatrixAt(i, _m4);
+    m.setColorAt(i, _wet);
+    m.userData.born[i] = performance.now();
     m.count = Math.min(this.stainN, STAIN_MAX);
     m.instanceMatrix.needsUpdate = true;
+    m.instanceColor.needsUpdate = true;
   }
 
   // A pool spreading on the table in front of someone who was hit.
@@ -2030,7 +2580,8 @@ export class SplatView {
   }
 
   spread(at, size, dur, delay = 0) {
-    const m = new THREE.Mesh(POOL_GEO, POOL_MAT);
+    const m = new THREE.Mesh(POOL_GEO, POOL_MAT.clone()); // (its own, so it can dry on its own)
+    m.userData.born = performance.now() + delay * 1000;
     m.position.copy(at);
     m.rotation.y = Math.random() * TAU;
     m.scale.setScalar(0.01);
@@ -2039,8 +2590,37 @@ export class SplatView {
     this.tween(dur, (k) => m.scale.setScalar(Math.max(0.01, size * Math.sqrt(k))), null, delay);
   }
 
+  // Blood dries: a few times a second, everything shed this round ages a little.
+  updateDrying() {
+    const now = performance.now();
+    if (now < (this.dryAt || 0)) return;
+    this.dryAt = now + 250;
+    const age = (born) => clamp01((now - born - DRY_DELAY) / DRY_TIME);
+    for (const mesh of [this.stainMesh, this.splashMesh]) {
+      const born = mesh.userData.born;
+      let any = false;
+      for (let i = 0; i < mesh.count; i++) {
+        const a = age(born[i]);
+        if (a <= 0) continue;
+        _c1.setRGB(1 - a * 0.74, 1 - a * 0.68, 1 - a * 0.64);
+        mesh.setColorAt(i, _c1);
+        any = true;
+      }
+      if (any) mesh.instanceColor.needsUpdate = true;
+    }
+    for (const m of this.pools) {
+      const a = age(m.userData.born);
+      m.material.color.setRGB(1 - a * 0.74, 1 - a * 0.68, 1 - a * 0.64);
+      m.material.roughness = 0.1 + a * 0.6;
+    }
+    for (const seat of this.seats.values()) seat.ch.ageSplats?.(now);
+  }
+
   clearStains() {
-    for (const m of this.pools) m.removeFromParent();
+    for (const m of this.pools) {
+      m.removeFromParent();
+      m.material.dispose();
+    }
     this.pools = [];
     this.drops = [];
     this.bleeders = [];
@@ -2089,6 +2669,19 @@ export class SplatView {
   landed(seat) {
     if (!this.active || seat.ch.dieT < 0) return;
     const p = seat.ch.bodyPoint(new THREE.Vector3());
+    if (seat.ch.deathKind === 'slump') {
+      // face-down on the table: a duller thump, the candles jump, blood spreads over the wood
+      const head = seat.ch.head.getWorldPosition(new THREE.Vector3());
+      this.sfx.thud(0.6, this.panOf(head));
+      this.shake = Math.max(this.shake, 0.14);
+      this.lifeGust = Math.max(this.lifeGust || 0, 0.5);
+      for (let i = 0; i < 12; i++) this.drop(head.clone(), _p.set((Math.random() - 0.5) * 1.4, 0.4 + Math.random() * 0.8, (Math.random() - 0.5) * 1.4), 0.006 + Math.random() * 0.01);
+      const r = Math.hypot(head.x, head.z) || 1;
+      const k = Math.min(r, TABLE.r - 0.32) / r;
+      this.spread(_p.set(head.x * k, TOP + 0.005, head.z * k), 0.62, 4.5);
+      this.soul(p);
+      return;
+    }
     this.sfx.thud(1, this.panOf(p));
     this.shake = Math.max(this.shake, 0.25);
     this.puff(p.clone().setY(0.06), _dir.set(0, 0.15, 0), 6, 0.8);
@@ -2268,10 +2861,18 @@ export class SplatView {
     }
     const hw = this.hammerWant ? -0.62 : 0;
     ud.hammer.rotation.x += (hw - ud.hammer.rotation.x) * Math.min(1, dt * (this.hammerWant ? 12 : 40));
-    ud.glow.emissiveIntensity = this.hellfire ? 1.8 + Math.sin(t * 6) * 0.7 : 0;
+    // the band glows red-hot for a Hellfire Round, violet while the next round is hexed
+    if (this.hellfire) {
+      ud.glow.emissive.setRGB(1, 0.165, 0.03);
+      ud.glow.emissiveIntensity = 1.8 + Math.sin(t * 6) * 0.7;
+    } else if (this.hexed) {
+      ud.glow.emissive.setRGB(0.55, 0.2, 1);
+      ud.glow.emissiveIntensity = 1.1 + Math.sin(t * 2.6) * 0.45;
+    } else ud.glow.emissiveIntensity = 0;
     const flash = this.world()?.flash;
     if (flash && (this.flashT > 0 || flash.intensity)) {
-      this.flashT = Math.max(0, this.flashT - dt);
+      // (in the replay's slow motion the flash still dies in a blink, or it lights the whole room)
+      this.flashT = Math.max(0, this.flashT - (this.replay ? Math.max(dt, rdt * 0.6) : dt));
       flash.intensity = (this.flashT / 0.12) * 70;
     }
     this.parts = this.parts.filter((p) => {
@@ -2287,10 +2888,15 @@ export class SplatView {
     this.updateDrops(dt);
     this.updateBleeding(dt);
     this.updateShells(dt);
+    this.updateDraft(rdt, rt);
+    this.updateDrying();
+    this.updateLife(rdt, rt);
 
     this.updateIntro(rdt);
     this.updateCandles();
     this.updateNerves(rdt);
+    this.updateBreath(dt);
+    this.updateHeartVeil(rdt);
     this.updateLook(rdt);
     this.updateStorm(rdt);
 
@@ -2385,6 +2991,7 @@ export class SplatView {
   updateStorm(rdt) {
     const crypt = this.world()?.crypt;
     if (!crypt?.lightning || this.replay) return;
+    if (crypt.weatherName && crypt.weatherName !== 'storm') return; // (lightning only comes with a storm)
     this.stormT -= rdt;
     if (this.stormT > 0) return;
     this.stormT = 25 + Math.random() * 30;
@@ -2423,6 +3030,75 @@ export class SplatView {
       const nv = mine.ch.nerves;
       this.sfx.heart?.(58 + nv * 80, 0.18 + nv * 0.62);
     } else this.sfx.heart?.(0);
+  }
+
+  // Cold breath: everyone alive breathes out little clouds into the cold air of the crypt, faster
+  // the more scared they are (in the snow it's thicker). Skeletons have nothing to breathe with.
+  updateBreath(dt) {
+    const s = this.s;
+    if (!s || !this.room) return;
+    const wx = this.world()?.crypt?.weatherName;
+    const cold = wx === 'snow' ? 1.4 : wx === 'fog' ? 0.8 : 1;
+    for (const [id, seat] of this.seats) {
+      if (!(s.hp[id] > 0) || seat.ch.dieT >= 0 || this.charOf(id).kind === 'Skeleton') continue;
+      seat.breathT = (seat.breathT ?? Math.random() * 3) - dt;
+      if (seat.breathT > 0) continue;
+      const nv = seat.ch.nerves;
+      seat.breathT = (3.6 - nv * 2.3) * (0.8 + Math.random() * 0.4);
+      this.exhale(seat, cold * (0.8 + nv * 0.4));
+    }
+  }
+
+  exhale(seat, k) {
+    const ch = seat.ch;
+    ch.head.updateMatrixWorld(true);
+    const fwd = new THREE.Vector3(0, 0, 1).transformDirection(ch.head.matrixWorld);
+    const at = ch.mouth?.obj ? ch.mouth.obj.getWorldPosition(new THREE.Vector3()) : ch.head.localToWorld(new THREE.Vector3(0, -0.1, 0.22));
+    at.addScaledVector(fwd, 0.04);
+    const n = this.camera && innerWidth < 700 ? 2 : 3;
+    for (let i = 0; i < n; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: SMOKE_TEX, color: '#e4eaf2', depthWrite: false, transparent: true, opacity: 0, rotation: Math.random() * TAU }));
+      const v = fwd.clone().multiplyScalar(0.16 + Math.random() * 0.14 + i * 0.05).add(_p2.set((Math.random() - 0.5) * 0.06, 0.02 + Math.random() * 0.04, (Math.random() - 0.5) * 0.06));
+      s.position.copy(at);
+      const size = 0.035 + Math.random() * 0.02;
+      s.scale.setScalar(size);
+      this.part(s, 1.3 + Math.random() * 0.5, (t, dt) => {
+        s.position.addScaledVector(v, dt);
+        v.multiplyScalar(Math.max(0, 1 - dt * 1.6));
+        v.y += dt * 0.05;
+        s.scale.setScalar(size * (1 + t * 4.5));
+        s.material.opacity = 0.17 * k * Math.min(1, t * 10) * Math.pow(1 - t, 1.5) * this.nearFade(s.position);
+      }, true);
+    }
+  }
+
+  // Your heartbeat, on the screen: when the gun's pointed at you, or you're down to your last
+  // candle, the edges darken and pulse with every beat.
+  updateHeartVeil(rdt) {
+    const el = this.heartEl;
+    if (!el) return;
+    const s = this.s;
+    const me = this.me;
+    const alive = !!s && s.hp[me] > 0 && this.room?.phase === 'play' && !this.replay;
+    const aimed = alive && this.aim?.at === me ? (this.aim.by === me ? 0.75 : 1) : 0;
+    const last = alive && s.hp[me] === 1 ? 0.5 : 0;
+    const want = Math.max(aimed, last);
+    this.hv = (this.hv || 0) + (want - (this.hv || 0)) * (1 - Math.exp(-rdt * (want > (this.hv || 0) ? 4 : 1.5)));
+    if (this.hv < 0.004) {
+      if (el.style.opacity !== '0') el.style.opacity = '0';
+      return;
+    }
+    let p = this.sfx.heartPulse?.();
+    if (p == null) {
+      // (no sound: keep time with the heart the sound would have had)
+      const bpm = 58 + (this.seats.get(me)?.ch.nerves || 0) * 80;
+      this.hbPh = ((this.hbPh || 0) + (rdt * bpm) / 60) % 1;
+      const e = (this.hbPh * 60) / bpm;
+      p = Math.exp(-e * 10) + (e > 0.22 ? 0.65 * Math.exp(-(e - 0.22) * 10) : 0);
+    }
+    p = Math.min(1, p);
+    el.style.opacity = (this.hv * (0.55 + 0.45 * p)).toFixed(3);
+    el.style.setProperty('--hp', p.toFixed(3));
   }
 
   // A chandelier candle goes out for every death at the table (a moment after it, as the soul leaves).
@@ -2638,8 +3314,17 @@ export class SplatView {
   // and following them down (shooting yourself: in front of your face).
   replayCam(want, look, tall) {
     const r = this.replay;
-    const k = smooth(clamp01(r.t / RP_END));
-    const fall = smooth(clamp01((r.t - RP_FIRE) / 2.2));
+    if (r.bullet) {
+      // the bullet cam: just behind the bullet and a touch above, all the way to them
+      const p = r.bullet.position;
+      want.copy(p).addScaledVector(r.dir, -0.2).add(_p2.set(-r.dir.z * 0.05, 0.035, r.dir.x * 0.05));
+      look.copy(p).addScaledVector(r.dir, 0.03);
+      this.snapCam = true;
+      this.shake = 0;
+      return;
+    }
+    const k = smooth(clamp01(r.t / r.end));
+    const fall = smooth(clamp01((r.t - r.hitT) / 2.2));
     const at = this.seats.get(r.d.at);
     const body = at ? at.ch.bodyPoint(new THREE.Vector3()) : r.head.clone();
     if (r.d.by !== r.d.at) {
@@ -2735,8 +3420,11 @@ export class SplatView {
     }
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    const m = /^Digit([1-6])$/.exec(e.code);
-    if (m) {
+    const m = /^Digit([1-9])$/.exec(e.code);
+    if (m && this.s?.draft) {
+      e.preventDefault();
+      this.pickDraft(Number(m[1]) - 1);
+    } else if (m && Number(m[1]) <= 6) {
       e.preventDefault();
       this.useSlot(Number(m[1]) - 1);
     } else if (EMOTE_KEY[e.code]) {
@@ -2750,6 +3438,278 @@ export class SplatView {
     }
   }
 
+  // ---------------------------------------------------------------- life candles and wounds
+  // A player's candles stand in a row on the table in front of them: a hit snuffs one out (two,
+  // with Hellfire) in a curl of smoke, a Blood Vial lights one again. Their character shows it too:
+  // each hit leaves a wound, each relit candle a bandage, and they slump as their candles go out.
+  syncLife(seat, id) {
+    const s = this.s;
+    const hp = Math.max(0, Math.min(s.max, s.hp[id] || 0));
+    const out = hp <= 0;
+    seat.ch.wounds = out ? 0 : 1 - hp / s.max;
+    let L = seat.life;
+    if (!L || L.max !== s.max || L.round !== this.round) {
+      this.buildLife(seat, s.max, hp);
+      seat.ch.marks = 0;
+      seat.ch.bandages = 0;
+      // (joining a round half-played: their wounds are already there)
+      if (!out) for (let i = hp; i < s.max; i++) seat.ch.wound();
+      L = seat.life;
+    }
+    // keep the row in front of the seat
+    const a = seat.angle;
+    const R = TABLE.r - 0.4;
+    L.g.position.set(Math.cos(a) * R, TOP, Math.sin(a) * R);
+    L.g.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a));
+    if (hp === L.lit) return;
+    if (hp < L.lit) {
+      const from = this.lastBy && this.lastBy !== id ? this.seats.get(this.lastBy)?.root.position : null;
+      for (let i = L.lit - 1; i >= hp; i--) {
+        this.snuffLife(seat, i, (L.lit - 1 - i) * 0.14);
+        if (!out) seat.ch.wound(from);
+      }
+    } else {
+      for (let i = L.lit; i < hp; i++) {
+        this.relightLife(seat, i);
+        seat.ch.bandage();
+      }
+    }
+    L.lit = hp;
+  }
+
+  buildLife(seat, max, hp) {
+    this.dropLife(seat);
+    const g = new THREE.Group();
+    const list = [];
+    const gap = 0.07;
+    for (let i = 0; i < max; i++) {
+      const h = 0.07 + Math.random() * 0.035;
+      const c = new THREE.Group();
+      c.position.set((i - (max - 1) / 2) * gap, 0, (i % 2 ? 0.012 : -0.012));
+      const dish = new THREE.Mesh(LIFE_DISH_GEO, LIFE_DISH_MAT);
+      dish.scale.set(0.03, 0.007, 0.03);
+      dish.position.y = 0.0035;
+      const wax = new THREE.Mesh(LIFE_WAX_GEO, new THREE.MeshStandardMaterial({ color: '#dccfae', roughness: 0.55, emissive: '#7a4614', emissiveIntensity: 0 }));
+      wax.scale.set(0.0165, h, 0.0165);
+      wax.position.y = 0.007;
+      wax.castShadow = true;
+      const wick = new THREE.Mesh(LIFE_WICK_GEO, LIFE_WICK_MAT);
+      wick.position.y = 0.007 + h;
+      const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: LIFE_FLAME_TEX, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+      flame.material.color.setRGB(1.6, 1.15, 0.7);
+      flame.center.set(0.5, 0.1);
+      flame.position.y = 0.007 + h + 0.006;
+      flame.renderOrder = 3;
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: LIFE_GLOW_TEX, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
+      glow.position.y = flame.position.y + 0.02;
+      glow.scale.setScalar(0.13);
+      glow.renderOrder = 3;
+      c.add(dish, wax, wick, flame, glow);
+      g.add(c);
+      const on = i < hp;
+      list.push({ c, wax, flame, glow, on, k: on ? 1 : 0, ph: Math.random() * 10 });
+    }
+    // a pool of warm light on the table round them
+    const pool = new THREE.Mesh(LIFE_POOL_GEO, new THREE.MeshBasicMaterial({ map: LIFE_GLOW_TEX, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    pool.scale.set(0.3 + max * 0.09, 1, 0.42);
+    pool.position.y = 0.002;
+    g.add(pool);
+    this.group.add(g);
+    seat.life = { g, list, pool, max, lit: hp, round: this.round };
+  }
+
+  dropLife(seat) {
+    const L = seat.life;
+    if (!L) return;
+    L.g.removeFromParent();
+    for (const c of L.list) {
+      c.wax.material.dispose();
+      c.flame.material.dispose();
+      c.glow.material.dispose();
+    }
+    L.pool.material.dispose();
+    seat.life = null;
+  }
+
+  lifeTip(seat, i) {
+    const c = seat.life.list[i];
+    return c.flame.getWorldPosition(new THREE.Vector3());
+  }
+
+  snuffLife(seat, i, delay = 0) {
+    const c = seat.life?.list[i];
+    if (!c) return;
+    c.on = false;
+    const L = seat.life;
+    this.tween(0.01, null, () => {
+      if (seat.life !== L) return;
+      const p = this.lifeTip(seat, i);
+      this.smokeTrail(p, 2.2);
+      this.sfx.snuff?.(this.panOf(p));
+    }, delay + 0.05);
+  }
+
+  relightLife(seat, i) {
+    const c = seat.life?.list[i];
+    if (!c) return;
+    c.on = true;
+    c.k = 0;
+    const p = this.lifeTip(seat, i);
+    this.sparks(p, '#ffc27a', 6, 0.35);
+    this.sfx.light?.(this.panOf(p));
+  }
+
+  updateLife(dt, rt) {
+    this.lifeGust = Math.max(0, (this.lifeGust || 0) - dt * 0.5);
+    const gust = this.lifeGust;
+    let litAll = 0;
+    let maxAll = 0;
+    for (const seat of this.seats.values()) {
+      const L = seat.life;
+      if (!L) continue;
+      let lit = 0;
+      // (a camera that swoops close over them, say for your own shot, mustn't fill up with glow)
+      const near = clamp01((this.camera.position.distanceTo(L.g.position) - 0.3) / 0.7);
+      for (const c of L.list) {
+        c.k += ((c.on ? 1 : 0) - c.k) * Math.min(1, dt * (c.on ? 5 : 22));
+        // a living flame: it trembles, leans now and then, and gutters low in a ghost's gust
+        const f = 0.88 + 0.08 * Math.sin(rt * 13 + c.ph) + 0.05 * Math.sin(rt * 29 + c.ph * 2.3) - gust * (0.45 + 0.25 * Math.sin(rt * 37 + c.ph));
+        const k = c.k * Math.max(0.15, f);
+        c.flame.visible = c.glow.visible = c.k > 0.02;
+        c.flame.scale.set(0.028 * c.k * (0.92 + 0.08 * Math.sin(rt * 17 + c.ph)), 0.06 * k, 1);
+        c.flame.material.rotation = Math.sin(rt * 2.3 + c.ph) * 0.06 + gust * Math.sin(rt * 9 + c.ph) * 0.4;
+        c.glow.material.opacity = 0.3 * k * near;
+        c.flame.material.opacity = 0.25 + 0.75 * near;
+        c.wax.material.emissiveIntensity = 0.35 * k;
+        lit += k;
+      }
+      L.pool.material.opacity = Math.min(0.3, 0.07 * lit);
+      litAll += lit;
+      maxAll += L.max;
+    }
+    this.world()?.crypt?.tableGlow?.(maxAll ? Math.min(1, (litAll / maxAll) * 1.1) : 0);
+  }
+
+  // ---------------------------------------------------------------- the item draft
+  // The items up for grabs stand in a ring round the revolver, turning slowly over the table.
+  syncDraft() {
+    const d = this.room?.phase === 'play' ? this.s?.draft : null;
+    const pool = d ? d.pool : [];
+    const toks = this.draftTokens;
+    const same = toks.length === pool.length && toks.every((t, i) => t.item === pool[i]);
+    if (same) return;
+    // keep the ones still there (in order), bring in the new ones, let the rest go
+    const keep = [];
+    const left = toks.slice();
+    for (const item of pool) {
+      const k = left.findIndex((t) => t.item === item);
+      if (k >= 0) keep.push(left.splice(k, 1)[0]);
+      else {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTex(ITEM_INFO[item]?.icon || '?'), transparent: true, depthWrite: false, opacity: 0 }));
+        sp.scale.setScalar(0.01);
+        sp.renderOrder = 4;
+        this.group.add(sp);
+        keep.push({ item, sp, born: this.clock, a: 0, want: 0 });
+      }
+    }
+    for (const t of left) this.dropDraftToken(t, false);
+    this.draftTokens = keep;
+    this.layoutDraft();
+  }
+
+  layoutDraft() {
+    const n = this.draftTokens.length;
+    this.draftTokens.forEach((t, i) => {
+      t.want = (i / Math.max(1, n)) * TAU;
+      if (t.born === this.clock) t.a = t.want;
+    });
+  }
+
+  // a token leaves the table: to someone's tray, or (left over at the end) it burns away
+  dropDraftToken(t, toSeat) {
+    const sp = t.sp;
+    const from = sp.position.clone();
+    const s0 = sp.scale.x;
+    if (toSeat) {
+      const seat = this.seats.get(toSeat);
+      const a = seat ? seat.angle : 0;
+      const to = new THREE.Vector3(Math.cos(a) * (TABLE.r - 0.16), TOP + 0.1, Math.sin(a) * (TABLE.r - 0.16));
+      this.tween(0.6, (k) => {
+        const e = smooth(k);
+        sp.position.lerpVectors(from, to, e);
+        sp.position.y += Math.sin(k * Math.PI) * 0.32;
+        sp.scale.setScalar(s0 * (1 + Math.sin(k * Math.PI) * 0.35) * (1 - 0.45 * e));
+        sp.material.opacity = 1 - Math.max(0, (k - 0.8) / 0.2);
+      }, () => this.freeSprite(sp));
+      return;
+    }
+    this.puff(from.clone(), new THREE.Vector3(0, 0.25, 0), 2, 0.35);
+    this.tween(0.5, (k) => {
+      sp.scale.setScalar(Math.max(0.01, s0 * (1 - k)));
+      sp.position.y = from.y + k * 0.12;
+      sp.material.opacity = 1 - k;
+    }, () => this.freeSprite(sp));
+  }
+
+  freeSprite(sp) {
+    sp.removeFromParent();
+    sp.material.dispose(); // (its picture is shared with the trays: kept)
+  }
+
+  updateDraft(dt, rt) {
+    const toks = this.draftTokens;
+    if (!toks.length) return;
+    const mine = this.myPick;
+    const n = toks.length;
+    const r = 0.38 + Math.min(0.22, n * 0.02); // (inside the candles)
+    toks.forEach((t, i) => {
+      // close the gap when one is taken
+      let da = t.want - t.a;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      t.a += da * Math.min(1, dt * 5);
+      const a = t.a + rt * 0.12;
+      const k = Math.min(1, (this.clock - t.born) / 0.45);
+      const size = 0.19 * smooth(k) * (mine ? 1.12 + Math.sin(rt * 4 + i) * 0.05 : 1);
+      t.sp.scale.setScalar(Math.max(0.01, size));
+      t.sp.material.opacity = Math.min(1, k * 1.4);
+      t.sp.position.set(Math.cos(a) * r, TOP + 0.17 + Math.sin(rt * 2.1 + i * 1.7) * 0.025, Math.sin(a) * r);
+    });
+  }
+
+  showDraft(d) {
+    if (d.start) {
+      this.ui.feed('🎴 <b>Item draft:</b> fewest candles pick first');
+      this.sfx.spin?.(0.5);
+      return;
+    }
+    if (d.end) {
+      this.renderHud();
+      return;
+    }
+    if (d.id) {
+      const t = this.draftTokens[d.idx]?.item === d.item ? this.draftTokens[d.idx] : this.draftTokens.find((x) => x.item === d.item);
+      if (t) {
+        this.draftTokens.splice(this.draftTokens.indexOf(t), 1);
+        this.dropDraftToken(t, d.id);
+        this.layoutDraft();
+      }
+      this.sfx.click?.(0.5);
+      const info = ITEM_INFO[d.item];
+      if (d.id === this.me) this.ui.toast(`You took ${info.icon} ${info.name}`);
+      // (the tray shows it once the server says so: a moment later, when the token has landed)
+      if (this.s?.draft) this.s.draft.wait = true;
+      this.renderHud();
+    }
+  }
+
+  pickDraft(i) {
+    const d = this.s?.draft;
+    if (!this.myPick || !d || !(i >= 0 && i < d.pool.length)) return;
+    this.send.pick?.(i, d.pool[i]);
+    d.wait = true; // until the server answers
+    this.renderHud();
+  }
+
   // ---------------------------------------------------------------- HUD
   buildHud() {
     this.flashEl = document.createElement('div');
@@ -2758,6 +3718,9 @@ export class SplatView {
     this.bloodCv = document.createElement('canvas');
     this.bloodCv.id = 'splatBlood';
     $('splatHud').prepend(this.bloodCv); // over the table, under the HUD
+    this.heartEl = document.createElement('div');
+    this.heartEl.id = 'heartVeil';
+    $('splatHud').prepend(this.heartEl);
     this.seerEl = document.createElement('div');
     this.seerEl.id = 'seerCard';
     $('splatHud').appendChild(this.seerEl);
@@ -2792,6 +3755,7 @@ export class SplatView {
         return this.renderHud();
       }
       if (b.dataset.target === 'haunt') return this.haunt();
+      if (b.dataset.target === 'pick') return this.pickDraft(Number(b.dataset.idx));
       if (this.targeting) this.chooseTarget(b.dataset.target);
       else this.fire(b.dataset.target);
     });
@@ -2800,6 +3764,11 @@ export class SplatView {
   turnLabel() {
     const s = this.s;
     if (!s || this.room?.phase !== 'play') return '';
+    if (s.draft) {
+      const id = s.draft.order[s.draft.i];
+      if (!id || s.draft.wait) return 'ITEM DRAFT';
+      return id === this.me ? 'YOUR PICK' : `${(this.name(id) || '').toUpperCase()}'S PICK`;
+    }
     if (!s.turn) return 'LOADING';
     if (s.turn === this.me) return 'YOUR TURN';
     return `${(this.name(s.turn) || '').toUpperCase()}'S TURN`;
@@ -2807,13 +3776,15 @@ export class SplatView {
 
   turnSeconds(offset) {
     const s = this.s;
-    if (!s || !s.turnEnd || this.room?.phase !== 'play') return null;
-    return Math.max(0, Math.ceil((s.turnEnd - (Date.now() + offset)) / 1000));
+    if (!s || this.room?.phase !== 'play') return null;
+    const end = s.draft ? s.draft.end : s.turnEnd;
+    if (!end) return null;
+    return Math.max(0, Math.ceil((end - (Date.now() + offset)) / 1000));
   }
 
   updateTimerHud() {
     const can = this.myTurn;
-    const key = `${can}|${this.targeting?.slot ?? ''}`;
+    const key = `${can}|${this.myPick}|${this.targeting?.slot ?? ''}`;
     if (key !== this.lastCanKey) {
       this.lastCanKey = key;
       this.renderHud();
@@ -2876,6 +3847,20 @@ export class SplatView {
       const can = !s.haunted?.includes(me);
       prompt = '<span class="dead-pill">☠ You are dead</span> You drift round the table as a ghost. Your chat is a whisper.';
       if (can) targets = '<button class="tgt haunt" data-target="haunt">👻 Make the torches gutter<kbd>H</kbd></button>';
+    }
+    else if (s.draft) {
+      const d = s.draft;
+      const id = d.order[d.i];
+      const next = [...new Set(d.order.slice(d.i + 1).filter((q) => s.hp[q] > 0))].slice(0, 3).map((q) => esc(this.name(q)));
+      const then = next.length ? ` <small class="next">then ${next.join(', ')}</small>` : '';
+      if (this.myPick) {
+        prompt = `🎴 Item draft: <b>take one</b>${then}`;
+        targets = d.pool.map((it, i) => {
+          const info = ITEM_INFO[it];
+          return `<button class="tgt pick" data-target="pick" data-idx="${i}" title="${esc(info.name)}: ${esc(info.desc)}"><i>${info.icon}</i><b>${info.name}</b><small>${esc(info.desc)}</small>${i < 9 ? `<kbd>${i + 1}</kbd>` : ''}</button>`;
+        }).join('');
+      } else if (id && !d.wait) prompt = `🎴 Item draft: ${this.charOf(id).emoji} ${esc(this.name(id))} is picking…${then}`;
+      else prompt = '🎴 Item draft';
     }
     else if (s.turn === me) {
       if (this.targeting) {

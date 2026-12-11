@@ -299,6 +299,53 @@ export class Sfx {
     for (let i = 0; i < 4; i++) this.breath({ dur: 1.2 + Math.random(), vol: 0.3 * v * (1 - i * 0.18), freq: 70 + Math.random() * 60, to: 45, q: 0.9, attack: 0.3, delay: delay + 0.4 + i * (0.4 + Math.random() * 0.4), pan: Math.random() * 0.8 - 0.4 });
   }
   drink() { for (let i = 0; i < 3; i++) this.tone({ f: 330 - i * 30, to: 170, dur: 0.09, type: 'sine', vol: 0.22, delay: i * 0.13 }); }
+  // how hard the heart is thumping right now (lub, then dub), for the screen to pulse with it;
+  // null if it isn't beating (or the sound is off)
+  heartPulse() {
+    const a = this.amb;
+    if (!a || !this.ctx || !(a.bpm > 0) || !a.beats?.length) return null;
+    const now = this.ctx.currentTime;
+    let b = -1;
+    for (const x of a.beats) if (x <= now) b = x;
+    if (b < 0) return 0;
+    const e = now - b;
+    return Math.exp(-e * 10) + (e > a.gap ? 0.65 * Math.exp(-(e - a.gap) * 10) : 0);
+  }
+  // a bullet tearing through the air, in slow motion
+  whizz(dur = 0.75) {
+    this.noise({ dur, vol: 0.09, freq: 1700, q: 5 });
+    this.tone({ f: 1250, to: 340, dur, type: 'sine', vol: 0.022 });
+    this.tone({ f: 95, to: 60, dur, type: 'sine', vol: 0.12 });
+  }
+  // the weather outside: the rain is heard only in a storm
+  weather(kind) {
+    this.rainLevel = kind === 'storm' ? 1 : 0;
+    if (this.rainBus && this.ctx) this.rainBus.gain.setTargetAtTime(this.rainLevel, this.ctx.currentTime, 0.8);
+  }
+  // item magic: the Seer's Eye opening, a Hex, the Hourglass's sand, the Thief's Hand, the Grave Hook
+  seer() {
+    this.tone({ f: 520, to: 1040, dur: 1.4, type: 'sine', vol: 0.06 });
+    this.tone({ f: 780, to: 1560, dur: 1.2, type: 'sine', vol: 0.04, delay: 0.1 });
+    this.breath({ dur: 1.6, vol: 0.08, freq: 2400, to: 900, q: 3, attack: 0.4 });
+  }
+  hex() {
+    this.tone({ f: 110, to: 82, dur: 1.4, type: 'sawtooth', vol: 0.06 });
+    this.tone({ f: 155.6, to: 116, dur: 1.4, type: 'sawtooth', vol: 0.05 });
+    this.breath({ dur: 1.1, vol: 0.12, freq: 600, to: 2600, q: 2.5, attack: 0.8 });
+  }
+  sand() {
+    this.creak?.(0.5);
+    this.breath({ dur: 1.6, vol: 0.06, freq: 4200, q: 1.2, attack: 0.15, delay: 0.9 });
+  }
+  grab() {
+    this.breath({ dur: 0.45, vol: 0.12, freq: 900, to: 2200, q: 1.5, attack: 0.5 });
+    this.noise({ dur: 0.08, vol: 0.18, freq: 400, q: 1, delay: 0.42 });
+    this.breath({ dur: 0.45, vol: 0.1, freq: 2000, to: 700, q: 1.5, attack: 0.3, delay: 0.5 });
+  }
+  hook() {
+    this.noise({ dur: 0.18, vol: 0.2, freq: 3800, q: 6 });
+    this.tone({ f: 1900, to: 1700, dur: 0.35, type: 'triangle', vol: 0.05 });
+  }
   chains() { for (let i = 0; i < 5; i++) this.noise({ dur: 0.05, vol: 0.22, freq: 2800 + (i % 2) * 900, q: 4, delay: i * 0.06 }); }
   // A deep bell for a death at the table.
   toll(vol = 1) {
@@ -541,7 +588,11 @@ export class Sfx {
           nodes.push(n);
         }
       }
-      // rain on the stone outside the windows: a soft, steady hiss
+      // rain on the stone outside the windows: a soft, steady hiss (only in a storm)
+      const rainBus = c.createGain();
+      rainBus.gain.value = this.rainLevel ?? 1;
+      rainBus.connect(bus);
+      this.rainBus = rainBus;
       for (const [pan, v] of [[-0.35, 0.02], [0.35, 0.016]]) {
         const src = c.createBufferSource();
         src.buffer = buf;
@@ -557,7 +608,7 @@ export class Sfx {
         g.gain.value = v;
         const p = c.createStereoPanner ? c.createStereoPanner() : c.createGain();
         if (p.pan) p.pan.value = pan;
-        src.connect(hp).connect(lp).connect(g).connect(p).connect(bus);
+        src.connect(hp).connect(lp).connect(g).connect(p).connect(rainBus);
         src.start(t);
         nodes.push(src);
       }
@@ -631,7 +682,10 @@ export class Sfx {
     if (a.bpm > 0 && a.beatVol > 0.01) {
       if (a.beat < now) a.beat = now + 0.05;
       while (a.beat < ahead) {
-        this.heartbeat(a.beatVol, a.beat - now, bus, Math.min(0.23, 18 / a.bpm));
+        a.gap = Math.min(0.23, 18 / a.bpm);
+        this.heartbeat(a.beatVol, a.beat - now, bus, a.gap);
+        (a.beats ||= []).push(a.beat);
+        if (a.beats.length > 4) a.beats.shift();
         a.beat += 60 / a.bpm;
       }
     } else a.beat = 0;

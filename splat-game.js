@@ -24,6 +24,9 @@ const REPLAY_MS = 5200; // the shot that ends a round is replayed in slow motion
 const LOAD_MS = 3800; // rounds are shown on the table, loaded and the cylinder spun
 const SKIP_MS = 1600;
 const ITEM_MS = 950;
+const PICK_MS = 12000; // to take an item in the draft, then the best one left is taken for you
+const PICK_AWAY_MS = 2500; // the same for a player who dropped out
+const PICK_GAP = 750; // after each pick, to see the item go to its new owner
 const ITEMS = ['lens', 'sponge', 'pump', 'brush', 'glue', 'swap', 'umbrella', 'spinner', 'magnet'];
 const EMOTES = ['taunt', 'pray', 'laugh', 'shrug'];
 const EMOTE_MS = 2500; // one emote at a time each
@@ -126,17 +129,15 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       haunted: {}, // the slain who have already made the torches gutter this round (once each)
       emoted: {}, // when each player may emote again
       prayed: {}, // bots: the shot they last prayed before
-      busy: 0, loadNo: 0, shotNo: 0,
+      busy: 0, loadNo: 0, shotNo: 0, stepNo: 0,
+      draft: null, // the item draft after each reload
       known: {}, // bots: what they found out about the next pod
       queue: [],
     };
     room.result = null;
     setPhase(room, 'play', 0);
     broadcast(room);
-    later(room, 900, () => {
-      load(room);
-      later(room, LOAD_MS, () => beginTurn(room, pick(seats)));
-    });
+    later(room, 900, () => reload(room, () => beginTurn(room, pick(seats))));
     return true;
   }
 
@@ -151,19 +152,100 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     s.swapped = false;
     s.known = {};
     s.loadNo += 1;
-    const per = room.round <= 1 ? 1 : 2;
-    const dealt = {};
-    for (const id of aliveSeats(s)) {
-      dealt[id] = [];
-      for (let k = 0; k < per && s.items[id].length < TRAY; k++) {
-        const it = pick(ITEMS);
-        s.items[id].push(it);
-        dealt[id].push(it);
-      }
-    }
     s.busy = now() + LOAD_MS;
-    emit(room, 'splat:load', { paint, dud: n - paint, dealt, no: s.loadNo });
+    emit(room, 'splat:load', { paint, dud: n - paint, no: s.loadNo });
     broadcast(room);
+  }
+
+  // Load the revolver, then draft the new items; `then` carries on (with a turn) once all have picked.
+  function reload(room, then) {
+    load(room);
+    later(room, LOAD_MS, () => startDraft(room, then));
+  }
+
+  // ---------------------------------------------------------------- the item draft
+  // The new items are laid out on the table and players take them one at a time: fewest candles
+  // first (then the lowest score). With two each, the order turns back for the second pick, so
+  // whoever picked last picks again first.
+  function startDraft(room, then) {
+    const s = room.splat;
+    if (!s || room.phase !== 'play' || checkEnd(room)) return;
+    const per = room.round <= 1 ? 1 : 2;
+    const score = (id) => (seated(room, id) || {}).score || 0;
+    const first = shuffle(aliveSeats(s).filter((id) => s.items[id].length < TRAY))
+      .sort((a, b) => s.hp[a] - s.hp[b] || score(a) - score(b));
+    let order = [];
+    for (let k = 0; k < per; k++) order = order.concat(k % 2 ? first.slice().reverse() : first);
+    if (!order.length) return then();
+    // a couple more than are taken, so even the last pick is a choice (at most two of a kind)
+    const kinds = ITEMS.filter((it) => it !== 'spinner' || aliveSeats(s).length >= 3);
+    const pool = [];
+    while (pool.length < Math.min(14, order.length + 2)) {
+      const it = pick(kinds);
+      if (pool.filter((x) => x === it).length < 2) pool.push(it);
+    }
+    s.draft = { pool, order, i: -1, end: 0, wait: false, pickNo: 0, then };
+    s.busy = now() + 3600000; // nobody shoots during the draft
+    s.turnEnd = 0;
+    emit(room, 'splat:draft', { start: true, pool });
+    nextPick(room);
+  }
+
+  function nextPick(room) {
+    const s = room.splat;
+    const d = s && s.draft;
+    if (!d || room.phase !== 'play') return;
+    d.i += 1;
+    d.wait = false;
+    // skip anyone whose tray is full, or who has left the table
+    while (d.i < d.order.length && (!alive(s, d.order[d.i]) || s.items[d.order[d.i]].length >= TRAY)) d.i += 1;
+    if (d.i >= d.order.length || !d.pool.length) return endDraft(room);
+    const id = d.order[d.i];
+    const p = seated(room, id);
+    d.end = now() + (p && (p.bot || p.connected) ? PICK_MS : PICK_AWAY_MS);
+    d.pickNo += 1;
+    broadcast(room);
+    const no = d.pickNo;
+    if (p && p.bot) later(room, 900 + rand(1100), () => { if (d.pickNo === no) draftPick(room, id, botPick(room, id)); });
+  }
+
+  // Returns whether the pick was taken. `item` is the one the player meant, if the pool moved.
+  function draftPick(room, id, idx, item = null) {
+    const s = room.splat;
+    const d = s && s.draft;
+    if (!d || room.phase !== 'play' || d.wait || d.order[d.i] !== id) return false;
+    if (item && d.pool[idx] !== item) idx = d.pool.indexOf(item);
+    if (!(idx >= 0 && idx < d.pool.length)) return false;
+    const [it] = d.pool.splice(idx, 1);
+    s.items[id].push(it);
+    d.wait = true;
+    d.end = 0;
+    emit(room, 'splat:draft', { id, item: it, idx });
+    later(room, PICK_GAP, () => nextPick(room));
+    return true;
+  }
+
+  function endDraft(room) {
+    const s = room.splat;
+    const d = s.draft;
+    s.draft = null;
+    emit(room, 'splat:draft', { end: true });
+    broadcast(room);
+    later(room, 450, () => d.then());
+  }
+
+  // What a bot (or someone whose time ran out) takes: whatever helps most right now.
+  function botPick(room, id) {
+    const s = room.splat;
+    const d = s.draft;
+    const tray = s.items[id];
+    const others = aliveSeats(s).length - 1;
+    const base = {
+      lens: 6, sponge: s.hp[id] < s.max ? 9 : 4, pump: 4, brush: 5.5, glue: others >= 2 ? 5 : 6,
+      swap: 5, umbrella: s.hp[id] <= 2 ? 8 : 5, spinner: 2.5, magnet: 4.5,
+    };
+    const worth = d.pool.map((it) => (base[it] || 1) - tray.filter((x) => x === it).length * 2.2 + Math.random() * 2.5);
+    return worth.indexOf(Math.max(...worth));
   }
 
   function nextSeat(s, from) {
@@ -182,10 +264,8 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     if (!s || room.phase !== 'play' || checkEnd(room)) return;
     const id = again && alive(s, from) ? from : nextSeat(s, from);
     if (!id) return;
-    if (!s.pods.length) {
-      load(room);
-      later(room, LOAD_MS, () => beginTurn(room, id));
-    } else beginTurn(room, id);
+    if (!s.pods.length) reload(room, () => beginTurn(room, id));
+    else beginTurn(room, id);
   }
 
   function beginTurn(room, id, keepBrush = false) {
@@ -206,8 +286,10 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     const p = seated(room, id);
     s.busy = 0;
     s.turnEnd = now() + (p && (p.connected || p.bot) ? TURN_MS : AWAY_MS);
+    s.stepNo += 1;
     broadcast(room);
-    if (p && p.bot) later(room, 1300 + rand(900), () => botStep(room, id));
+    const no = s.stepNo;
+    if (p && p.bot) later(room, 1300 + rand(900), () => botStep(room, id, no));
   }
 
   function checkEnd(room) {
@@ -216,6 +298,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     if (left.length > 1) return false;
     const winner = left[0] || null;
     if (winner) seated(room, winner).score += WIN_POINTS;
+    s.draft = null;
     s.turn = null;
     s.turnEnd = 0;
     room.result = { game: 'splat', winner, out: s.out.slice() };
@@ -361,8 +444,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     if (it === 'pump' && !s.pods.length) {
       later(room, ITEM_MS, () => {
         if (!room.splat || room.phase !== 'play') return;
-        load(room);
-        later(room, LOAD_MS, () => beginTurn(room, id, true));
+        reload(room, () => beginTurn(room, id, true));
       });
     }
     return res;
@@ -392,19 +474,19 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
   }
 
   // ---------------------------------------------------------------- bot brains
-  function botStep(room, id) {
+  function botStep(room, id, no) {
     const s = room.splat;
-    if (!s || room.phase !== 'play' || s.turn !== id) return;
-    if (now() < s.busy || !s.pods.length) return later(room, Math.max(300, s.busy - now() + 300), () => botStep(room, id));
+    if (!s || room.phase !== 'play' || s.turn !== id || no !== s.stepNo) return;
+    if (now() < s.busy || !s.pods.length) return later(room, Math.min(2000, Math.max(300, s.busy - now() + 300)), () => botStep(room, id, no));
     // down to their last candle, a bot sometimes says a quick prayer before it acts
     if (s.hp[id] === 1 && s.prayed[id] !== s.shotNo && rand(100) < 30) {
       s.prayed[id] = s.shotNo;
-      if (emote(room, id, 'pray')) return later(room, 1900, () => botStep(room, id));
+      if (emote(room, id, 'pray')) return later(room, 1900, () => botStep(room, id, no));
     }
     const c = botChoose(room, id);
     if (c.slot !== undefined) {
       const r = useItem(room, id, c.slot, c.target);
-      if (r.ok) return later(room, ITEM_MS + 450 + rand(600), () => botStep(room, id));
+      if (r.ok) return later(room, ITEM_MS + 450 + rand(600), () => botStep(room, id, no));
     }
     fire(room, id, c.target);
   }
@@ -454,6 +536,13 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       for (const q of due) if (room.splat && room.splat.game === q.game) q.fn();
     }
     if (room.phase !== 'play' || !room.splat) return;
+    const d = s.draft;
+    if (d && !d.wait && d.end && t > d.end) {
+      const id = d.order[d.i];
+      d.end = 0;
+      if (alive(s, id)) draftPick(room, id, botPick(room, id));
+      else nextPick(room);
+    }
     // Out of time: the revolver goes off at a random opponent.
     if (s.turn && s.turnEnd && t > s.turnEnd && t >= s.busy) {
       const others = aliveSeats(s).filter((q) => q !== s.turn);
@@ -489,8 +578,9 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       turn: s.turn, dir: s.dir, turnEnd: s.turnEnd, brush: s.brush,
       glued: Object.keys(s.glued), umbrella: Object.keys(s.umbrella),
       busy: s.busy > now(), loadNo: s.loadNo, who: s.who, haunted: Object.keys(s.haunted),
+      draft: s.draft ? { pool: s.draft.pool, order: s.draft.order, i: s.draft.i, end: s.draft.end, wait: s.draft.wait } : null,
     };
   }
 
-  return { SEATS, CHARACTERS, ITEMS, EMOTES, makeBots, startRound, fire, useItem, haunt, emote, tick, leave, reset, view };
+  return { SEATS, CHARACTERS, ITEMS, EMOTES, makeBots, startRound, fire, useItem, draftPick, haunt, emote, tick, leave, reset, view };
 };

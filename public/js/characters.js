@@ -21,7 +21,10 @@ export const CHARACTERS = [
 const SEAT_Y = 0.5; // stool height
 const LIE_Y = 0.3; // where the body ends up when it lies on the floor
 // The death fall: thrown back by the shot, off the stool, onto the floor (seconds from the shot).
-export const DIE_LAND = 0.74; // when the body hits the floor
+export const DIE_LAND = 0.74; // when the body hits the floor (or the table)
+// How a body goes down: off the stool backwards to one side, thrown straight back, toppled over
+// sideways, or slumped forward face-down on the table.
+export const DEATHS = ['fall', 'back', 'side', 'slump'];
 const DIE_END = 4;
 let PBR = false;
 export function setCharacterPBR(v) {
@@ -369,6 +372,27 @@ const EMOTE_DUR = { taunt: 2.2, pray: 2.8, laugh: 2.2, shrug: 1.8 };
 const TALK = { gasp: [0.35, 0.85, 0], sigh: [0.9, 0.3, 0], groan: [0.75, 0.55, 9], cry: [0.6, 1, 0], laugh: [0.75, 0.8, 14], gulp: [0.15, 0.2, 0], taunt: [0.6, 0.6, 10], pray: [1.8, 0.22, 9], shrug: [0.4, 0.2, 0] };
 const ease = (x) => x * x * (3 - 2 * x);
 const paintMats = new Map();
+const _zf = new THREE.Vector3(0, 0, 1);
+// Blood on a character dries as the round goes on: darker and duller, in steps.
+const agedMats = new Map();
+function agedMat(color, stage) {
+  const key = `${color}|${stage}`;
+  if (!agedMats.has(key)) {
+    const c = new THREE.Color(color).multiply(new THREE.Color().setRGB(1 - stage * 0.19, 1 - stage * 0.12, 1 - stage * 0.12));
+    agedMats.set(key, new THREE.MeshStandardMaterial({ color: c, roughness: 0.25 + stage * 0.2, metalness: 0 }));
+  }
+  return agedMats.get(key);
+}
+const _yUp = new THREE.Vector3(0, 1, 0);
+// wounds (see Character.wound and .bandage)
+const WOUND = {
+  gash: new THREE.MeshStandardMaterial({ color: '#1e0103', roughness: 0.15 }),
+  rim: new THREE.MeshStandardMaterial({ color: '#7a1014', roughness: 0.45 }),
+  run: new THREE.MeshStandardMaterial({ color: '#5a0207', roughness: 0.12 }),
+  crack: new THREE.MeshStandardMaterial({ color: '#100806', roughness: 0.9 }),
+  cloth: new THREE.MeshStandardMaterial({ color: '#cbbf9f', roughness: 0.95 }),
+  soak: new THREE.MeshStandardMaterial({ color: '#6e0a0e', roughness: 0.6 }),
+};
 
 export class Character {
   constructor(index, { withStool = true } = {}) {
@@ -415,6 +439,99 @@ export class Character {
     this.talking = null; // { t, dur, amt, wob }: the mouth moving with a sound they make
     this.gaze = null; // { yaw, pitch }: where a player is looking round from this seat
     this.gust = 0; // 0..1: a cold gust through the crypt (capes and hoods fly)
+    this.wounds = 0; // 0..1, set by the table: how many of their candles have gone out
+    this.marks = 0; // wounds drawn on them this round
+    this.bandages = 0;
+  }
+
+  // A hit leaves its mark: a gash that bleeds (bone and steel crack instead), on the head or the
+  // body in turn, roughly facing the shot. Cleared with the blood at the next round.
+  wound(from = null) {
+    const onHead = this.marks % 2 === 0;
+    this.marks += 1;
+    const group = onHead ? this.head : this.body;
+    const skip = new Set(this.blobs);
+    const meshes = [];
+    group.traverse((o) => { if (o.isMesh && !skip.has(o) && !o.userData.sway) meshes.push(o); });
+    const centre = onHead ? new THREE.Vector3(0, 0, 0) : new THREE.Vector3(0, 0.3, 0);
+    const dir = new THREE.Vector3((Math.random() - 0.5) * 0.9, onHead ? 0.1 + Math.random() * 0.3 : Math.random() * 0.4 - 0.1, 1);
+    if (from) dir.add(this.root.worldToLocal(from.clone()).setY(0).normalize().multiplyScalar(0.6));
+    dir.normalize();
+    group.updateWorldMatrix(true, true);
+    const o = group.localToWorld(centre.clone().addScaledVector(dir, 1.2));
+    const c = group.localToWorld(centre.clone());
+    _ray.set(o, c.sub(o).normalize());
+    const hit = _ray.intersectObjects(meshes, false)[0];
+    if (!hit) return;
+    const p = group.worldToLocal(hit.point.clone());
+    _n.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
+    _q.copy(group.getWorldQuaternion(new THREE.Quaternion())).invert();
+    _n.applyQuaternion(_q).normalize();
+    // a frame on the surface: t1 across, t2 roughly up
+    const t1 = new THREE.Vector3().crossVectors(_yUp, _n);
+    if (t1.lengthSq() < 1e-4) t1.set(1, 0, 0);
+    t1.normalize();
+    const t2 = new THREE.Vector3().crossVectors(_n, t1).normalize();
+    const add = (m, at, sx, sy, sz, roll) => {
+      const b = new THREE.Mesh(G.lowSphere, m);
+      b.position.copy(at).addScaledVector(_n, 0.004);
+      b.quaternion.setFromUnitVectors(_zf, _n);
+      b.rotateZ(roll);
+      b.scale.set(sx, sy, sz);
+      group.add(b);
+      this.blobs.push(b);
+    };
+    const tilt = (Math.random() - 0.5) * 1.2;
+    const hard = this.def.kind === 'Skeleton' || this.def.kind === 'Dark Knight';
+    if (hard) {
+      // a crack: three dark, jagged strokes from the point of impact
+      let at = p.clone();
+      let a = tilt;
+      for (let i = 0; i < 3; i++) {
+        const len = 0.022 + Math.random() * 0.018;
+        const step = t1.clone().multiplyScalar(Math.cos(a)).addScaledVector(t2, Math.sin(a));
+        add(WOUND.crack, at.clone().addScaledVector(step, len * 0.5), len * 0.55, 0.0035, 0.004, a);
+        at = at.addScaledVector(step, len * 0.92);
+        a += (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.5);
+      }
+      add(WOUND.crack, p, 0.009, 0.009, 0.004, 0); // the dent it started from
+    } else {
+      // a gash: dark and wet in the middle, a raw rim, and a trickle running down
+      const w = onHead ? 0.032 : 0.045;
+      add(WOUND.rim, p, w * 1.25, w * 0.42, 0.006, tilt);
+      add(WOUND.gash, p, w, w * 0.22, 0.008, tilt);
+      const runs = 1 + Math.floor(Math.random() * 2);
+      for (let i = 0; i < runs; i++) {
+        const along = (Math.random() - 0.5) * w * 1.2;
+        const len = 0.025 + Math.random() * 0.03;
+        const at = p.clone().addScaledVector(t1, along * Math.cos(tilt)).addScaledVector(t2, -len * 0.7);
+        add(WOUND.run, at, 0.0055, len * 0.75, 0.004, Math.PI / 2 + (Math.random() - 0.5) * 0.2 - Math.PI / 2);
+      }
+    }
+  }
+
+  // A relit candle (a Blood Vial): a bandage wound round an arm, one after another.
+  bandage() {
+    const a = this.arms[this.bandages % Math.max(1, this.arms.length)];
+    if (!a || !a.children[0]) return;
+    const k = Math.floor(this.bandages / Math.max(1, this.arms.length));
+    this.bandages += 1;
+    const cap = a.children[0];
+    const r = cap.scale.x * 1.2;
+    const y = -cap.scale.y * (0.3 + (k % 3) * 0.28);
+    for (let i = 0; i < 2; i++) {
+      const b = new THREE.Mesh(G.cyl, WOUND.cloth);
+      b.position.set(0, y - i * 0.022, 0);
+      b.rotation.set(0.12 * (i ? -1 : 1), 0, 0.22 * (i ? 1 : -1));
+      b.scale.set(r + i * 0.002, 0.026, r + i * 0.002);
+      a.add(b);
+      this.blobs.push(b);
+    }
+    const spot = new THREE.Mesh(G.lowSphere, WOUND.soak);
+    spot.position.set(0, y - 0.01, r * 0.98);
+    spot.scale.set(r * 0.45, 0.016, r * 0.16);
+    a.add(spot);
+    this.blobs.push(spot);
   }
 
   // An emote: 'taunt', 'pray', 'laugh' or 'shrug' (a couple of seconds each).
@@ -468,8 +585,14 @@ export class Character {
       if (this.outWant === 1) return;
       this.outWant = 1;
       this.side = Math.random() < 0.5 ? -1 : 1;
-      // backwards, away from the table, and well to one side (so it's seen from across the table)
-      const a = this.side * (0.7 + Math.random() * 0.25);
+      // which way: backwards, away from the table, and well to one side (so it's seen from across
+      // the table); straight back; over sideways (angled back, clear of the next stool); forward
+      const dk = this.deathKind || 'fall';
+      const a =
+        dk === 'back' ? this.side * (0.12 + Math.random() * 0.18)
+        : dk === 'side' ? this.side * (1.05 + Math.random() * 0.2)
+        : dk === 'slump' ? Math.PI + this.side * (0.08 + Math.random() * 0.1)
+        : this.side * (0.7 + Math.random() * 0.25);
       this.fallDir.set(Math.sin(a), 0, -Math.cos(a));
       this.dieT = fall ? 0 : DIE_END;
       if (!fall) this.out = 1;
@@ -477,6 +600,7 @@ export class Character {
       this.outWant = 0;
       this.out = 0;
       this.dieT = -1;
+      this.deathKind = null;
       this.cower = 0;
       this.cowerWant = 0;
       this.fidget = null;
@@ -488,12 +612,13 @@ export class Character {
     }
   }
 
-  die() {
+  die(kind = 'fall') {
     this.react = null;
     this.emoting = null;
     this.body.position.x = 0;
+    this.deathKind = DEATHS.includes(kind) ? kind : 'fall';
     this.setOut(true, true);
-    this.kick(2);
+    this.kick(kind === 'back' ? 2.8 : 2);
   }
 
   // Where the body is now (world): the middle of the torso.
@@ -542,6 +667,8 @@ export class Character {
       blob.quaternion.setFromUnitVectors(_up, _n);
       blob.scale.set(r, r * (0.8 + Math.random() * 0.4), r * 0.28);
       blob.castShadow = false;
+      blob.userData.born = performance.now();
+      blob.userData.color = color;
       group.add(blob);
       this.blobs.push(blob);
       // a drip running down
@@ -550,8 +677,23 @@ export class Character {
         d.position.copy(blob.position).add(new THREE.Vector3(0, -r * 0.9, 0));
         d.quaternion.copy(blob.quaternion);
         d.scale.set(r * 0.3, r * 0.7, r * 0.2);
+        d.userData.born = blob.userData.born;
+        d.userData.color = color;
         group.add(d);
         this.blobs.push(d);
+      }
+    }
+  }
+
+  // the blood on them dries: a step darker and duller every ~16 s, after the first few seconds
+  ageSplats(now) {
+    for (const b of this.blobs) {
+      const u = b.userData;
+      if (!u.born) continue;
+      const st = Math.max(0, Math.min(3, Math.floor((now - u.born - 8000) / 16000) + 1));
+      if (st > (u.st || 0)) {
+        u.st = st;
+        b.material = agedMat(u.color, st);
       }
     }
   }
@@ -572,7 +714,7 @@ export class Character {
     this.cower += (this.cowerWant - this.cower) * (1 - Math.exp(-dt * (this.cowerWant ? 10 : 3)));
     const ph = this.phase;
     const nv = this.nerves;
-    this.breath += dt * (2.1 + nv * 2.4); // breathing quickens with fear
+    this.breath += dt * (2.1 + nv * 2.4 + this.wounds * 1.3); // breathing quickens with fear (and wounds)
     const breathe = Math.sin(this.breath);
     if (this.dieT >= 0) return this.updateDeath(dt);
     const c = this.cower;
@@ -585,9 +727,10 @@ export class Character {
     const ee = em ? ease(Math.min(1, em.t / 0.3)) * ease(Math.min(1, Math.max(0, (em.dur - em.t) / 0.4))) : 0;
     const ek = em ? em.kind : '';
     const live = 1 - this.out;
-    this.body.position.set(0, SEAT_Y + breathe * (0.008 + nv * 0.006) - this.out * 0.06 - c * 0.03, -c * 0.06);
+    const wd = this.wounds * live; // the worse they're hurt, the more they slump
+    this.body.position.set(0, SEAT_Y + breathe * (0.008 + nv * 0.006 + wd * 0.006) - this.out * 0.06 - c * 0.03 - wd * 0.028, -c * 0.06);
     this.body.scale.set(1 + breathe * 0.012, 1 - breathe * 0.01, 1);
-    this.body.rotation.set(this.out * 0.32 - c * 0.2, 0, 0);
+    this.body.rotation.set(this.out * 0.32 - c * 0.2 + wd * 0.17, 0, wd * 0.05 * this.turnAway);
     // shrinking back from a gun: chin down, face turned away; a shiver when they're scared
     const shiver = nv > 0.55 ? (nv - 0.55) / 0.45 : 0;
     this.head.rotation.set(
@@ -595,6 +738,8 @@ export class Character {
       this.lookYaw * live * (1 - c) + this.turnAway * 0.5 * c,
       Math.sin(t * 0.9 + ph) * 0.05 * live + Math.sin(t * 43 + ph) * 0.012 * shiver * live,
     );
+    this.head.rotation.x += wd * 0.22;
+    this.head.rotation.z += wd * 0.1 * this.turnAway;
     if (ee) {
       const et = em.t;
       if (ek === 'taunt') {
@@ -668,7 +813,7 @@ export class Character {
       const s = i === 0 ? -1 : 1;
       const rest = -1.05;
       const hold = -1.45;
-      let x = rest + (hold - rest) * this.aiming + this.out * 0.9 - cheer * 1.9 + Math.sin(t * 1.7 + ph + i) * 0.03;
+      let x = rest + (hold - rest) * this.aiming + this.out * 0.9 - cheer * 1.9 + Math.sin(t * 1.7 + ph + i) * 0.03 + wd * 0.16 * (1 - this.aiming);
       let z = s * (-0.18 + this.aiming * 0.22 - cheer * 0.5);
       x += (-2.2 - x) * c;
       z += (-s * 0.5 - z) * c;
@@ -806,18 +951,37 @@ export class Character {
     const after = T - DIE_LAND;
     const bounce = after > 0 && after < 0.35 ? Math.sin((after / 0.35) * Math.PI) * 0.045 : 0;
     const d = this.fallDir;
+    const dk = this.deathKind || 'fall';
     _axis.set(d.z, 0, -d.x); // turning about this tips the body's up towards d
-    this.body.quaternion.setFromAxisAngle(_axis, Math.min(1.52, kick * 0.38 + fall * 1.5) - bounce * 1.4);
-    this.body.position.set(d.x * 0.52 * fall, SEAT_Y + (LIE_Y - SEAT_Y) * fall + bounce, d.z * 0.52 * fall);
     this.body.scale.set(1, 1, 1);
-    // the head snaps back, then rolls limply to one side
-    this.head.rotation.set(-kick * 0.55 + fall * 0.15, this.side * 0.55 * fall, this.side * 0.3 * fall);
-    // arms flung up by the shot, then lying along the body
-    this.arms.forEach((a, i) => {
-      const s = i === 0 ? -1 : 1;
-      a.rotation.x = -1.05 - kick * 0.9 + (0.8 + kick * 0.9) * fall;
-      a.rotation.z = s * (-0.18 + 0.55 * fall);
-    });
+    if (dk === 'slump') {
+      // jolted back by the shot, then pitching forward, face-down on the table, arms out over it
+      this.body.quaternion.setFromAxisAngle(_axis, -kick * 0.3 + fall * 0.8 - bounce * 0.5);
+      this.body.position.set(d.x * 0.03 * fall, SEAT_Y - 0.05 * fall + bounce * 0.2, -0.05 * fall);
+      this.head.rotation.set(-kick * 0.5 + fall * 0.12, this.side * 0.95 * fall, this.side * 0.22 * fall);
+      this.arms.forEach((a, i) => {
+        const s = i === 0 ? -1 : 1;
+        a.rotation.x = -1.05 - kick * 0.9 + (-0.4 + kick * 0.9) * fall;
+        a.rotation.z = s * (-0.18 + 0.42 * fall);
+      });
+    } else {
+      const back = dk === 'back';
+      const side = dk === 'side';
+      // over sideways: a sag first, then the topple; thrown back: a harder jolt, and further
+      const fl = side ? Math.pow(f, 2.6) : fall;
+      const kk = kick * (back ? 1.5 : side ? 0.35 : 1);
+      const far = back ? 0.85 : side ? 0.42 : 0.52;
+      this.body.quaternion.setFromAxisAngle(_axis, Math.min(1.52, kk * 0.38 + fl * 1.5) - bounce * 1.4);
+      this.body.position.set(d.x * far * fl, SEAT_Y + (LIE_Y - SEAT_Y) * fl + bounce, d.z * far * fl);
+      // the head snaps back, then rolls limply to one side
+      this.head.rotation.set(-kk * 0.55 + fl * 0.15 + (side ? f * 0.3 * (1 - fl) : 0), this.side * (side ? 0.2 : 0.55) * fl, this.side * (side ? 0.6 : 0.3) * fl);
+      // arms flung up by the shot, then lying along the body (out wide, thrown back)
+      this.arms.forEach((a, i) => {
+        const s = i === 0 ? -1 : 1;
+        a.rotation.x = -1.05 - kk * 0.9 + (0.8 + kk * 0.9) * fl + (side ? f * 0.6 * (1 - fl) : 0);
+        a.rotation.z = s * (-0.18 + (back ? 0.95 : 0.55) * fl);
+      });
+    }
     for (const e of this.eyes) e.scale.y += (0.12 - e.scale.y) * Math.min(1, dt * 30);
   }
 
