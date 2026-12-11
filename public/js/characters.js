@@ -173,8 +173,33 @@ const WOUND = {
   soak: new THREE.MeshStandardMaterial({ color: '#6e0a0e', roughness: 0.6 }),
 };
 
+// A face photo (an image framed by the camera guide, see facecam.js) made ready to wear: its
+// edges fade out round the oval of the face, so it blends into the head.
+export function facePhoto(img) {
+  const W = 240;
+  const H = 320;
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const g = cv.getContext('2d');
+  g.drawImage(img, 0, 0, W, H);
+  g.globalCompositeOperation = 'destination-in';
+  g.save();
+  g.translate(W * 0.5, H * 0.49);
+  const rx = W * 0.373;
+  g.scale(1, (H * 0.46) / rx);
+  const gr = g.createRadialGradient(0, 0, rx * 0.72, 0, 0, rx);
+  gr.addColorStop(0, 'rgba(0,0,0,1)');
+  gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr;
+  g.fillRect(-W, -H, W * 2, H * 2);
+  g.restore();
+  return cv;
+}
+
 export class Character {
-  constructor(index, { withStool = true } = {}) {
+  // photo: a face photo (from facePhoto) worn in place of the character's own face
+  constructor(index, { withStool = true, photo = null } = {}) {
     this.index = ((index % CHARACTERS.length) + CHARACTERS.length) % CHARACTERS.length;
     this.def = CHARACTERS[this.index];
     this.root = new THREE.Group();
@@ -190,6 +215,7 @@ export class Character {
     this.sway = []; // parts that swing: capes, hoods, hair, plumes, tails
     this.brows = null;
     this.mouth = null;
+    this.photo = photo;
     // (fills in the body, head, eyes, brows, mouth, arms, legs and what sways; returns the
     // geometries it made, freed with the character)
     this.geos = buildCharacter(this, this.index);
@@ -889,6 +915,8 @@ export class Character {
     this.root.removeFromParent();
     for (const g of this.geos || []) g.dispose();
     this.geos = [];
+    this.photoMat?.dispose();
+    this.photoTex?.dispose();
   }
 }
 

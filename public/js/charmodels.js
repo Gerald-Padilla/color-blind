@@ -54,12 +54,70 @@ const TEX = {
       g.fillStyle = gr;
       g.fillRect(0, 0, w, h);
     };
+    // (nx, ny): a direction across the face (as for the head's shape) to a point on the picture
+    const at = (nx, ny) => [0.5 + Math.atan2(nx, Math.sqrt(Math.max(0.0001, 1 - nx * nx - ny * ny))) / (Math.PI * 2), Math.acos(Math.max(-1, Math.min(1, ny))) / Math.PI];
+    const dab = (nx, ny, r, color, a) => {
+      const [x, y] = at(nx, ny);
+      spot(x, y, r, color, a);
+    };
+    const blush = o.blush ?? '190,70,70';
+    const bA = o.blushA ?? 0.22;
     for (const s of [-1, 1]) {
-      spot(0.5 + s * 0.078, 0.58, 0.055, o.blush ?? '190,70,70', o.blushA ?? 0.22);
+      spot(0.5 + s * 0.078, 0.58, 0.055, blush, bA);
       spot(0.5 + s * 0.062, 0.47, 0.034, o.socket ?? '70,35,45', o.socketA ?? 0.34);
+      dab(s * 0.38, 0.24, 0.016, o.socket ?? '70,35,45', (o.socketA ?? 0.34) * 0.6); // the crease over the lid
+      dab(s * 0.36, -0.05, 0.018, o.socket ?? '70,35,45', (o.socketA ?? 0.34) * 0.45); // under the eye
+      dab(s * 0.95, -0.02, 0.035, blush, bA * 1.1); // the ears, where the light comes through
+      // the fold from the nose's wing down past the corner of the mouth, light on the cheek beside it
+      for (let i = 0; i < 6; i++) {
+        const t = i / 5;
+        dab(s * (0.17 + t * 0.15), -0.22 - t * 0.38, 0.011, '60,30,30', 0.16 + (o.lines ?? 0) * 0.14);
+        dab(s * (0.27 + t * 0.15), -0.2 - t * 0.36, 0.014, '255,245,235', 0.06);
+      }
+      dab(s * 0.6, 0.0, 0.03, '255,248,240', 0.08); // the cheekbone catching the light
+      dab(s * 0.55, -0.42, 0.035, '40,20,20', 0.1 + (o.hollow ?? 0)); // the hollow under it
+      dab(s * 0.035, -0.38, 0.007, '70,35,35', 0.18); // the ridges of the philtrum
     }
     spot(0.5, 0.36, 0.08, '255,250,240', 0.1);
-    spot(0.5, 0.7, 0.045, o.blush ?? '190,70,70', (o.blushA ?? 0.22) * 0.5); // round the mouth
+    spot(0.5, 0.7, 0.045, blush, bA * 0.5); // round the mouth
+    dab(0, -0.22, 0.028, o.nose ?? '200,80,70', o.noseA ?? 0.2); // the end of the nose
+    dab(0, -0.12, 0.012, '255,250,240', 0.12); // the bridge, catching the light
+    dab(0, -0.62, 0.02, '50,25,25', 0.2); // the fold under the lower lip
+    dab(0, -0.82, 0.03, '255,245,235', 0.07); // the chin
+    // thin veins at the temples, liver spots, stubble: as asked
+    const r = rnd(base.length * 7 + 3);
+    if (o.veins) {
+      g.lineCap = 'round';
+      for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
+        let [x, y] = at(s * (0.72 + r() * 0.12), 0.25 + r() * 0.3);
+        g.strokeStyle = `rgba(${o.veins},0.22)`;
+        g.lineWidth = 0.9;
+        g.beginPath();
+        g.moveTo(x * w, y * h);
+        for (let k = 0; k < 5; k++) {
+          x += s * (0.002 + r() * 0.004);
+          y += (r() - 0.35) * 0.03;
+          g.lineTo(x * w, y * h);
+        }
+        g.stroke();
+      }
+    }
+    if (o.spots) {
+      for (let i = 0; i < o.spots; i++) {
+        const [x, y] = at((r() - 0.5) * 1.6, 0.1 + r() * 0.75);
+        spot(x, y, 0.004 + r() * 0.006, '110,80,40', 0.35 + r() * 0.3);
+      }
+    }
+    if (o.stubble) {
+      for (let i = 0; i < 2600; i++) {
+        const nx = (r() - 0.5) * 1.5;
+        const ny = -0.35 - r() * 0.6;
+        if (Math.abs(nx) < 0.15 && ny > -0.5) continue; // (not on the lips)
+        const [x, y] = at(nx, ny);
+        g.fillStyle = `rgba(${o.stubble},${0.1 + r() * 0.16})`;
+        g.fillRect(x * w, y * h, 1, 1);
+      }
+    }
     const gr = g.createLinearGradient(0, h * 0.76, 0, h);
     gr.addColorStop(0, 'rgba(30,15,15,0)');
     gr.addColorStop(1, 'rgba(30,15,15,0.4)');
@@ -292,6 +350,29 @@ const TEX = {
     g.beginPath();
     g.arc(cx, cy, R, 0, Math.PI * 2);
     g.fill();
+    // fibres running out from the pupil, a darker ring at the iris's edge
+    const rf = rnd(19);
+    for (let i = 0; i < 70; i++) {
+      const a = (i / 70) * Math.PI * 2 + rf() * 0.05;
+      const r0 = 7 + rf() * 3;
+      const r1 = R * (0.75 + rf() * 0.22);
+      g.strokeStyle = rf() < 0.5 ? `rgba(255,255,255,${0.1 + rf() * 0.14})` : `rgba(0,0,0,${0.12 + rf() * 0.16})`;
+      g.lineWidth = 0.7 + rf() * 0.6;
+      g.beginPath();
+      g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      g.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      g.stroke();
+    }
+    g.strokeStyle = 'rgba(10,6,6,0.55)';
+    g.lineWidth = 2.6;
+    g.beginPath();
+    g.arc(cx, cy, R - 1.2, 0, Math.PI * 2);
+    g.stroke();
+    const vg = g.createRadialGradient(cx, cy, R * 1.6, cx, cy, w * 0.32);
+    vg.addColorStop(0, 'rgba(90,40,30,0)');
+    vg.addColorStop(1, 'rgba(90,40,30,0.38)');
+    g.fillStyle = vg;
+    g.fillRect(0, 0, w, h);
     g.fillStyle = '#080506';
     g.beginPath();
     if (slit) g.ellipse(cx, cy, 2.2, R * 0.85, 0, 0, Math.PI * 2);
@@ -554,30 +635,56 @@ function pivot(c, parent, [x, y, z], [rx = 0, ry = 0, rz = 0] = [], amp = 0.08) 
 // ---------------------------------------------------------------- the head
 // The head's shape, as a function from a direction (a point on a unit sphere; +z is the face, +y
 // up) to a point on the head, in metres from its middle.
+// Besides its size: how much the jaw narrows, the chin, the cheeks, the brow ridge and the eye
+// sockets stand out (or sink), the back of the skull, the cheekbones (`bone`), the hollows under
+// them, the angle of the jaw and the folds from the nose to the mouth.
 function headShape(o) {
-  const H = { w: 0.074, h: 0.114, d: 0.096, jaw: 0.32, chin: 0.1, cheek: 0.05, brow: 0.05, socket: 0.07, crown: 0.07, nose: 1, ...o };
+  const H = { w: 0.074, h: 0.114, d: 0.096, jaw: 0.32, chin: 0.1, cheek: 0.05, brow: 0.05, socket: 0.07, crown: 0.07, nose: 1, bone: 0.06, hollow: 0.02, angle: 0.05, fold: 0.014, ...o };
   return (v) => {
     const { x, y, z } = v;
     let X = x;
     const Y = y;
     let Z = z;
     const low = pos(-y);
+    const front = pos(z);
     // the lower face narrows into the jaw and the chin; the back of the skull is fuller
-    X *= 1 - H.jaw * low * low * (0.2 + 0.8 * pos(z));
+    X *= 1 - H.jaw * low * low * (0.2 + 0.8 * front);
     if (z < 0) Z *= 1 + H.crown * -z * (1 - low);
     Z -= 0.22 * low * low * pos(-z); // tucked in under the skull, towards the neck
+    X *= 1 + 0.06 * pos(y) * pos(0.9 - y) * pos(-z + 0.4); // broadest above and behind the ears
     // the face is flatter than a sphere
     if (z > 0) Z *= 1 - 0.1 * pos(1 - Math.abs(x) * 1.6) * (1 - low * 0.5);
-    Z += H.chin * gauss(x * 1.2, y + 0.86, 0.25) * pos(z);
-    Z += H.brow * gauss(x * 0.55, y - 0.3, 0.15) * pos(z);
-    Z += 0.045 * gauss(x * 0.8, y + 0.5, 0.3) * pos(z); // the mouth, ahead of the cheeks
-    Z += 0.03 * gauss(x * 2, y - 0.05, 0.15) * pos(z); // the bridge of the nose
+    Z += H.chin * gauss(x * 1.2, y + 0.86, 0.25) * front;
+    Z += H.brow * gauss(x * 0.55, y - 0.3, 0.15) * front;
+    Z -= 0.02 * gauss(x * 1.4, y - 0.17, 0.08) * front; // the dip at the top of the nose
+    Z += 0.045 * gauss(x * 0.8, y + 0.5, 0.3) * front; // the mouth, over the teeth
+    Z += 0.03 * gauss(x * 2, y - 0.05, 0.15) * front; // the bridge of the nose
+    Z -= 0.03 * gauss(x * 0.9, (y + 0.67) * 1.6, 0.13) * front; // the fold between the lip and the chin
+    Z += 0.012 * gauss(x * 0.7, y - 0.6, 0.3) * front; // the swell of the forehead
     for (const s of [-1, 1]) {
-      Z -= H.socket * gauss(x - s * 0.38, y - 0.1, H.socketW ?? 0.17) * pos(z);
+      Z -= H.socket * gauss(x - s * 0.38, y - 0.1, H.socketW ?? 0.17) * front;
       const k = H.cheek * gauss(x - s * 0.6, y + 0.1, 0.22) * pos(z + 0.3);
       X += s * k * 0.7;
       Z += k * 0.4;
       X -= s * 0.04 * gauss(x - s * 0.86, y - 0.25, 0.22); // the temples
+      // cheekbones, high and out to the side, and the hollow under them
+      const b = H.bone * gauss(x - s * 0.64, (y + 0.02) * 1.5, 0.2) * pos(z + 0.4);
+      X += s * b * 0.6;
+      Z += b * 0.45;
+      const hl = H.hollow * gauss(x - s * 0.56, y + 0.42, 0.2) * pos(z + 0.2);
+      X -= s * hl * 0.7;
+      Z -= hl * 0.4;
+      // the angle of the jaw, under the ear
+      X += s * H.angle * gauss(x - s * 0.78, y + 0.6, 0.2) * (1 - front * 0.6);
+      // the fold from the nose's wing past the corner of the mouth, the cheek full beside it
+      for (let i = 0; i < 4; i++) {
+        const t = i / 3;
+        const fx = s * (0.17 + t * 0.14);
+        const fy = -0.22 - t * 0.36;
+        Z -= H.fold * gauss(x - fx, y - fy, 0.075) * front;
+        Z += H.fold * 0.7 * gauss(x - fx - s * 0.1, y - fy, 0.09) * front;
+      }
+      Z += 0.012 * gauss(x - s * 0.38, (y + 0.08) * 1.6, 0.1) * front; // a soft bag under the eye
     }
     v.set(X * H.w, Y * H.h, Z * H.d);
   };
@@ -601,7 +708,7 @@ function onHead(shape, nx, ny, out = 0) {
   if (out) v.addScaledVector(n, out);
   return v;
 }
-function headGeo(shape, seg = PBR ? 42 : 28) {
+function headGeo(shape, seg = PBR ? 64 : 30) {
   const geo = new THREE.SphereGeometry(1, seg, Math.round(seg * 0.7)).rotateY(-Math.PI / 2); // (the seam at the back)
   own(sculpt(geo, shape));
   surf = new THREE.Mesh(geo);
@@ -630,11 +737,12 @@ function hairGeo(shape, mask, { puff = 0.07, seg = PBR ? 56 : 32, top = 0 } = {}
   return own(geo);
 }
 function noseGeo({ h = 0.026, w = 0.0105, l = 0.021, hook = 0, droop = 0, flat = 0 } = {}) {
-  const geo = new THREE.SphereGeometry(1, 18, 14);
+  const geo = new THREE.SphereGeometry(1, 24, 18);
   return own(sculpt(geo, (v) => {
     const t = (1 - v.y) / 2; // 0 at the bridge, 1 at the tip
-    const wide = w * (0.38 + 0.62 * t ** 1.4) * (1 + flat * t);
-    const fwd = l * (0.28 + 0.72 * t ** 1.3) * (1 - flat * 0.4);
+    const bulb = gauss(t - 0.8, 0, 0.16); // the rounded end
+    const wide = w * (0.34 + 0.6 * t ** 1.4 + 0.22 * bulb) * (1 + flat * t);
+    const fwd = l * (0.3 + 0.62 * t ** 1.3 + 0.14 * bulb) * (1 - flat * 0.4);
     let Z = v.z > 0 ? v.z * fwd : v.z * w * 0.7;
     Z += hook * Math.sin(Math.PI * Math.min(1, t * 1.25)) * pos(v.z);
     // nostrils: the underside flares out to the sides
@@ -644,26 +752,47 @@ function noseGeo({ h = 0.026, w = 0.0105, l = 0.021, hook = 0, droop = 0, flat =
   }));
 }
 function earGeo({ h = 0.03, w = 0.018, point = 0 } = {}) {
-  const geo = new THREE.SphereGeometry(1, 14, 12);
+  const geo = new THREE.SphereGeometry(1, 22, 16);
   return own(sculpt(geo, (v) => {
+    const r = Math.hypot(v.y, v.z); // 0 in the middle of the ear's face, 1 round its edge
     let Y = v.y * h;
-    let Z = v.z * w;
+    let Z = v.z * w * (0.84 + 0.22 * pos(v.y)); // (broader at the top than at the lobe)
     if (point) {
       Y += point * pos(v.y) ** 3;
       Z -= point * 0.6 * pos(v.y) ** 3;
     }
-    // cupped: the middle of the outer face pressed in
-    const X = v.x * 0.0075 * (v.x > 0 ? 1 - 0.6 * gauss(v.y, v.z, 0.6) : 1);
+    let X;
+    if (v.x > 0) {
+      // the rim rolls outward (all but the lobe), the bowl in the middle sinks
+      const rim = Math.exp(-(((r - 0.84) / 0.13) ** 2)) * (1 - smooth(-0.4, -0.72, v.y));
+      const bowl = 0.8 * gauss(v.y + 0.1, v.z, 0.46);
+      X = 0.0075 * (v.x * (1 - bowl) + rim * 0.75);
+    } else X = v.x * 0.0068;
+    X += 0.0018 * smooth(-0.55, -0.9, v.y) * Math.sign(v.x); // the lobe: soft and full
     v.set(X, Y, Z);
   }));
 }
+// A brow: a tapered strip of hair, thickest by the nose, arched, the tail dropping (side: which).
+function browGeo(side, { len = 0.037, thick = 0.0056, arch = 0.0032 } = {}) {
+  const geo = new THREE.CapsuleGeometry(1, 2, 4, 12).rotateZ(Math.PI / 2); // (x: -2..2)
+  return own(sculpt(geo, (v) => {
+    const t = v.x / 2;
+    const k = (side * t + 1) / 2; // 0 by the nose .. 1 at the tail
+    const taper = 1.15 - 0.8 * k * k;
+    const lift = arch * Math.max(0, 1 - ((k - 0.6) / 0.62) ** 2) - 0.003 * k ** 3;
+    v.set(t * len * 0.5 + side * 0.002, v.y * thick * 0.5 * taper + lift, v.z * 0.0013 * taper - t * t * 0.0022);
+  }));
+}
 // Lips that follow the curve of the face: a flattened, tapered sausage across the mouth.
-function lipGeo(width, r, curve) {
-  const geo = new THREE.CapsuleGeometry(1, 1, 4, 12).rotateZ(Math.PI / 2);
+function lipGeo(width, r, curve, bow = 0) {
+  const geo = new THREE.CapsuleGeometry(1, 1, 4, 16).rotateZ(Math.PI / 2);
   return own(sculpt(geo, (v) => {
     const x = v.x / 1.5; // -1..1 along the lip
-    const taper = 0.45 + 0.55 * (1 - x * x);
-    v.set(x * width * 0.5, v.y * r * taper, v.z * r * 0.75 * taper - curve * x * x);
+    const taper = 0.4 + 0.6 * (1 - x * x);
+    let Y = v.y * r * taper;
+    // a cupid's bow: the top edge rises in two peaks either side of a dip in the middle
+    if (bow) Y += bow * pos(v.y) * (Math.exp(-(((Math.abs(x) - 0.27) / 0.17) ** 2)) - 0.8 * Math.exp(-((x / 0.09) ** 2)));
+    v.set(x * width * 0.5, Y, v.z * r * 0.75 * taper - curve * x * x);
   }));
 }
 
@@ -674,7 +803,8 @@ function face(c, shape, o) {
   // eyes: an eyeball with a wet shine, an upper lid that blinks and lifts with fear, a lower lid
   c.eyes = [];
   const eyeR = o.eyeR ?? 0.0118;
-  for (const s of [-1, 1]) {
+  // (wearing a photo: its own eyes, brows, nose and mouth take the place of these)
+  for (const s of c.photo ? [] : [-1, 1]) {
     const at = onHead(shape, s * 0.38, 0.1);
     const g = new THREE.Group();
     g.position.set(at.x * 0.97, at.y, at.z - eyeR + (o.eyeOut ?? 0.0042));
@@ -684,29 +814,43 @@ function face(c, shape, o) {
     keep(part(g, G.sphere, eyeMat(o.iris ?? '#5a4632', o.sclera ?? '#ece6dc', o.slit, o.irisGlow), [0, 0, 0], [eyeR], [0, -Math.PI / 2, 0]));
     const lidGeo = own(new THREE.SphereGeometry(eyeR * 1.09, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2));
     const upper = keep(part(g, lidGeo, sk, [0, 0, 0]));
-    upper.rotation.x = o.lidOpen ?? -0.3;
+    upper.rotation.x = o.lidOpen ?? -0.44;
     // the lash line along the lid's edge: dark, it gives the eye its shape
     keep(part(upper, own(new THREE.TorusGeometry(eyeR * 1.1, eyeR * 0.12, 4, 18, Math.PI)), plain(o.lash ?? '#160f0d', { rough: 0.8 }), [0, 0, 0], [1], [Math.PI / 2, 0, 0]));
     part(g, own(new THREE.SphereGeometry(eyeR * 1.07, 16, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2)), sk, [0, 0, 0], [1], [0.42, 0, 0]);
+    // the fold of skin over the lid, and the pink of the tear duct in the inner corner
+    keep(part(g, own(new THREE.TorusGeometry(eyeR * 1.2, eyeR * 0.13, 5, 16, Math.PI)), sk, [0, eyeR * 0.1, -eyeR * 0.12], [1, 0.92, 0.9], [0.12, 0, 0]));
+    keep(part(g, G.lowSphere, plain(o.duct ?? '#b87070', { rough: 0.3 }), [-s * eyeR * 0.93, -eyeR * 0.12, eyeR * 0.3], [eyeR * 0.2, eyeR * 0.15, eyeR * 0.2]));
     g.userData.lid = upper;
-    g.userData.open = o.lidOpen ?? -0.3; // (radians the upper lid is turned back when open)
+    g.userData.open = o.lidOpen ?? -0.44; // (radians the upper lid is turned back when open)
     c.eyes.push(g);
   }
   // brows
-  if (o.brows !== false) {
+  if (o.brows !== false && !c.photo) {
     const bm = o.browMat;
     const list = [];
     for (const s of [-1, 1]) {
       const at = onHead(shape, s * 0.38, 0.33, 0.0012);
-      const b = keep(part(head, G.capsule, bm, [at.x, at.y, at.z], [0.0026, 0.016, 0.0022], [0, s * 0.35, s * (Math.PI / 2 + (o.browTilt ?? 0.1))]));
+      const b = keep(part(head, browGeo(s, o.brow), bm, [at.x, at.y, at.z], [1], [0, s * 0.35, s * (o.browTilt ?? 0.1)]));
       list.push(b);
     }
     c.brows = list.map((m) => ({ m, rz: m.rotation.z, y: m.position.y }));
   }
   // nose
-  if (o.nose !== false) {
+  if (o.nose !== false && !c.photo) {
     const at = onHead(shape, 0, -0.13);
-    part(head, noseGeo(o.nose || {}), sk, [0, at.y + 0.002, at.z - 0.009]);
+    const no = o.nose || {};
+    const np = [0, at.y + 0.002, at.z - 0.009];
+    part(head, noseGeo(no), sk, np);
+    // the wings either side of the end of the nose, the nostrils tucked under them
+    const nh = no.h ?? 0.026;
+    const nw = no.w ?? 0.0105;
+    const nl = no.l ?? 0.021;
+    const fl = no.flat ?? 0;
+    for (const s of [-1, 1]) {
+      part(head, G.sphere, sk, [s * nw * (0.62 + fl * 0.35), np[1] - nh * 0.76, np[2] + nl * 0.14], [nw * 0.36 * (1 + fl * 0.5), nw * 0.32, nw * 0.5], [0, s * 0.5, 0]);
+      part(head, G.lowSphere, plain(o.nostril ?? '#2a1210', { rough: 0.9 }), [s * nw * 0.36, np[1] - nh * 0.93, np[2] + nl * 0.3], [nw * 0.2, nw * 0.09, nw * 0.3], [-0.5, 0, 0]);
+    }
   }
   // ears
   if (o.ears !== false) {
@@ -718,16 +862,16 @@ function face(c, shape, o) {
     }
   }
   // lips, and the dark of the mouth behind them, with a row of teeth
-  if (o.lips !== false) {
+  if (o.lips !== false && !c.photo) {
     const at = onHead(shape, 0, -0.47);
     const m = new THREE.Group();
     m.position.set(0, at.y, at.z - 0.002);
     head.add(m);
-    const lw = o.mouthW ?? 0.04;
+    const lw = o.mouthW ?? 0.046;
     const lm = o.lipMat ?? sk;
     const inner = keep(part(m, G.box, plain('#1a0608', { rough: 0.9 }), [0, -0.002, -0.004], [lw * 0.86, 0.0025, 0.008]));
     if (o.teeth !== false) keep(part(m, G.box, plain(o.teethColor ?? '#e8e0cc', { rough: 0.3 }), [0, 0.0004, -0.0036], [lw * 0.6, 0.004, 0.004]));
-    keep(part(m, lipGeo(lw, o.lipR ?? 0.0048, 0.006), lm, [0, 0.0028, 0]));
+    keep(part(m, lipGeo(lw, o.lipR ?? 0.0048, 0.006, (o.lipR ?? 0.0048) * 0.55), lm, [0, 0.0028, 0]));
     const lower = new THREE.Group();
     lower.position.set(0, -0.0042, 0);
     m.add(lower);
@@ -737,6 +881,61 @@ function face(c, shape, o) {
     m.userData.inner = inner;
     c.mouth = { obj: m, kind: 'lips', ly: lower.position.y, iy: inner.scale.y, iy0: inner.position.y };
   }
+  photoFace(c, shape);
+}
+
+// A player's photo worn as a face (c.photo, from facePhoto in characters.js): a patch of the head's
+// own shape over the front of it, a hair's breadth out, with the photo laid on so its eyes land
+// in the head's eye sockets and its mouth where the mouth goes (the camera guide frames it so:
+// eyes at FACE_GUIDE.eyeX either side of the middle, at eyeY down; the mouth at mouthY). at: the
+// head's middle; out: how far out from it; glow: lit from within (in the dark of a hood).
+const FACE_GUIDE = { eyeY: 0.43, eyeX: 0.165, mouthY: 0.735 };
+function photoFace(c, shape, { at = [0, 0, 0], out = 0.0012, glow = 0 } = {}) {
+  if (!c.photo) return;
+  const tex = new THREE.CanvasTexture(c.photo);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const base = { map: tex, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
+  if (glow) Object.assign(base, { emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: glow });
+  const mat = PBR ? new THREE.MeshStandardMaterial({ ...base, roughness: 0.6 }) : new THREE.MeshLambertMaterial(base);
+  c.photoTex = tex;
+  c.photoMat = mat;
+  const ku = FACE_GUIDE.eyeX / 0.38; // (the eyes sit at 0.38 either side, 0.1 up)
+  const kv = (FACE_GUIDE.mouthY - FACE_GUIDE.eyeY) / 0.57; // (and the mouth at 0.47 down)
+  const NX = PBR ? 34 : 20;
+  const NY = PBR ? 40 : 24;
+  const position = [];
+  const uv = [];
+  const index = [];
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  for (let j = 0; j <= NY; j++) {
+    for (let i = 0; i <= NX; i++) {
+      const nx = -0.86 + (1.72 * i) / NX;
+      const ny = 0.93 - (1.92 * j) / NY;
+      n.set(nx, ny, Math.sqrt(Math.max(0.03, 1 - nx * nx - ny * ny))).normalize();
+      v.copy(n);
+      shape(v);
+      v.addScaledVector(n, out);
+      position.push(v.x + at[0], v.y + at[1], v.z + at[2]);
+      uv.push(0.5 + nx * ku, 1 - (FACE_GUIDE.eyeY + (0.1 - ny) * kv));
+    }
+  }
+  for (let j = 0; j < NY; j++) {
+    for (let i = 0; i < NX; i++) {
+      const a = j * (NX + 1) + i;
+      const b = a + NX + 1;
+      index.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  const geo = own(new THREE.BufferGeometry());
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  const m = keep(part(c.head, geo, mat));
+  m.receiveShadow = true;
+  m.renderOrder = 1;
 }
 
 // Glowing eyes, deep in a socket, a visor or a hood (no lids: they narrow to blink).
@@ -843,6 +1042,7 @@ function hand(wrist, side, o) {
     tip.rotation.x = 0.5;
     f.add(tip);
     part(tip, limb(L * 0.45, fr * 0.9, fr * 0.75, { bulge: 0.02, ...FINGER }), m);
+    if (!o.claws) part(tip, G.sphere, nailMat(m), [0, -L * 0.32, fr * 0.6], [fr * 0.6, L * 0.15, fr * 0.3]);
     if (o.claws) part(tip, G.cone, plain(o.claws, { rough: 0.35 }), [0, -L * 0.45 - 0.006, 0.002], [fr * 0.8, 0.018 * s, fr * 0.6], [Math.PI + 0.25, 0, 0]);
   }
   const t = new THREE.Group();
@@ -855,7 +1055,13 @@ function hand(wrist, side, o) {
   tt.rotation.x = 0.3;
   t.add(tt);
   part(tt, limb(0.03 * s * (o.claws ? 1.15 : 1), 0.0095 * s, 0.008 * s, FINGER), m);
+  if (!o.claws) part(tt, G.sphere, nailMat(m), [0, -0.021 * s, 0.0055 * s], [0.0062 * s, 0.0075 * s, 0.0028 * s]);
   flatten(wrist);
+}
+// Fingernails: paler and glossier than the hand.
+function nailMat(m) {
+  const c = m.color ? m.color.clone().lerp(new THREE.Color('#fff0ea'), 0.3) : new THREE.Color('#d8b8b0');
+  return plain(`#${c.getHexString()}`, { rough: 0.22 });
 }
 // Bake a group's nested parts into it where they are now, so they can be merged (the fingers).
 function flatten(group) {
@@ -905,11 +1111,28 @@ function leg(c, side, o) {
   return hip;
 }
 function neck(c, o) {
-  part(c.body, loft([
-    { y: 0.52, w: o.nw ?? 0.056, d: (o.nw ?? 0.056) * 0.95, z: -0.005 },
-    { y: 0.63, w: (o.nw ?? 0.056) * 0.9, d: (o.nw ?? 0.056) * 0.9, z: 0.0 },
-    { y: 0.73, w: (o.nw ?? 0.056) * 0.86, d: (o.nw ?? 0.056) * 0.88, z: 0.008 },
-  ], { radial: 20, sub: 2 }), o.skin);
+  const nw = (o.nw ?? 0.056) * 1.05;
+  const geo = loft([
+    { y: 0.52, w: nw * 1.04, d: nw * 0.95, z: -0.005 },
+    { y: 0.63, w: nw * 0.9, d: nw * 0.9, z: 0.0 },
+    { y: 0.73, w: nw * 0.88, d: nw * 0.9, z: 0.008 },
+  ], { radial: PBR ? 28 : 18, sub: 3 });
+  sculpt(geo, (v) => {
+    const t = Math.max(0, Math.min(1, (v.y - 0.52) / 0.21)); // 0 at the shoulders .. 1 under the head
+    const a = Math.atan2(v.x, v.z - 0.004); // 0 at the front
+    const r = Math.hypot(v.x, v.z - 0.004);
+    let push = 0;
+    for (const s of [-1, 1]) {
+      const d = a - s * (0.32 + 1.05 * t); // a cord: by the windpipe low down, round under the ear up top
+      push += 0.0042 * Math.exp(-(d * d) / 0.07) * (0.5 + 0.5 * Math.sin(Math.PI * Math.min(1, t * 1.15 + 0.1)));
+    }
+    push -= 0.002 * Math.exp(-(a * a) / 0.08) * pos(0.35 - t) * 3; // the hollow at the base of the throat
+    if (o.apple) push += o.apple * Math.exp(-(a * a) / 0.05) * Math.exp(-(((t - 0.58) / 0.14) ** 2));
+    const k = (r + push) / Math.max(1e-6, r);
+    v.x *= k;
+    v.z = 0.004 + (v.z - 0.004) * k;
+  });
+  part(c.body, geo, o.skin);
 }
 
 // The person everyone but the skeleton is built on: torso, neck, arms, hands, legs, boots.
@@ -953,7 +1176,7 @@ const BUILDS = [
     for (const s of [-1, 1]) part(c.body, G.capsule, bn, [s * 0.075, 0.52, 0.045], [0.009, 0.09, 0.009], [0, s * -0.35, Math.PI / 2]);
     part(c.body, G.capsule, bn, [0, 0.64, -0.005], [0.016, 0.1, 0.016]); // the neck's bones
     // the skull: a cranium, deep sockets, a hole for the nose, cheekbones, teeth, a jaw that drops
-    const shape = headShape({ w: 0.07, h: 0.105, d: 0.095, jaw: 0.42, chin: 0.06, cheek: 0.1, brow: 0.1, socket: 0.3, socketW: 0.25, crown: 0.1 });
+    const shape = headShape({ w: 0.07, h: 0.105, d: 0.095, jaw: 0.42, chin: 0.06, cheek: 0.1, brow: 0.1, socket: 0.3, socketW: 0.25, crown: 0.1, fold: 0, hollow: 0.06, bone: 0.08 });
     const skull = headGeo(shape);
     sculpt(skull, (v) => {
       // the cranium ends at the upper teeth: the lower face belongs to the jaw
@@ -963,17 +1186,20 @@ const BUILDS = [
       }
     });
     part(c.head, skull, bn, [0, 0.01, 0]);
-    for (const s of [-1, 1]) {
-      const at = onHead(shape, s * 0.38, 0.1);
-      part(c.head, G.sphere, hole, [at.x, at.y + 0.01, at.z - 0.002], [0.021, 0.019, 0.014]);
+    if (!c.photo) {
+      for (const s of [-1, 1]) {
+        const at = onHead(shape, s * 0.38, 0.1);
+        part(c.head, G.sphere, hole, [at.x, at.y + 0.01, at.z - 0.002], [0.021, 0.019, 0.014]);
+      }
+      const na = onHead(shape, 0, -0.2);
+      part(c.head, G.sphere, hole, [0, na.y + 0.008, na.z - 0.006], [0.009, 0.014, 0.008]);
+      const ta = onHead(shape, 0, -0.42);
+      for (let i = -4; i <= 4; i++) {
+        const x = i * 0.0062;
+        part(c.head, G.box, bn, [x, -0.047, ta.z - 0.006 - x * x * 2.5], [0.0055, 0.012, 0.005]);
+      }
     }
-    const na = onHead(shape, 0, -0.2);
-    part(c.head, G.sphere, hole, [0, na.y + 0.008, na.z - 0.006], [0.009, 0.014, 0.008]);
-    const ta = onHead(shape, 0, -0.42);
-    for (let i = -4; i <= 4; i++) {
-      const x = i * 0.0062;
-      part(c.head, G.box, bn, [x, -0.047, ta.z - 0.006 - x * x * 2.5], [0.0055, 0.012, 0.005]);
-    }
+    photoFace(c, shape, { at: [0, 0.01, 0], out: 0.0016 });
     const jaw = new THREE.Group();
     jaw.position.set(0, -0.035, -0.01);
     c.head.add(jaw);
@@ -994,7 +1220,7 @@ const BUILDS = [
     }
     c.mouth = { obj: jaw, kind: 'jaw' };
     const sa = onHead(shape, 0.38, 0.1);
-    emberEyes(c, c.head, [0, sa.y + 0.01, sa.z + 0.011], { r: 0.005, color: '#ff3a20', gap: sa.x });
+    if (!c.photo) emberEyes(c, c.head, [0, sa.y + 0.01, sa.z + 0.011], { r: 0.005, color: '#ff3a20', gap: sa.x });
     // the cowl over the skull
     const cowl = pivot(c, c.head, [0, 0.0, -0.01], [0, 0, 0], 0.03);
     part(cowl, loft([
@@ -1017,14 +1243,14 @@ const BUILDS = [
   // eyes and fangs, in a tailcoat and a high-collared cape lined with red silk
   (c) => {
     const sk = skin('#d8d0d4', { sheen: '#c8a0b0', rough: 0.45 });
-    const faceSk = skin('#d8d0d4', { sheen: '#c8a0b0', rough: 0.45, face: { blush: '150,90,120', blushA: 0.16, socket: '80,50,85', socketA: 0.4 } });
+    const faceSk = skin('#d8d0d4', { sheen: '#c8a0b0', rough: 0.45, face: { blush: '150,90,120', blushA: 0.16, socket: '80,50,85', socketA: 0.4, veins: '70,90,160', hollow: 0.08, nose: '170,110,140', noseA: 0.12 } });
     const coat = cloth('#16131a');
     const shirt = cloth('#e6e0d4');
     const silk = cloth('#6e0912', { rough: 0.45 });
     const capeM = cloth('#0f0d12', { side: THREE.DoubleSide });
     const hair = hairMat('#0c0a0d');
     person(c, {
-      skin: sk, coat, torso: { hip: 0.15, waist: 0.128, chest: 0.155, shoulder: 0.182 },
+      skin: sk, coat, apple: 0.004, torso: { hip: 0.15, waist: 0.128, chest: 0.155, shoulder: 0.182 },
       hand: sk, boot: leather('#0c0b0d'), trousers: cloth('#141117'), arm: { r: 0.043, cuff: shirt },
     });
     // shirt front, cravat with a ruby, lapels
@@ -1045,12 +1271,12 @@ const BUILDS = [
       { y: 0.0, w: 0.2, d: 0.12, z: 0.02 },
     ], { radial: 30, arc: 1.75 }), capeM);
     // the head
-    const shape = headShape({ w: 0.071, h: 0.116, d: 0.095, jaw: 0.36, chin: 0.12, cheek: 0.11, brow: 0.06, socket: 0.1 });
+    const shape = headShape({ w: 0.071, h: 0.116, d: 0.095, jaw: 0.36, chin: 0.12, cheek: 0.11, brow: 0.06, socket: 0.1, bone: 0.11, hollow: 0.05, fold: 0.01, angle: 0.06 });
     part(c.head, headGeo(shape), faceSk);
     face(c, shape, {
       skin: sk, iris: '#b3101e', irisGlow: 0.35, sclera: '#e8dcd8', browMat: hair, browTilt: 0.28,
       nose: { h: 0.027, w: 0.0098, l: 0.022, hook: 0.003 }, ears: { point: 0.016, h: 0.029 },
-      lipMat: skin('#9a6670', { rough: 0.35 }), fangs: true, mouthW: 0.038,
+      lipMat: skin('#9a6670', { rough: 0.35 }), fangs: true, mouthW: 0.043,
     });
     // slicked-back hair, with a widow's peak
     part(c.head, hairGeo(shape, (n) => {
@@ -1090,15 +1316,20 @@ const BUILDS = [
       v.z += 0.05 * t * t; // (turned below, this curves it down towards the tip)
     });
     beak.rotateX(Math.PI / 2 + 0.12);
-    const ba = onHead(shape, 0, -0.18);
-    part(c.head, beak, mask, [0, ba.y, ba.z - 0.03]);
-    for (const s of [-1, 1]) {
-      const at = onHead(shape, s * 0.4, 0.12, 0.004);
-      part(c.head, G.ring, brass, [at.x, at.y, at.z], [0.021, 0.021, 0.03], [0, s * 0.3, 0]);
-      part(c.head, G.cyl, glass, [at.x, at.y, at.z - 0.002], [0.019, 0.006, 0.019], [Math.PI / 2, 0, s * 0.3]);
+    if (c.photo) {
+      beak.dispose();
+      photoFace(c, shape); // (the mask off: a face under the hat)
+    } else {
+      const ba = onHead(shape, 0, -0.18);
+      part(c.head, beak, mask, [0, ba.y, ba.z - 0.03]);
+      for (const s of [-1, 1]) {
+        const at = onHead(shape, s * 0.4, 0.12, 0.004);
+        part(c.head, G.ring, brass, [at.x, at.y, at.z], [0.021, 0.021, 0.03], [0, s * 0.3, 0]);
+        part(c.head, G.cyl, glass, [at.x, at.y, at.z - 0.002], [0.019, 0.006, 0.019], [Math.PI / 2, 0, s * 0.3]);
+      }
+      const ga = onHead(shape, 0.4, 0.12);
+      emberEyes(c, c.head, [0, ga.y, ga.z - 0.008], { r: 0.004, color: '#9fe8d0', ei: 1.2, gap: ga.x });
     }
-    const ga = onHead(shape, 0.4, 0.12);
-    emberEyes(c, c.head, [0, ga.y, ga.z - 0.008], { r: 0.004, color: '#9fe8d0', ei: 1.2, gap: ga.x });
     // the hat
     part(c.head, G.cyl, lea, [0, 0.088, -0.005], [0.17, 0.008, 0.16]);
     part(c.head, loft([{ y: 0.088, w: 0.088, d: 0.098 }, { y: 0.15, w: 0.085, d: 0.094 }, { y: 0.18, w: 0.08, d: 0.088 }, { y: 0.185, w: 0, d: 0 }], { radial: 26, sub: 2 }), lea, [0, 0, -0.005]);
@@ -1111,7 +1342,7 @@ const BUILDS = [
   // jutting chin, long grey hair, a shawl, and a crooked pointed hat
   (c) => {
     const sk = skin('#b6b48e', { bump: 'old', sheen: '#c9b48a', rough: 0.62 });
-    const faceSk = skin('#b6b48e', { bump: 'old', sheen: '#c9b48a', rough: 0.62, face: { blush: '160,100,70', blushA: 0.2, socket: '70,60,40', socketA: 0.4 } });
+    const faceSk = skin('#b6b48e', { bump: 'old', sheen: '#c9b48a', rough: 0.62, face: { blush: '160,100,70', blushA: 0.2, socket: '70,60,40', socketA: 0.4, spots: 26, lines: 1, hollow: 0.06, nose: '170,90,60', noseA: 0.22 } });
     const robe = cloth('#24162e');
     const shawl = cloth('#3b2a3e', { tatter: true, side: THREE.DoubleSide });
     const hatM = cloth('#141017');
@@ -1125,15 +1356,15 @@ const BUILDS = [
     part(c.body, G.sphere, plain('#7fff6a', { emissive: '#3aff40', ei: 1.6 }), [0, 0.45, 0.115], [0.012]);
     part(c.body, G.ring, metal('#8a6a32'), [0, 0.45, 0.112], [0.015, 0.015, 0.03]);
     // the head
-    const shape = headShape({ w: 0.068, h: 0.112, d: 0.094, jaw: 0.42, chin: 0.2, cheek: -0.02, brow: 0.07, socket: 0.13 });
+    const shape = headShape({ w: 0.068, h: 0.112, d: 0.094, jaw: 0.42, chin: 0.2, cheek: -0.02, brow: 0.07, socket: 0.13, bone: 0.05, hollow: 0.045, fold: 0.032 });
     part(c.head, headGeo(shape), faceSk);
     face(c, shape, {
       skin: sk, iris: '#a6b83c', irisGlow: 0.25, sclera: '#ddd8b8', browMat: hair, browTilt: -0.05,
       nose: { h: 0.029, w: 0.01, l: 0.032, hook: 0.008, droop: 0.008 }, ears: { h: 0.034 },
-      lipMat: skin('#8a7a6a', { rough: 0.6 }), lipR: 0.0036, mouthW: 0.036, teethColor: '#b8a878',
+      lipMat: skin('#8a7a6a', { rough: 0.6 }), lipR: 0.0036, mouthW: 0.042, teethColor: '#b8a878',
     });
     const wa = onHead(shape, 0.12, -0.32);
-    part(c.head, G.sphere, skin('#8a8460', { rough: 0.7 }), [wa.x + 0.01, wa.y + 0.004, wa.z + 0.03], [0.004]);
+    if (!c.photo) part(c.head, G.sphere, skin('#8a8460', { rough: 0.7 }), [wa.x + 0.01, wa.y + 0.004, wa.z + 0.03], [0.004]);
     // grey hair, and long strands down her back and shoulders
     part(c.head, hairGeo(shape, (n) => smooth(0.6, 0.65, n.y + pos(-n.z) * 1.2 + 0.55 * n.x * n.x) * (1 - smooth(-0.5, -0.8, n.y)), { puff: 0.06 }), hair);
     const fall = pivot(c, c.head, [0, 0.03, -0.012], [0.06, 0, 0], 0.05);
@@ -1195,7 +1426,8 @@ const BUILDS = [
     ], { radial: 32, arc: 2.55 }), robe);
     const tip = pivot(c, c.head, [0, 0.13, -0.07], [-0.9, 0, 0], 0.1);
     part(tip, loft([{ y: -0.02, w: 0.03, d: 0.03 }, { y: 0.05, w: 0.018, d: 0.018 }, { y: 0.1, w: 0, d: 0 }], { radial: 12 }), robeS);
-    emberEyes(c, c.head, [0, 0.008, 0.066], { r: 0.0075, sy: 0.6, color: '#ffae1a', gap: 0.026 });
+    if (c.photo) photoFace(c, headShape({ w: 0.068, h: 0.096, d: 0.082, chin: 0.05, cheek: 0, brow: 0.02, socket: 0.04, bone: 0.02, hollow: 0, angle: 0, fold: 0 }), { at: [0, -0.005, -0.012], out: 0.004, glow: 0.55 });
+    else emberEyes(c, c.head, [0, 0.008, 0.066], { r: 0.0075, sy: 0.6, color: '#ffae1a', gap: 0.026 });
     void shape;
     return 0.12;
   },
@@ -1207,7 +1439,7 @@ const BUILDS = [
     const thread = plain('#1a120c', { rough: 0.9 });
     const hair = hairMat('#2a261c');
     person(c, {
-      skin: sk, coat: sk, torso: { hip: 0.145, waist: 0.118, chest: 0.148, shoulder: 0.172, depth: 0.9 },
+      skin: sk, coat: sk, apple: 0.004, torso: { hip: 0.145, waist: 0.118, chest: 0.148, shoulder: 0.172, depth: 0.9 },
       hand: sk, sleeve: shirt, foreMat: sk, trousers: cloth('#3a3228'), boot: leather('#1e1812'),
       arm: { r: 0.038, thin: 0.8, claws: '#3a3220' },
     });
@@ -1218,16 +1450,18 @@ const BUILDS = [
     part(c.body, G.box, thread, [0.05, 0.36, 0.12], [0.07, 0.003, 0.003], [0, 0.4, 0.3]);
     for (let i = 0; i < 5; i++) part(c.body, G.box, thread, [0.02 + i * 0.014, 0.352 + i * 0.004, 0.122 - i * 0.004], [0.002, 0.014, 0.002], [0, 0.4, 0.3]);
     // the head
-    const shape = headShape({ w: 0.069, h: 0.112, d: 0.094, jaw: 0.3, chin: 0.08, cheek: -0.08, brow: 0.09, socket: 0.2 });
+    const shape = headShape({ w: 0.069, h: 0.112, d: 0.094, jaw: 0.3, chin: 0.08, cheek: -0.08, brow: 0.09, socket: 0.2, bone: 0.1, hollow: 0.07, fold: 0.016 });
     part(c.head, headGeo(shape), sk);
     face(c, shape, {
       skin: sk, iris: '#c8b030', irisGlow: 0.3, sclera: '#c8c09a', browMat: hair, brows: true, browTilt: -0.15, eyeOut: 0.002,
-      nose: { h: 0.024, w: 0.011, l: 0.014, flat: 0.4 }, ears: { h: 0.028 }, lipMat: skin('#5a5a48'), teethColor: '#a89868',
+      nose: { h: 0.024, w: 0.011, l: 0.014, flat: 0.4 }, ears: { h: 0.028 }, lipMat: skin('#5a5a48'), teethColor: '#a89868', mouthW: 0.042,
     });
     // the mouth sewn shut
     const ma = onHead(shape, 0, -0.47);
-    part(c.head, G.box, thread, [0, ma.y, ma.z + 0.003], [0.038, 0.0016, 0.002]);
-    for (let i = -3; i <= 3; i++) part(c.head, G.box, thread, [i * 0.0055, ma.y, ma.z + 0.0035 - i * i * 0.0004], [0.0013, 0.012, 0.0016]);
+    if (!c.photo) {
+      part(c.head, G.box, thread, [0, ma.y, ma.z + 0.003], [0.038, 0.0016, 0.002]);
+      for (let i = -3; i <= 3; i++) part(c.head, G.box, thread, [i * 0.0055, ma.y, ma.z + 0.0035 - i * i * 0.0004], [0.0013, 0.012, 0.0016]);
+    }
     // a stitched scalp, and what's left of the hair
     part(c.head, G.box, thread, [0.02, 0.1, 0.0], [0.003, 0.003, 0.1], [-0.5, 0.25, 0]);
     for (let i = 0; i < 6; i++) part(c.head, G.box, thread, [0.02 + (i % 2 ? 0.006 : -0.006), 0.11 - i * 0.009, 0.04 - i * 0.017], [0.014, 0.0016, 0.0016], [-0.5, 0.25, 0]);
@@ -1247,7 +1481,7 @@ const BUILDS = [
     const membrane = skin('#4a0d0a', { rough: 0.6 });
     membrane.side = THREE.DoubleSide;
     person(c, {
-      skin: sk, coat: sk, torso: { hip: 0.14, waist: 0.12, chest: 0.16, shoulder: 0.185, pecs: 0.012 },
+      skin: sk, coat: sk, apple: 0.003, torso: { hip: 0.14, waist: 0.12, chest: 0.16, shoulder: 0.185, pecs: 0.012 },
       hand: sk, trousers: cloth('#2a1414'), arm: { r: 0.045, claws: '#1a1210' }, leg: { r: 0.066 },
     });
     // muscles: chest, stomach
@@ -1255,12 +1489,12 @@ const BUILDS = [
     for (let i = 0; i < 3; i++) for (const s of [-1, 1]) part(c.body, G.sphere, sk, [s * 0.025, 0.31 - i * 0.045, 0.098], [0.022, 0.02, 0.014]);
     part(c.body, loft([{ y: 0.0, w: 0.15, d: 0.11, z: 0.012 }, { y: 0.1, w: 0.145, d: 0.108, z: 0.012 }], { radial: 26, sub: 1 }), cloth('#2a1414'));
     // the head
-    const shape = headShape({ w: 0.07, h: 0.108, d: 0.092, jaw: 0.4, chin: 0.16, cheek: 0.12, brow: 0.12, socket: 0.12 });
+    const shape = headShape({ w: 0.07, h: 0.108, d: 0.092, jaw: 0.4, chin: 0.16, cheek: 0.12, brow: 0.12, socket: 0.12, bone: 0.1, angle: 0.07, hollow: 0.03 });
     part(c.head, headGeo(shape), faceSk);
     face(c, shape, {
       skin: sk, iris: '#ffc21a', irisGlow: 1.4, sclera: '#f0d070', slit: true, browMat: dark, browTilt: -0.35,
       nose: { h: 0.022, w: 0.011, l: 0.016, flat: 0.25 }, ears: { point: 0.03, h: 0.03 },
-      lipMat: dark, fangs: true, mouthW: 0.044,
+      lipMat: dark, fangs: true, mouthW: 0.05,
     });
     // horns: ridged, curling up and back
     for (const s of [-1, 1]) {
@@ -1351,11 +1585,16 @@ const BUILDS = [
       { y: 0.13, w: 0, d: 0 },
     ], { radial: 30, sq: 0.18 });
     part(c.head, helm, plate);
-    part(c.head, G.box, dark, [0, 0.0, 0.0], [0.004, 0.23, 0.2]); // (the ridge, front to back)
-    part(c.head, G.box, plain('#050404', { rough: 1 }), [0, 0.024, 0.1], [0.13, 0.011, 0.02]); // the sight
-    for (let i = 0; i < 5; i++) for (const s of [-1, 1]) part(c.head, G.cyl, plain('#050404', { rough: 1 }), [s * 0.03, -0.035 - i * 0.014, 0.1 - i * 0.002], [0.003, 0.01, 0.003], [Math.PI / 2, 0, 0]);
-    part(c.head, loft([{ y: -0.005, w: 0.0855, d: 0.1015, z: 0.008 }, { y: 0.008, w: 0.0855, d: 0.1015, z: 0.008 }], { radial: 30, sub: 1, sq: 0.18 }), gold);
-    emberEyes(c, c.head, [0, 0.024, 0.085], { r: 0.006, sy: 0.5, color: '#ff2a1a', gap: 0.027 });
+    if (c.photo) {
+      // (the visor up: a face where the sight was)
+      photoFace(c, headShape({ w: 0.09, h: 0.118, d: 0.108, jaw: 0.06, chin: 0, cheek: 0, brow: 0, socket: 0, crown: 0, bone: 0, hollow: 0, angle: 0, fold: 0 }), { at: [0, -0.012, 0.008], out: 0.01 });
+    } else {
+      part(c.head, G.box, dark, [0, 0.0, 0.0], [0.004, 0.23, 0.2]); // (the ridge, front to back)
+      part(c.head, G.box, plain('#050404', { rough: 1 }), [0, 0.024, 0.1], [0.13, 0.011, 0.02]); // the sight
+      for (let i = 0; i < 5; i++) for (const s of [-1, 1]) part(c.head, G.cyl, plain('#050404', { rough: 1 }), [s * 0.03, -0.035 - i * 0.014, 0.1 - i * 0.002], [0.003, 0.01, 0.003], [Math.PI / 2, 0, 0]);
+      part(c.head, loft([{ y: -0.005, w: 0.0855, d: 0.1015, z: 0.008 }, { y: 0.008, w: 0.0855, d: 0.1015, z: 0.008 }], { radial: 30, sub: 1, sq: 0.18 }), gold);
+      emberEyes(c, c.head, [0, 0.024, 0.085], { r: 0.006, sy: 0.5, color: '#ff2a1a', gap: 0.027 });
+    }
     const plume = pivot(c, c.head, [0, 0.125, -0.01], [-0.9, 0, 0], 0.15);
     part(plume, loft([{ y: 0, w: 0.012, d: 0.012 }, { y: 0.08, w: 0.035, d: 0.03 }, { y: 0.2, w: 0.03, d: 0.025 }, { y: 0.26, w: 0.008, d: 0.008 }], { radial: 14 }), red);
     return 0.12;

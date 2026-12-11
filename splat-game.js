@@ -24,9 +24,8 @@ const REPLAY_MS = 5200; // the shot that ends a round is replayed in slow motion
 const LOAD_MS = 3800; // rounds are shown on the table, loaded and the cylinder spun
 const SKIP_MS = 1600;
 const ITEM_MS = 950;
-const PICK_MS = 12000; // to take an item in the draft, then the best one left is taken for you
-const PICK_AWAY_MS = 2500; // the same for a player who dropped out
-const PICK_GAP = 750; // after each pick, to see the item go to its new owner
+const DRAFT_MS = 8000; // everyone grabs an item at once, then whoever has none is given one of those left
+const PICK_GAP = 750; // after the last pick, to see the items go to their new owners
 const ITEMS = ['lens', 'sponge', 'pump', 'brush', 'glue', 'swap', 'umbrella', 'spinner', 'magnet'];
 const EMOTES = ['taunt', 'pray', 'laugh', 'shrug'];
 const EMOTE_MS = 2500; // one emote at a time each
@@ -130,14 +129,15 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       emoted: {}, // when each player may emote again
       prayed: {}, // bots: the shot they last prayed before
       busy: 0, loadNo: 0, shotNo: 0, stepNo: 0,
-      draft: null, // the item draft after each reload
+      draft: null, // the item draft, as the round opens and after each rotation of turns
+      turned: {}, // who has had a turn in this rotation (once everyone still in has, the draft)
       known: {}, // bots: what they found out about the next pod
       queue: [],
     };
     room.result = null;
     setPhase(room, 'play', 0);
     broadcast(room);
-    later(room, 900, () => reload(room, () => beginTurn(room, pick(seats))));
+    later(room, 900, () => reload(room, () => startDraft(room, () => beginTurn(room, pick(seats)))));
     return true;
   }
 
@@ -157,95 +157,109 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     broadcast(room);
   }
 
-  // Load the revolver, then draft the new items; `then` carries on (with a turn) once all have picked.
+  // Load the revolver; `then` carries on once the rounds are in.
   function reload(room, then) {
     load(room);
-    later(room, LOAD_MS, () => startDraft(room, then));
+    later(room, LOAD_MS, then);
   }
 
   // ---------------------------------------------------------------- the item draft
-  // The new items are laid out on the table and players take them one at a time: fewest candles
-  // first (then the lowest score). With two each, the order turns back for the second pick, so
-  // whoever picked last picks again first.
+  // As the round opens, and again once everyone still in has had a turn, one card per player is
+  // laid out on the table (all different) and everyone grabs at the same time, against one clock:
+  // the first to take a card has it. Whoever is still empty-handed when the clock runs out (or has
+  // dropped out) is given one of the cards left.
   function startDraft(room, then) {
     const s = room.splat;
     if (!s || room.phase !== 'play' || checkEnd(room)) return;
-    const per = room.round <= 1 ? 1 : 2;
-    const score = (id) => (seated(room, id) || {}).score || 0;
-    const first = shuffle(aliveSeats(s).filter((id) => s.items[id].length < TRAY))
-      .sort((a, b) => s.hp[a] - s.hp[b] || score(a) - score(b));
-    let order = [];
-    for (let k = 0; k < per; k++) order = order.concat(k % 2 ? first.slice().reverse() : first);
-    if (!order.length) return then();
-    // a couple more than are taken, so even the last pick is a choice (at most two of a kind)
+    const who = aliveSeats(s).filter((id) => s.items[id].length < TRAY);
+    if (!who.length) return then();
     const kinds = ITEMS.filter((it) => it !== 'spinner' || aliveSeats(s).length >= 3);
     const pool = [];
-    while (pool.length < Math.min(14, order.length + 2)) {
+    while (pool.length < Math.min(who.length, kinds.length)) {
       const it = pick(kinds);
-      if (pool.filter((x) => x === it).length < 2) pool.push(it);
+      if (!pool.includes(it)) pool.push(it);
     }
-    s.draft = { pool, order, i: -1, end: 0, wait: false, pickNo: 0, then };
+    s.draft = { pool, who, taken: {}, end: now() + DRAFT_MS, done: false, then };
     s.busy = now() + 3600000; // nobody shoots during the draft
     s.turnEnd = 0;
-    emit(room, 'splat:draft', { start: true, pool });
-    nextPick(room);
-  }
-
-  function nextPick(room) {
-    const s = room.splat;
-    const d = s && s.draft;
-    if (!d || room.phase !== 'play') return;
-    d.i += 1;
-    d.wait = false;
-    // skip anyone whose tray is full, or who has left the table
-    while (d.i < d.order.length && (!alive(s, d.order[d.i]) || s.items[d.order[d.i]].length >= TRAY)) d.i += 1;
-    if (d.i >= d.order.length || !d.pool.length) return endDraft(room);
-    const id = d.order[d.i];
-    const p = seated(room, id);
-    d.end = now() + (p && (p.bot || p.connected) ? PICK_MS : PICK_AWAY_MS);
-    d.pickNo += 1;
+    emit(room, 'splat:draft', { start: true });
     broadcast(room);
-    const no = d.pickNo;
-    if (p && p.bot) later(room, 900 + rand(1100), () => { if (d.pickNo === no) draftPick(room, id, botPick(room, id)); });
+    // bots think it over for a moment (the quick ones get the pick of the table)
+    for (const id of who) {
+      const p = seated(room, id);
+      if (p && p.bot) later(room, 1100 + rand(3200), () => draftPick(room, id, botPick(room, id)));
+    }
+    settleDraft(room);
   }
 
-  // Returns whether the pick was taken. `item` is the one the player meant, if the pool moved.
-  function draftPick(room, id, idx, item = null) {
+  // Who has a card already, and who still has to pick.
+  const hasCard = (d, id) => Object.values(d.taken).includes(id);
+  function draftLeft(s) {
+    const d = s.draft;
+    return d ? d.who.filter((q) => alive(s, q) && !hasCard(d, q)) : [];
+  }
+
+  // Everyone has a card (or the only ones left have dropped out, who are given one): the end.
+  function settleDraft(room) {
     const s = room.splat;
     const d = s && s.draft;
-    if (!d || room.phase !== 'play' || d.wait || d.order[d.i] !== id) return false;
+    if (!d || d.done) return;
+    const left = draftLeft(s);
+    if (left.length && left.some((id) => { const p = seated(room, id); return p && (p.bot || p.connected); })) return;
+    for (const id of left) draftPick(room, id, botPick(room, id), null, false);
+    endDraft(room);
+  }
+
+  // Take card idx from the table (`item`: the one meant, so a late tap can't land on another).
+  // Returns whether it was taken: false when someone got there first.
+  function draftPick(room, id, idx, item = null, settle = true) {
+    const s = room.splat;
+    const d = s && s.draft;
+    if (!d || d.done || room.phase !== 'play' || !alive(s, id) || !d.who.includes(id) || hasCard(d, id)) return false;
     if (item && d.pool[idx] !== item) idx = d.pool.indexOf(item);
-    if (!(idx >= 0 && idx < d.pool.length)) return false;
-    const [it] = d.pool.splice(idx, 1);
+    if (!(idx >= 0 && idx < d.pool.length) || d.taken[idx]) {
+      broadcast(room); // (beaten to it: show them what's left)
+      return false;
+    }
+    const it = d.pool[idx];
+    d.taken[idx] = id;
     s.items[id].push(it);
-    d.wait = true;
-    d.end = 0;
     emit(room, 'splat:draft', { id, item: it, idx });
-    later(room, PICK_GAP, () => nextPick(room));
+    broadcast(room);
+    if (settle) settleDraft(room);
     return true;
   }
 
+  // Everyone has picked (or the clock ran out): a moment to see the items land, then play on.
   function endDraft(room) {
     const s = room.splat;
-    const d = s.draft;
-    s.draft = null;
-    emit(room, 'splat:draft', { end: true });
+    const d = s && s.draft;
+    if (!d || d.done) return;
+    d.done = true;
     broadcast(room);
-    later(room, 450, () => d.then());
+    later(room, PICK_GAP, () => {
+      if (s.draft !== d) return;
+      s.draft = null;
+      emit(room, 'splat:draft', { end: true });
+      broadcast(room);
+      later(room, 450, () => d.then());
+    });
   }
 
-  // What a bot (or someone whose time ran out) takes: whatever helps most right now.
+  // What a bot (or someone whose time ran out) takes from the cards left: whatever helps most now.
   function botPick(room, id) {
     const s = room.splat;
     const d = s.draft;
+    const hand = d ? d.pool.map((it, i) => (d.taken[i] ? null : it)) : [];
     const tray = s.items[id];
     const others = aliveSeats(s).length - 1;
     const base = {
       lens: 6, sponge: s.hp[id] < s.max ? 9 : 4, pump: 4, brush: 5.5, glue: others >= 2 ? 5 : 6,
       swap: 5, umbrella: s.hp[id] <= 2 ? 8 : 5, spinner: 2.5, magnet: 4.5,
     };
-    const worth = d.pool.map((it) => (base[it] || 1) - tray.filter((x) => x === it).length * 2.2 + Math.random() * 2.5);
-    return worth.indexOf(Math.max(...worth));
+    const worth = hand.map((it) => (it ? (base[it] || 1) - tray.filter((x) => x === it).length * 2.2 + Math.random() * 2.5 : -Infinity));
+    const best = Math.max(-Infinity, ...worth);
+    return best > -Infinity ? worth.indexOf(best) : -1;
   }
 
   function nextSeat(s, from) {
@@ -264,15 +278,31 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     if (!s || room.phase !== 'play' || checkEnd(room)) return;
     const id = again && alive(s, from) ? from : nextSeat(s, from);
     if (!id) return;
-    if (!s.pods.length) reload(room, () => beginTurn(room, id));
-    else beginTurn(room, id);
+    const same = !!again && id === from; // (a blank at their own head: they carry on)
+    let go = () => beginTurn(room, id, false, same);
+    // everyone still in has had a turn: a new rotation, which opens with the item draft
+    if (!same && aliveSeats(s).every((q) => s.turned[q])) {
+      s.turned = {};
+      const turn = go;
+      go = () => startDraft(room, turn);
+    }
+    if (!s.pods.length) reload(room, go);
+    else go();
   }
 
-  function beginTurn(room, id, keepBrush = false) {
+  // keepBrush: the turn carries on after a pumped reload. same: the player goes again after a
+  // blank at their own head. Neither is a new turn.
+  function beginTurn(room, id, keepBrush = false, same = false) {
     const s = room.splat;
     if (!s || room.phase !== 'play' || checkEnd(room)) return;
     if (!alive(s, id)) return nextTurn(room, id, false);
     s.turn = id;
+    if (!keepBrush && !same) s.turned[id] = true; // (a turn lost to shackles counts too)
+    // a Ward lasts one trip round the table: it fades as its owner's next turn begins
+    if (s.umbrella[id] && !keepBrush && !same) {
+      delete s.umbrella[id];
+      emit(room, 'splat:ward', { id });
+    }
     if (s.glued[id]) {
       delete s.glued[id];
       s.busy = now() + SKIP_MS;
@@ -444,7 +474,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     if (it === 'pump' && !s.pods.length) {
       later(room, ITEM_MS, () => {
         if (!room.splat || room.phase !== 'play') return;
-        reload(room, () => beginTurn(room, id, true));
+        reload(room, () => beginTurn(room, id, true, true));
       });
     }
     return res;
@@ -536,12 +566,11 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       for (const q of due) if (room.splat && room.splat.game === q.game) q.fn();
     }
     if (room.phase !== 'play' || !room.splat) return;
+    // The draft's clock ran out: whoever has no card yet is given one of those left.
     const d = s.draft;
-    if (d && !d.wait && d.end && t > d.end) {
-      const id = d.order[d.i];
-      d.end = 0;
-      if (alive(s, id)) draftPick(room, id, botPick(room, id));
-      else nextPick(room);
+    if (d && !d.done && t > d.end) {
+      for (const id of draftLeft(s).sort(() => Math.random() - 0.5)) draftPick(room, id, botPick(room, id), null, false);
+      if (s.draft === d && !d.done) endDraft(room);
     }
     // Out of time: the revolver goes off at a random opponent.
     if (s.turn && s.turnEnd && t > s.turnEnd && t >= s.busy) {
@@ -561,7 +590,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     s.out.push(id);
     s.items[id] = [];
     if (s.turn === id && now() >= s.busy) nextTurn(room, id, false);
-    else checkEnd(room);
+    else if (!checkEnd(room) && s.draft && !s.draft.done) settleDraft(room);
   }
 
   function reset(room) {
@@ -578,7 +607,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       turn: s.turn, dir: s.dir, turnEnd: s.turnEnd, brush: s.brush,
       glued: Object.keys(s.glued), umbrella: Object.keys(s.umbrella),
       busy: s.busy > now(), loadNo: s.loadNo, who: s.who, haunted: Object.keys(s.haunted),
-      draft: s.draft ? { pool: s.draft.pool, order: s.draft.order, i: s.draft.i, end: s.draft.end, wait: s.draft.wait } : null,
+      draft: s.draft ? { pool: s.draft.pool, who: s.draft.who, taken: s.draft.taken, end: s.draft.end, done: s.draft.done } : null,
     };
   }
 

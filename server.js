@@ -264,6 +264,7 @@ function publicState(room) {
       decoys: p.decoys || 0,
       bursts: p.bursts || 0,
       char: p.char,
+      face: p.faceV || 0, // (the photo itself is sent once, on its own: see 'face')
       bot: !!p.bot,
     })),
   };
@@ -521,6 +522,7 @@ function attach(socket, room, p) {
   socket.join(room.code);
   for (const q of room.players.values()) {
     if (q.paint && q.id !== p.id) socket.emit('paint', { id: q.id, img: q.paint });
+    if (q.face) socket.emit('face', { id: q.id, v: q.faceV, img: q.face });
   }
   socket.emit('chat:history', room.chat);
 }
@@ -647,7 +649,7 @@ io.on('connection', (socket) => {
     reply(splat.useItem(room, p.id, Math.round(num(d.slot, 0, 9, -1)), d.target ? String(d.target) : null, want));
   });
 
-  // Black Roulette: take an item in the draft after a reload (when it's your pick).
+  // Black Roulette: grab a card in the item draft (everyone at once; first come, first served).
   socket.on('splat:pick', (d) => {
     const { room, p } = ctxOf(socket);
     if (!room || !room.splat || !d) return;
@@ -748,6 +750,21 @@ io.on('connection', (socket) => {
     p.lastPaint = now;
     p.paint = img;
     socket.to(room.code).emit('paint', { id: p.id, img });
+  });
+
+  // Black Roulette: a photo of your face, worn by your character (null takes it off). Kept in
+  // memory only, for this room, and gone when you leave it.
+  socket.on('face', (img) => {
+    const { room, p } = ctxOf(socket);
+    if (!room) return;
+    if (img !== null && (typeof img !== 'string' || img.length > 90000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(img))) return;
+    const now = Date.now();
+    if (now - (p.lastFace || 0) < 1500) return socket.emit('notice', 'One moment…');
+    p.lastFace = now;
+    p.face = img;
+    p.faceV = (p.faceV || 0) + 1;
+    io.to(room.code).emit('face', { id: p.id, v: p.faceV, img });
+    broadcast(room);
   });
 
   socket.on('shoot', (d) => {

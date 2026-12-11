@@ -129,13 +129,15 @@ Up to 6 seats around the table. Humans sit first; the host's **Bots** setting (0
 
 **Characters:** pick one in the lobby. Each character can belong to only one player; bots take the free ones and are named after them.
 
+**Wear your own face:** under the character picker, **📷 Wear your own face** opens the camera (or lets you upload a picture if there's no camera). Line your face up with the oval guide, with your eyes in the circles and your mouth on the line; drag to move the picture and use the slider or the mouse wheel to zoom. **Use photo** puts it on your character's face, blended in at the edges, for everyone at the table to see. The Skeleton keeps their bony crown round it, it glows out of the Hooded One's hood, and it shows through the Dark Knight's open visor. **Remove photo** takes it off again. The photo is a small picture kept in the server's memory only while you're in the room. It goes only to the other players in your room, it is never saved to disk, and it is forgotten when you leave.
+
 | Character | | |
 |---|---|---|
 | 💀 **Mortis** the Skeleton | 🧛 **Vesper** the Vampire | ⚗️ **Morrow** the Plague Doctor |
 | 🧙 **Agatha** the Witch | 🌑 **Grim** the Hooded One | 🧟 **Gristle** the Ghoul |
 | 😈 **Cinder** the Imp | ⚔️ **Sable** the Dark Knight | |
 
-The characters have life-like proportions: a full skeleton of joints (shoulders, elbows, wrists, hips and knees), five-fingered hands, sculpted heads with eyelids, brows, noses, ears and lips, and skin, cloth, leather, bone and steel that each catch the light their own way. They are built in code (no downloaded models). Whoever holds the revolver grips it in both hands to aim across the table, and in one hand to put it to their own head.
+The characters have life-like proportions: a full skeleton of joints (shoulders, elbows, wrists, hips and knees), five-fingered hands with fingernails, and skin, cloth, leather, bone and steel that each catch the light their own way. Their heads are sculpted: cheekbones, hollow cheeks, a jaw angle and the folds from nose to mouth, eyelids with a crease, shaped brows, noses with nostrils, ears with a rim and a lobe, lips with a cupid's bow, and a neck with its cords (and an Adam's apple on some). The skin is painted with shadow and light where a real face has it, and each character has their own touches: the Vampire's veins, the Witch's age spots and lines, the Ghoul's sunken cheeks. They are built in code (no downloaded models). Whoever holds the revolver grips it in both hands to aim across the table, and in one hand to put it to their own head.
 
 **A round:**
 
@@ -143,7 +145,7 @@ The characters have life-like proportions: a full skeleton of joints (shoulders,
 2. The **revolver** is loaded with 2–6 rounds, some **live** and some **blanks** (always at least one of each). Everyone sees how many of each go in, but not the order: the rounds stand on the table, go into the cylinder one by one, and the cylinder is spun. The **In the cylinder** strip at the top shows what's left as cartridges: brass with a copper bullet for each live round, a crimped nickel case for each blank. A round leaves the strip when the shot goes off, not when the trigger is pulled.
 3. On your turn, use as many items as you like, then shoot anyone, yourself included. A live round snuffs out one of their candles. A blank only clicks.
 4. Shoot yourself with a blank and you **go again**. Anything else passes the turn.
-5. When the revolver is empty it's loaded again, and new items are **drafted** (see below): 1 each in round 1 and 2 each after that, up to 6 held.
+5. When the revolver is empty it's loaded again. Items come from the **draft** (see below): one each as the round opens, and one more every time play has gone all the way round the table, up to 6 held.
 6. Lose your last candle and you're slain: you fall off your stool, and your ghost drifts round the table for the rest of the round. The last one alive wins the round.
 
 You have 30 seconds per turn. After that, the revolver goes off at a random opponent by itself.
@@ -155,16 +157,16 @@ You have 30 seconds per turn. After that, the revolver goes off at a random oppo
 | 👁️ Seer's Eye | See whether the next round is live or a blank (it shows you the cartridge). Only you see it |
 | 🩸 Blood Vial | Relight one of your candles (one life back) |
 | 🪝 Grave Hook | Pull the next round out without firing it. Everyone sees what it was |
-| 🔥 Hellfire Round | Your next live hit snuffs out 2 candles |
+| 🔥 Hellfire Round | The revolver bursts into flame and becomes a sawn-off hellfire shotgun for your next shot: a live hit snuffs out 2 candles |
 | ⛓️ Shackles | Pick a player: they lose their next turn |
 | 🔮 Hex | Curse the next round: live becomes a blank, a blank becomes live |
-| 🛡️ Ward | Stops the next live round that would hit you |
+| 🛡️ Ward | Stops the next live round that would hit you. It lasts one trip round the table: if nothing hits you, it fades when your next turn begins |
 | ⏳ Hourglass | Reverse the turn order (only with 3 or more players alive) |
 | ✋ Thief's Hand | Steal a random item from another player's tray |
 
 After you use an item, your buttons come back about a second later, so you can use another or shoot.
 
-**The item draft:** at every reload the new items are laid out in a ring on the table, with a couple to spare, and everyone takes one in turn: whoever has the fewest candles first (on a tie, the lower score), and when there are two picks each the order runs back the other way for the second. Pick with **1–9** or tap a card; you have 12 seconds, after which the best item is taken for you. What nobody takes burns away.
+**The item draft:** as the round opens, and again every time play has gone all the way round the table (everyone still in has had a turn), one card per player is laid out in a ring over the table, all different (3 players, 3 cards). Everyone grabs at the same time, against one 8-second clock, and the first to take a card gets it: grab with **1–8** or tap a card. The numbers stay with the cards, so a key never lands on a different one. Whoever is still empty-handed when time runs out is given one of the cards left. Each card flies to its new owner's seat. With a full tray (6 items) you sit the draft out, and there's one card fewer.
 
 **Scoring:** +25 for every candle you snuff out on someone else, +10 each time you bravely shoot yourself with a blank, and +100 for winning the round. Scores add up over the rounds.
 
@@ -176,9 +178,9 @@ After you use an item, your buttons come back about a second later, so you can u
 
 **The final shot:** the shot that ends a round is replayed in slow motion from low beside the table, between black bars, before the results. If someone else fired it, the camera rides the bullet out of the barrel and across the table, with time all but stopped, until it hits.
 
-**Blood:** whoever is hit bleeds: a burst of red mist, a few splashes of blood on their clothes and chest (never on the face), and a spray of drops that land on the table and floor (fast ones smear into streaks). A pool spreads on the table in front of them, they keep dripping for a few seconds, and the blood runs over the table's edge onto the floor. It all stays until the round ends. When you're the one shot, your screen flashes red and blood splatters across the edges of it and runs down. The blood is stylised, with no gore beyond that.
+**Blood:** whoever is hit bleeds: a burst of red mist, a few splashes of blood on their clothes and chest (never on the face), and a spray of drops that land on the table and floor (fast ones smear into streaks). A pool spreads on the table in front of them, they keep dripping for a few seconds, and the blood runs over the table's edge onto the floor. It all stays until the round ends. When you're the one shot, your screen flashes red and blood splatters across the edges of it and runs down. A blast from the hellfire shotgun is far bloodier: a much bigger spray and pool, and whoever it hits coughs up blood for a few seconds. The blood is stylised, with no gore beyond that.
 
-**Death:** a slain player goes down in one of four ways: off the stool backwards to one side, thrown straight back (always, by a Hellfire Round), toppled over sideways, or slumped forward face-down on the table. Every screen sees the same fall, and so does the replay. A pool of blood spreads out from under them, their soul drifts up, and one of the chandelier's eight candles goes out (the room gets a little darker with every death). The game waits a moment longer after a death so everyone sees it. If it's you, the camera floats up over your body, **YOU ARE DEAD** fills the screen, the crypt loses its colour for the rest of the round, and a "You are dead" tag stays on your bar while you watch.
+**Death:** a slain player goes down in one of four ways: off the stool backwards to one side, thrown straight back (always, by the hellfire shotgun), toppled over sideways, or slumped forward face-down on the table. Every screen sees the same fall, and so does the replay. A pool of blood spreads out from under them, their soul drifts up, and one of the chandelier's eight candles goes out (the room gets a little darker with every death). The game waits a moment longer after a death so everyone sees it. If it's you, the camera floats up over your body, **YOU ARE DEAD** fills the screen, the crypt loses its colour for the rest of the round, and a "You are dead" tag stays on your bar while you watch.
 
 **Start and end of a round:** each round opens in the dark: the camera sweeps down out of the vault while the chandelier's candles are lit one by one. When a round is decided, a pale light falls on the one left alive, the rest of the table dims, and the ghosts fade away.
 
@@ -186,7 +188,7 @@ After you use an item, your buttons come back about a second later, so you can u
 
 **Candles and wounds:** a hit snuffs one of the candles in front of you (a Hellfire hit two) with a thread of smoke, and a Blood Vial lights one again. The candles light the table, so it dims as the round goes on. You can see it on the characters too: every hit leaves a gash on the chest or shoulders (a crack on the Skeleton and the Dark Knight), healing wraps a bandage round an arm, and the more candles they've lost, the more they slump, droop their head and breathe hard.
 
-**Item magic:** each item has its own effect. The Seer's Eye opens over the revolver, looks about and stares down into the cylinder. Runes rise round the table and spiral into the gun for a Hex, which then glows violet. A ghostly hand reaches across to snatch the stolen item for the Thief's Hand. The Hourglass turns over, runs its sand and swings round to show the new turn order. A Grave Hook comes down, hooks the round and yanks it out. The Ward, Hellfire Round and Shackles have their own looks too.
+**Item magic:** each item has its own effect. The Seer's Eye opens over the revolver, looks about and stares down into the cylinder. Runes rise round the table and spiral into the gun for a Hex, which then glows violet. A ghostly hand reaches across to snatch the stolen item for the Thief's Hand. The Hourglass turns over, runs its sand and swings round to show the new turn order. A Grave Hook comes down, hooks the round and yanks it out. A Hellfire Round sets the revolver alight and it turns into a sawn-off double-barrelled shotgun, burning with runes and shedding embers, until the shot is fired; then it burns back down into the revolver. The Ward and Shackles have their own looks too.
 
 **Weather:** the weather outside the windows changes every round (the same for everyone in the room): a storm with rain and lightning, a thick fog that creeps in over the floor, a blood moon hanging red in one window, or snow that drifts in through the bars. Moonlight falls through the windows in soft shafts and lays the bars' shadows on the floor, flaring bright with each lightning flash. Water stands in puddles on the floor: on computers at High graphics they mirror the room (flames, candles and lightning), otherwise they shine wet.
 
@@ -240,7 +242,7 @@ On a computer, every button shows its keyboard shortcut.
 | Decoy (Prop Blind) | G | 👥 button |
 | Burst into copies (Prop Blind) | V | ✨ button |
 | Use an item (Black Roulette) | 1–6 | Tap it in your tray |
-| Take an item in the draft (Black Roulette) | 1–9 | Tap its card |
+| Grab an item in the draft (Black Roulette) | 1–8 | Tap its card |
 | Shoot someone (Black Roulette) | Click their 🔫 button | Tap their 🔫 button |
 | Shoot yourself (Black Roulette) | S | Tap **Shoot yourself** |
 | Cancel picking a target (Black Roulette) | Esc | Tap **Cancel** |
@@ -260,7 +262,7 @@ The seeker's camera keeps 0.3 m away from walls and props, so you can't see thro
 ## Project layout
 
 ```
-server.js            rooms, round flow, scoring, chat, join links and QR codes (Express + Socket.IO)
+server.js            rooms, round flow, scoring, chat, join links, QR codes and players' face photos (Express + Socket.IO)
 splat-game.js        Black Roulette rules: seats, rounds in the revolver, the item draft, turns, items, haunting, emotes, bots
 public/index.html    page layout: home, lobby, HUD, paint panel, overlays
 public/style.css     styling (desktop + phone)
@@ -273,6 +275,7 @@ public/js/splatmap.js the Black Roulette crypt: its lighting (the swinging chand
 public/js/charmodels.js the eight Black Roulette characters' bodies, built in code: heads, faces, hands, limbs, clothes and their skin, cloth and bone surfaces
 public/js/characters.js how the Black Roulette characters move: their arms holding the revolver, faces, nerves, blood and wounds, reactions, emotes and ways of dying, and their ghosts
 public/js/splatview.js the Black Roulette table: seats, the revolver and rounds, the item draft, the life candles, item effects, gunshots, blood (and its drying) and deaths, breath, bullet holes and shells, ghosts, slow motion and the replay (with its bullet cam), the round's opening and close, looking round, camera, HUD and controls
+public/js/facecam.js the "Wear your own face" camera: the live preview, the face guide, moving and zooming the picture, upload, and the small photo it sends
 public/js/post.js    the picture's finish at the Black Roulette table: glow, vignette, grain, gunshot fringe, heat shimmer and focus blur
 public/js/chat.js    room chat: the 💬 button, the message log and the typing box
 public/js/props.js   furniture and decorations, including framed procedural paintings

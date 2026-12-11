@@ -201,6 +201,22 @@ export class Sfx {
     this.noise({ dur: 0.55 * d, vol: 0.22 * vol, freq: 520 * f, q: 0.4, delay: 0.17 * d, pan: typeof pan === 'number' ? -pan : 0 });
     this.noise({ dur: 0.7 * d, vol: 0.11 * vol, freq: 380 * f, q: 0.4, delay: 0.36 * d, pan });
   }
+  // The hellfire shotgun: a deeper, heavier blast that rolls on round the vault.
+  shotgun(vol = 1, pan = 0, slow = false) {
+    const f = slow ? 0.45 : 1;
+    const d = slow ? 2.4 : 1;
+    this.noise({ dur: 0.5 * d, vol: 1 * vol, freq: 700 * f, q: 0.3, pan });
+    this.noise({ dur: 1.3 * d, vol: 1 * vol, freq: 150 * f, q: 0.6, type: 'lowpass', pan });
+    this.tone({ f: 90 * f, to: 22 * f, dur: 0.8 * d, type: 'sine', vol: 0.8 * vol, pan });
+    this.noise({ dur: 0.9 * d, vol: 0.3 * vol, freq: 320 * f, q: 0.4, delay: 0.2 * d, pan: typeof pan === 'number' ? -pan : 0 });
+    this.noise({ dur: 1.1 * d, vol: 0.16 * vol, freq: 240 * f, q: 0.4, delay: 0.45 * d, pan });
+  }
+  // Hellfire takes hold of the gun: a rush of flame, a low roar.
+  hellfire(on = true) {
+    this.breath({ dur: on ? 0.9 : 0.6, vol: on ? 0.4 : 0.2, freq: on ? 300 : 900, to: on ? 1400 : 200, q: 0.8, attack: 0.08 });
+    this.tone({ f: on ? 48 : 70, to: on ? 90 : 40, dur: on ? 0.9 : 0.5, type: 'sawtooth', vol: on ? 0.1 : 0.05 });
+    for (let i = 0; i < (on ? 7 : 3); i++) this.noise({ dur: 0.03, vol: 0.16, freq: 2400 + Math.random() * 2000, q: 2, delay: 0.1 + Math.random() * 0.6 });
+  }
   // The hammer falls on a blank: just a dry click.
   click(vol = 1, delay = 0) {
     this.tone({ f: 2600, to: 1700, dur: 0.025, type: 'square', vol: 0.16 * vol, delay });

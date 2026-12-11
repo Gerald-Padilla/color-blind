@@ -84,6 +84,8 @@ export class UI {
       const b = e.target.closest('[data-char]');
       if (b && !b.disabled) this.h.char(Number(b.dataset.char));
     });
+    $('faceBtn').addEventListener('click', () => this.h.faceOpen());
+    $('faceOff').addEventListener('click', () => this.h.face(null));
     $('mapCards').innerHTML = MAP_CARDS.map((m) => `<button class="map-card" data-map="${m.id}" role="radio" aria-checked="false" style="--bg:${m.bg}"><span class="ic" aria-hidden="true">${m.icon}</span><span class="txt"><b>${m.name}</b><small>${m.meta}</small></span></button>`).join('');
     $('gameModes').addEventListener('click', (e) => {
       const b = e.target.closest('[data-game]');
@@ -117,6 +119,15 @@ export class UI {
 
   name() {
     return $('nameInput').value.trim();
+  }
+
+  // your face photo (null: none), shown by the button that takes one
+  setFace(img) {
+    $('faceThumb').classList.toggle('hidden', !img);
+    if (img) $('faceThumb').src = img;
+    else $('faceThumb').removeAttribute('src');
+    $('faceOff').classList.toggle('hidden', !img);
+    $('faceBtn').textContent = img ? '📷 New photo' : '📷 Wear your own face';
   }
 
   // ---------------------------------------------------------------- screens

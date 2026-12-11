@@ -160,6 +160,12 @@
     <div id="charBox" class="hidden">
       <h3 class="section">Your character <span id="charNote" class="map-note"></span></h3>
       <div id="charCards" class="char-cards" role="radiogroup" aria-label="Character"></div>
+      <div class="face-row">
+        <img id="faceThumb" class="face-thumb hidden" alt="Your face photo">
+        <button id="faceBtn" class="btn small">📷 Wear your own face</button>
+        <button id="faceOff" class="btn small danger hidden">Remove photo</button>
+        <small class="face-note">Your character wears a photo of your face. Only this room sees it, and it's forgotten when you leave.</small>
+      </div>
     </div>
 
     <div id="mapBox">
@@ -262,6 +268,27 @@
 
   <div id="scoreboard" class="overlay hidden">
     <div class="card"><h3>Scores</h3><ol id="scoreList" class="scores"></ol></div>
+  </div>
+
+  <!-- Black Roulette: a photo of your face for your character -->
+  <div id="faceCam" class="overlay hidden">
+    <div class="card face-card">
+      <h2>Your face</h2>
+      <div class="face-stage">
+        <canvas id="faceStage" width="300" height="400"></canvas>
+        <svg id="faceGuide" class="face-guide" viewBox="0 0 300 400" aria-hidden="true"></svg>
+      </div>
+      <p id="faceHint" class="face-hint"></p>
+      <label class="face-zoom">Zoom <input id="faceZoom" type="range" min="1" max="4" step="0.01" value="1"></label>
+      <div class="face-btns">
+        <button id="faceShoot" class="btn primary">📸 Take photo</button>
+        <button id="faceUse" class="btn primary hidden">Use this</button>
+        <button id="faceRetake" class="btn hidden">Retake</button>
+        <label class="btn" for="faceFile">Upload a photo</label>
+        <input id="faceFile" type="file" accept="image/*" hidden>
+        <button id="faceCancel" class="btn">Cancel</button>
+      </div>
+    </div>
   </div>
 
   <div id="menu" class="overlay hidden">

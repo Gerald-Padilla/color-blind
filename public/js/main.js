@@ -12,6 +12,7 @@ import { thingDef, thingName } from './things.js';
 import { setCharacterPBR, characterThumbs } from './characters.js';
 import { SplatView } from './splatview.js';
 import { Chat } from './chat.js';
+import { FaceCam } from './facecam.js';
 import { Post } from './post.js';
 
 const $ = (id) => document.getElementById(id);
@@ -263,6 +264,8 @@ const ui = new UI({
   },
   menuOpened: () => input.exitLock(),
   char: (i) => socket.emit('room:char', i),
+  faceOpen: () => faceCam.open(),
+  face: (img) => socket.emit('face', img),
   thumbs: () => characterThumbs(),
 });
 const splatView = new SplatView({
@@ -277,7 +280,7 @@ const splatView = new SplatView({
     pick: (idx, item) => socket.emit('splat:pick', { idx, item }),
   },
 });
-for (const ev of ['splat:load', 'splat:fire', 'splat:result', 'splat:item', 'splat:skip', 'splat:timeout', 'splat:haunt', 'splat:look', 'splat:emote', 'splat:draft']) socket.on(ev, (d) => splatView.on(ev, d));
+for (const ev of ['splat:load', 'splat:fire', 'splat:result', 'splat:item', 'splat:ward', 'splat:skip', 'splat:timeout', 'splat:haunt', 'splat:look', 'splat:emote', 'splat:draft']) socket.on(ev, (d) => splatView.on(ev, d));
 
 const chat = new Chat({
   send: (text) => socket.emit('chat', text),
@@ -352,6 +355,8 @@ function setInviteBase(base) {
 
 function resetLocal() {
   document.body.classList.remove('roulette');
+  ui.setFace(null);
+  splatView.clearFaces();
   closePaint(true);
   input.exitLock();
   for (const P of S.players.values()) {
@@ -402,6 +407,13 @@ socket.on('kicked', (msg) => {
   ui.error(msg);
 });
 socket.on('notice', (msg) => ui.toast(msg));
+// Black Roulette: someone's face photo for their character (yours comes back to you too)
+const faceCam = new FaceCam({ onUse: (img) => socket.emit('face', img), notice: (m) => ui.toast(m) });
+socket.on('face', ({ id, v, img } = {}) => {
+  if (typeof id !== 'string') return;
+  splatView.setFace(id, Number(v) || 0, typeof img === 'string' ? img : null);
+  if (id === S.me) ui.setFace(typeof img === 'string' ? img : null);
+});
 socket.on('room:state', onState);
 socket.on('snap', onSnap);
 socket.on('paint', ({ id, img }) => {
