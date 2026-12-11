@@ -189,6 +189,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
     surfaces: [], // table and counter tops that small things can be scattered on
     bounds: 29.55,
     boundsZ: 29.55,
+    wallH: 0, // how high the walls (and ceiling) are; set by the map, 0 = not set
   };
 
   // Computers: physically based materials lit by a soft environment (set up in main.js), with
@@ -708,6 +709,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
   W.lobbySpawns = W.lobbySpawns.map(sc);
   W.bounds *= S;
   W.boundsZ *= S;
+  W.wallH *= S;
   root.updateMatrixWorld(true);
 
   // ---- queries (colliders are now in world units) ----
@@ -723,6 +725,36 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
       if (t0 > 1e-4 && t0 < best) best = t0; // origin inside a box doesn't count
     }
     return best < far ? best : null;
+  };
+  // The first flat surface along a ray (a collider box's face, or the ground): its distance, with
+  // the face's outward normal written to n. null if nothing within `far`.
+  W.surfaceHit = (o, d, far, n) => {
+    let best = far;
+    let hit = null;
+    for (const c of W.colliders) {
+      const t0 = slab(o, d, c, best);
+      if (t0 > 1e-4 && t0 < best) {
+        best = t0;
+        hit = c;
+      }
+    }
+    if (d.y < -1e-6 && o.y > 0) {
+      const t0 = -o.y / d.y;
+      if (t0 < best) {
+        n.set(0, 1, 0);
+        return t0;
+      }
+    }
+    if (!hit) return null;
+    // the face the ray went in through: the one the hit point is nearest
+    const px = o.x + d.x * best;
+    const py = o.y + d.y * best;
+    const pz = o.z + d.z * best;
+    const gaps = [px - hit.minX, hit.maxX - px, py - hit.minY, hit.maxY - py, pz - hit.minZ, hit.maxZ - pz];
+    let k = 0;
+    for (let i = 1; i < 6; i++) if (gaps[i] < gaps[k]) k = i;
+    n.set(0, 0, 0).setComponent(k >> 1, k & 1 ? 1 : -1);
+    return best;
   };
   // First thing hit by a ray (slab test on each thing's box): { thing, t } or null.
   W.thingHit = (o, d, far) => {

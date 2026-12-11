@@ -113,7 +113,7 @@ const SHOT_RANGE = 72; // maps are scaled up, so seekers can shoot further
 const SHOT_HIT_MS = 250; // seeker reload after a hit
 const SHOT_MISS_MS = 750; // ...and after a miss or a decoy
 const SHOT_GRACE = 100; // allowance for network jitter, so a shot fired right on time isn't dropped
-const POSE_COUNT = 10;
+const POSE_COUNT = 12;
 // Prop Blind abilities (per hider, per round) and the whistle every hider gives off during the hunt.
 const DECOYS = 3;
 const BURSTS = 2; // bursts into copies
@@ -475,7 +475,7 @@ setInterval(() => {
     const ps = {};
     let any = false;
     for (const p of room.players.values()) {
-      ps[p.id] = [r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.yaw), p.pose, p.mv, p.prop, p.st || 0];
+      ps[p.id] = [r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.yaw), p.pose, p.mv, p.prop, p.st || 0, p.q || 0];
       any = true;
     }
     if (any) io.to(room.code).volatile.emit('snap', ps);
@@ -702,6 +702,8 @@ io.on('connection', (socket) => {
     p.pose = Math.round(num(d.pose, 0, POSE_COUNT - 1, 0));
     p.mv = d.mv ? 1 : 0;
     p.prop = typeof d.pr === 'string' && PROP_KEY.test(d.pr) ? d.pr : '';
+    // stuck flat to a wall or the ceiling (Color Blind): which way the figure is turned
+    p.q = Array.isArray(d.q) && d.q.length === 4 && d.q.every((v) => Number.isFinite(v) && Math.abs(v) <= 1) ? d.q.map((v) => Math.round(v * 1000) / 1000) : 0;
     // The sender's own clock: lets everyone else replay this player's motion at an even pace.
     p.st = Number.isFinite(d.t) && d.t >= 0 ? Math.round(d.t) : 0;
   });

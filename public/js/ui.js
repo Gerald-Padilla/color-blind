@@ -343,6 +343,7 @@ export class UI {
   actions(a) {
     const key = JSON.stringify(a);
     this.set('actions', 'actions', key, () => {
+      $('clingBtn').classList.toggle('hidden', !a.cling);
       $('paintBtn').classList.toggle('hidden', !a.paint);
       $('becomeBtn').classList.toggle('hidden', !a.become);
       $('lockBtn').classList.toggle('hidden', !a.lock);
@@ -353,6 +354,16 @@ export class UI {
       $('fireBtn').classList.toggle('hidden', !a.fire);
       $('jumpBtn').classList.toggle('hidden', !a.jump);
       $('poseBar').classList.toggle('hidden', !a.pose);
+    });
+  }
+
+  // Stick-anywhere button: Stick, then Place while aiming, then Let go while stuck.
+  cling(state) {
+    this.set('clingBtn', 'cling', state, (el, v) => {
+      const [icon, label] = v === 'stuck' ? ['⤓', 'Let go'] : v === 'aim' ? ['✔', 'Place'] : ['📌', 'Stick'];
+      el.firstChild.textContent = icon;
+      el.querySelector('span').textContent = label;
+      el.classList.toggle('on', v !== 'idle');
     });
   }
 

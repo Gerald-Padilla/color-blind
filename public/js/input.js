@@ -95,7 +95,7 @@ export class Input {
       this.keys.add(e.code);
       const map = {
         Space: 'jump', KeyE: 'paint', KeyT: 'taunt', KeyQ: 'sniff', KeyF: 'fire', KeyZ: 'turnL', KeyX: 'turnR', KeyM: 'menu', KeyP: 'paint',
-        KeyR: 'lock', KeyG: 'decoy', KeyV: 'burst',
+        KeyR: 'lock', KeyG: 'decoy', KeyV: 'burst', KeyC: 'cling',
       };
       if (map[e.code]) {
         if (e.code === 'Space') e.preventDefault();
@@ -103,6 +103,8 @@ export class Input {
       }
       const m = /^Digit([0-9])$/.exec(e.code);
       if (m) this.emit('action', `pose:${m[1] === '0' ? 9 : Number(m[1]) - 1}`);
+      else if (e.code === 'Minus') this.emit('action', 'pose:10');
+      else if (e.code === 'Equal') this.emit('action', 'pose:11');
     });
     addEventListener('keyup', (e) => {
       this.keys.delete(e.code);

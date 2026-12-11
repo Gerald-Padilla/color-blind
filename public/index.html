@@ -39,7 +39,8 @@
         <summary>How to play</summary>
         <ul>
           <li><b>Hiders</b> get a head start. Find a spot, open <b>Paint</b>, and colour your mannequin to match the scenery. Use the <b>Pick</b> tool to grab exact colours from the world.</li>
-          <li>Strike a <b>pose</b> (10 to choose from): crouch, kneel, sit, curl into a ball, lie down, spread out like a star… Press up against a wall and half your body sinks into it.</li>
+          <li>Strike a <b>pose</b> (12 to choose from): hands up, cheer, star, bend over, kneel, curl up, sit, lie down… Press up against a wall and half your body sinks into it.</li>
+          <li>Press <b>📌 Stick</b> to stick yourself flat to a wall, a table top or the ceiling, like a sticker (never higher than the walls). Move or jump to let go.</li>
           <li><b>Seekers</b> are released after the hide timer. Splat anything suspicious. Misses cost you a reload.</li>
           <li>Moving during the hunt leaves paint drips. <b>Taunt</b> for bonus points, if you dare.</li>
           <li><b>Prop Blind</b> mode: turn into the everyday things around you (a chair, a lamp, a bin…), lock in place, drop decoys and burst into a cloud of copies. You whistle every 30 seconds, so keep an escape plan.</li>
@@ -70,15 +71,17 @@
 
     <div id="poseBar">
       <button data-action="pose:0" title="Stand (1)"><i>🧍</i><span>Stand</span><kbd>1</kbd></button>
-      <button data-action="pose:1" title="Crouch (2)"><i>🦆</i><span>Crouch</span><kbd>2</kbd></button>
-      <button data-action="pose:2" title="Kneel (3)"><i>🧎</i><span>Kneel</span><kbd>3</kbd></button>
-      <button data-action="pose:3" title="Sit (4)"><i>🪑</i><span>Sit</span><kbd>4</kbd></button>
-      <button data-action="pose:4" title="Floor sit (5)"><i>🧘</i><span>Floor</span><kbd>5</kbd></button>
-      <button data-action="pose:5" title="Ball (6)"><i>⚪</i><span>Ball</span><kbd>6</kbd></button>
-      <button data-action="pose:6" title="Lie on back (7)"><i>🛌</i><span>Lie</span><kbd>7</kbd></button>
-      <button data-action="pose:7" title="Lie face down (8)"><i>🐊</i><span>Prone</span><kbd>8</kbd></button>
-      <button data-action="pose:8" title="Star (9)"><i>⭐</i><span>Star</span><kbd>9</kbd></button>
-      <button data-action="pose:9" title="Arms up (0)"><i>🙌</i><span>Reach</span><kbd>0</kbd></button>
+      <button data-action="pose:1" title="Hands up (2)"><i>🙌</i><span>Hands up</span><kbd>2</kbd></button>
+      <button data-action="pose:2" title="Cheer (arms up) (3)"><i>🙆</i><span>Cheer</span><kbd>3</kbd></button>
+      <button data-action="pose:3" title="Hoop (arms over your head) (4)"><i>⭕</i><span>Hoop</span><kbd>4</kbd></button>
+      <button data-action="pose:4" title="Star (5)"><i>⭐</i><span>Star</span><kbd>5</kbd></button>
+      <button data-action="pose:5" title="Bend over (6)"><i>🙇</i><span>Bend</span><kbd>6</kbd></button>
+      <button data-action="pose:6" title="Kneel (7)"><i>🧎</i><span>Kneel</span><kbd>7</kbd></button>
+      <button data-action="pose:7" title="Curl up (8)"><i>🥚</i><span>Curl</span><kbd>8</kbd></button>
+      <button data-action="pose:8" title="Crouch (9)"><i>🦆</i><span>Crouch</span><kbd>9</kbd></button>
+      <button data-action="pose:9" title="Sit (0)"><i>🪑</i><span>Sit</span><kbd>0</kbd></button>
+      <button data-action="pose:10" title="Lie on your back (-)"><i>🛌</i><span>Lie</span><kbd>-</kbd></button>
+      <button data-action="pose:11" title="Lie face down (=)"><i>🐊</i><span>Prone</span><kbd>=</kbd></button>
     </div>
 
     <div id="actions">
@@ -86,6 +89,7 @@
       <button data-action="lock" id="lockBtn" class="act act-lock" title="Lock in place (R)">🔒<span>Lock</span><kbd>R</kbd></button>
       <button data-action="decoy" id="decoyBtn" class="act act-decoy" title="Leave a decoy copy (G)">👥<span>Decoy</span><b class="n" id="decoyN">3</b><kbd>G</kbd></button>
       <button data-action="burst" id="burstBtn" class="act act-burst" title="Burst into copies (V)">✨<span>Burst</span><b class="n" id="burstN">2</b><kbd>V</kbd></button>
+      <button data-action="cling" id="clingBtn" class="act act-cling hidden" title="Stick yourself flat to a wall, the ceiling or a table (C)">📌<span>Stick</span><kbd>C</kbd></button>
       <button data-action="paint" id="paintBtn" class="act act-paint" title="Paint yourself (E)">🎨<span>Paint</span><kbd>E</kbd></button>
       <button data-action="taunt" id="tauntBtn" class="act act-taunt" title="Taunt (T)">♪<span>Taunt</span><kbd>T</kbd></button>
       <button data-action="sniff" id="sniffBtn" class="act act-sniff" title="Sniff for hiders (Q)">👃<span>Sniff</span><kbd>Q</kbd></button>
@@ -213,15 +217,14 @@
       <button data-tool="fill" title="Fill">🪣<span>Fill</span></button>
       <button data-tool="pick" class="pick" title="Pick a colour from the world">💧<span>Pick</span></button>
       <span class="sep"></span>
-      <div class="sizes">
-        <button data-size="0" title="Tiny"><i style="--s:5px"></i></button>
-        <button data-size="1" title="Small"><i style="--s:9px"></i></button>
-        <button data-size="2" title="Medium"><i style="--s:14px"></i></button>
-        <button data-size="3" title="Large"><i style="--s:20px"></i></button>
-      </div>
+      <label class="size-slider" title="Brush size: drag to change">
+        <span class="size-dot"><i id="sizeDot"></i></span>
+        <input type="range" id="sizeRange" min="3" max="40" step="1" value="10" aria-label="Brush size">
+      </label>
     </div>
     <div class="paint-row colors">
       <label id="curSwatch" class="cur-swatch" title="Choose any colour"><input type="color" id="colorInput"></label>
+      <span id="colorName" class="color-name"></span>
       <button id="darker" class="mini" title="Darker">◐−</button>
       <button id="lighter" class="mini" title="Lighter">◐+</button>
       <div id="palette" class="palette"></div>

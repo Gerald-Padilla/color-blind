@@ -148,7 +148,6 @@ if (!clientId) {
 }
 
 // stand, crouch, kneel, sit, floor, ball, lie, prone, star, reach
-const POSE_SPEED = [1, 0.6, 0.45, 0.45, 0.35, 0.5, 0.3, 0.35, 0.8, 0.9];
 const JUMP_SPEED = 10.5; // ~2.3 m high: enough to hop onto counters, stalls and crates
 // Prop Blind
 const PROP_SPEED = 6.4; // slower than seekers (7.6) so they can be caught, far quicker than Color Blind hiders
@@ -200,6 +199,11 @@ const S = {
   camTSet: false,
   target: null,
   decoys: new Map(), // id -> { group, world }
+  cling: null, // stuck flat to a surface: { point, n, up, spin, q, center }
+  aiming: false, // choosing where to stick
+  aimSpin: 0,
+  aimFit: null,
+  camSide: 0, // over-the-shoulder offset while aiming
 };
 
 const meInfo = () => (S.room ? S.room.players.find((p) => p.id === S.me) : null);
@@ -371,6 +375,8 @@ function resetLocal() {
   S.mode = 'none';
   S.shape = null;
   S.lock = false;
+  S.cling = null;
+  stopAim();
   syncDecoys([]);
   fx.clear();
   viewBlaster.visible = false;
@@ -528,6 +534,8 @@ function spawnLobby() {
 }
 
 function placeMe(x, z, facing, y = 0) {
+  unstick(false);
+  stopAim();
   const [fx_, fy, fz] = world.findFree(x, z, y, 0.3, 1.5);
   S.pos.set(fx_, fy, fz);
   S.vel.set(0, 0, 0);
@@ -539,12 +547,14 @@ function placeMe(x, z, facing, y = 0) {
   const av = myAvatar();
   if (av) {
     av.root.position.copy(S.pos);
-    av.root.rotation.y = facing;
+    av.root.rotation.set(0, facing, 0);
     av.setPose(0, true);
   }
 }
 
 function startSpectating() {
+  unstick(false);
+  stopAim();
   S.mode = 'spectate';
   S.specPos.copy(camera.position);
   if (S.specPos.y < 4) S.specPos.y = 6;
@@ -567,7 +577,9 @@ function roundSpawn() {
     placeMe(x, z, Math.atan2(Math.cos(a), Math.sin(a)), y); // face outwards
     S.mode = S.room.phase === 'hide' ? 'blind' : 'walk';
   } else {
-    camera.position.set(0, 14, 22);
+    // (under the ceiling, looking in)
+    if (world.wallH) camera.position.set(0, world.wallH - 0.8, world.boundsZ * 0.7);
+    else camera.position.set(0, 14, 22);
     startSpectating();
     S.yaw = 0;
   }
@@ -656,6 +668,8 @@ function enterPhase(phase, prev) {
 function onMyRoleChange(before, now) {
   if (now.role === 'seeker' && before.role === 'hider') {
     closePaint(true);
+    stopAim();
+    unstick(true); // drop off whatever you were stuck to
     S.shape = null;
     S.lock = false;
     S.mode = 'walk';
@@ -698,14 +712,18 @@ function onSnap(ps) {
     if (id === S.me) continue;
     const P = S.players.get(id);
     if (!P) continue;
-    const [x, y, z, yaw, pose, mv, prop = '', st = 0] = ps[id];
+    const [x, y, z, yaw, pose, mv, prop = '', st = 0, q = 0] = ps[id];
     if (!P.tgt) {
-      P.tgt = { x, y, z, yaw, pose, mv, prop };
+      P.tgt = { x, y, z, yaw, pose, mv, prop, q };
       P.av.root.position.set(x, y, z);
-      P.av.root.rotation.y = yaw;
+      P.av.root.rotation.set(0, yaw, 0);
+      if (q) {
+        P.av.setStuck(true);
+        P.av.root.quaternion.set(q[0], q[1], q[2], q[3]).normalize();
+      }
       P.av.setPose(pose, true);
       refreshVisibility();
-    } else Object.assign(P.tgt, { x, y, z, yaw, pose, mv, prop });
+    } else Object.assign(P.tgt, { x, y, z, yaw, pose, mv, prop, q });
     addSample(P, st, x, y, z, yaw);
   }
 }
@@ -826,7 +844,7 @@ const painter = new Painter({
   sfx,
   others: () => [...S.players.values()].filter((P) => P.info.id !== S.me && P.av.root.visible).flatMap((P) => P.av.meshes),
   onChange: schedulePaint,
-  onTurn: (d) => turnTo(S.facing + d, true),
+  onTurn: (d) => (S.cling ? reCling(S.pose, S.cling.spin + d) : turnTo(S.facing + d, true)),
   onClose: () => closePaint(),
   toast: (m) => ui.toast(m),
 });
@@ -845,9 +863,14 @@ function openPaint() {
     return;
   }
   input.exitLock();
+  stopAim();
   S.mode = 'paint';
   S.vel.x = S.vel.z = 0;
-  painter.open(myAvatar(), S.facing);
+  // stuck to something: look at the figure from out in front of the surface
+  const n = S.cling?.n;
+  if (!n) painter.open(myAvatar(), S.facing);
+  else if (Math.abs(n.y) < 0.7) painter.open(myAvatar(), Math.atan2(n.x, n.z), { pitch: 0.15 });
+  else painter.open(myAvatar(), S.yaw, { pitch: n.y > 0 ? 1.25 : -1.2 });
 }
 
 function closePaint(force) {
@@ -855,7 +878,7 @@ function closePaint(force) {
   painter.close();
   S.mode = 'walk';
   S.yaw = painter.orbit.yaw;
-  S.pitch = clamp(painter.orbit.pitch, -0.25, 1.2);
+  S.pitch = clamp(painter.orbit.pitch, S.cling ? -1.1 : -0.25, 1.2);
   sendPaintNow();
   if (force) S.mode = 'walk';
 }
@@ -879,11 +902,274 @@ function setPose(i) {
   if (amSeeker() || S.mode === 'spectate' || S.mode === 'blind' || !S.room) return;
   if (S.shape) return ui.toast('Things don\'t pose. Press Z/X to turn instead.');
   if (S.pose === i) return;
+  if (S.cling) {
+    if (reCling(i, S.cling.spin)) sfx.pose();
+    return;
+  }
   if (!tryFit(i, S.facing)) {
     ui.toast('Not enough room for that pose here');
     return;
   }
   sfx.pose();
+}
+
+// ------------------------------------------------------- stick anywhere (Color Blind)
+// Aim at a wall, the ceiling, a shelf or a table top and stick yourself flat to it, like a
+// sticker, never higher than the walls. Moving or jumping drops you off again.
+const CLING_REACH = 12; // how far from you the spot can be (metres)
+const _fa = new THREE.Vector3();
+const _fb = new THREE.Vector3();
+const _fn = new THREE.Vector3();
+const _fu = new THREE.Vector3();
+const _fx = new THREE.Vector3();
+const _fm = new THREE.Matrix4();
+const _aa = new THREE.Vector3();
+const _an = new THREE.Vector3();
+const _ao = new THREE.Vector3();
+const NO_GRIP = 'Needs something flat to stick to';
+
+// A see-through copy of you that shows where you'd stick (green) or why not (red).
+const ghost = new Avatar('ghost', { name: '' });
+const ghostMat = new THREE.MeshBasicMaterial({ color: '#59f0a0', transparent: true, opacity: 0.5, depthWrite: false });
+ghost.skin.material = ghostMat;
+ghost.head.material = ghostMat;
+ghost.root.traverse((o) => {
+  o.castShadow = false;
+  o.receiveShadow = false;
+});
+ghost.setStuck(true);
+ghost.root.visible = false;
+scene.add(ghost.root);
+
+function canCling() {
+  if (!S.room || propGame() || splatGame() || S.mode !== 'walk' || firstPerson() || S.shape) return false;
+  const ph = S.room.phase;
+  return ph === 'lobby' || (ph === 'hide' && amHiderAlive());
+}
+
+// How the figure sits stuck flat (back to the surface) at `point` on a surface facing `n`:
+// fills out { pos, q, center, up, ok, why }. "Up" runs up a wall; on a floor, table top or ceiling
+// it points away from the camera (unless `up` is given). `spin` turns it round the normal.
+function clingFit(point, n, spin, pose, out, up = null) {
+  const P = POSES[pose];
+  if (up) _fu.copy(up);
+  else {
+    if (Math.abs(n.y) < 0.7) _fu.set(0, 1, 0);
+    else camera.getWorldDirection(_fu);
+    _fu.addScaledVector(n, -_fu.dot(n));
+    if (_fu.lengthSq() < 1e-6) _fu.set(-Math.sin(S.yaw), 0, -Math.cos(S.yaw));
+    _fu.normalize();
+  }
+  (out.up ||= new THREE.Vector3()).copy(_fu);
+  if (spin) _fu.applyAxisAngle(n, spin);
+  _fx.crossVectors(_fu, n);
+  _fm.makeBasis(_fx, _fu, n);
+  const q = (out.q ||= new THREE.Quaternion()).setFromRotationMatrix(_fm);
+  const pos = (out.pos ||= new THREE.Vector3()).copy(point).addScaledVector(n, P.sback + 0.012).addScaledVector(_fu, -P.sh / 2);
+  // how far the figure reaches below and above its root, turned this way
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i < 8; i++) {
+    _fa.set(i & 1 ? P.shx : -P.shx, i & 2 ? P.sh : 0, i & 4 ? P.sfront : -P.sback).applyQuaternion(q);
+    lo = Math.min(lo, _fa.y);
+    hi = Math.max(hi, _fa.y);
+  }
+  out.ok = true;
+  out.why = '';
+  // Between the floor and the top of the walls: on a wall, slide down (or up) to fit.
+  const top = world.wallH || 6;
+  let shift = 0;
+  if (pos.y + hi > top + 0.02) shift = top - (pos.y + hi);
+  else if (pos.y + lo < -0.02) shift = -(pos.y + lo);
+  if (shift) {
+    if (Math.abs(n.y) < 0.7) pos.y += shift;
+    else {
+      out.ok = false;
+      out.why = shift < 0 ? 'Too high: no higher than the walls' : 'No room there';
+    }
+  }
+  out.center = (out.center ||= new THREE.Vector3()).set(0, P.sh / 2, 0).applyQuaternion(q).add(pos);
+  // It needs something to stick to all along it: check its middle and both ends.
+  _fb.copy(n).negate();
+  for (const f of [0.12, 0.5, 0.88]) {
+    if (!out.ok) break;
+    _fa.set(0, P.sh * f, 0.3 - P.sback).applyQuaternion(q).add(pos);
+    const t = world.surfaceHit(_fa, _fb, 0.6, _fn);
+    if (t === null || t > 0.45) {
+      out.ok = false;
+      out.why = NO_GRIP;
+    }
+  }
+  return out;
+}
+
+// Where you'd stick, aiming through the middle of the screen (or a tapped point).
+function clingAim(x, y) {
+  if (x == null) ndc.set(0, 0);
+  else {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+  }
+  raycaster.setFromCamera(ndc, camera);
+  const o = _ao.copy(raycaster.ray.origin);
+  const d = raycaster.ray.direction;
+  const fit = (S.aimFit ||= {});
+  let point = null;
+  // The side of a beam or a shelf edge is too small to stick to: look past it, to the ceiling
+  // or wall behind.
+  for (let tries = 0; tries < 3; tries++) {
+    const t = world.surfaceHit(o, d, 40, _an);
+    if (t === null) break;
+    point = _aa.copy(o).addScaledVector(d, t);
+    (fit.point ||= new THREE.Vector3()).copy(point);
+    (fit.n ||= new THREE.Vector3()).copy(_an);
+    clingFit(point, _an, S.aimSpin, S.pose, fit);
+    // (looking past an edge can land on a bit of ceiling hidden inside a beam)
+    _fa.copy(point).addScaledVector(_an, 0.03);
+    if (fit.ok && world.overlaps(_fa.x, _fa.y - 0.005, _fa.z, 0.005, 0.01)) {
+      fit.ok = false;
+      fit.why = NO_GRIP;
+    }
+    if (fit.ok || fit.why !== NO_GRIP) break;
+    o.copy(point).addScaledVector(d, 0.01); // (a ray starting inside a box passes through it)
+  }
+  if (!point) return null;
+  fit.spin = S.aimSpin;
+  if (fit.ok) {
+    // within reach, and not through a wall
+    const eye = _fb.set(S.pos.x, S.pos.y + 1.2, S.pos.z);
+    const dist = eye.distanceTo(point);
+    _fa.copy(point).sub(eye).divideScalar(Math.max(dist, 1e-6));
+    const wall = world.rayHit(eye, _fa, dist);
+    if (dist > CLING_REACH) {
+      fit.ok = false;
+      fit.why = 'Too far away: get closer';
+    } else if (wall !== null && wall < dist - 0.2) {
+      fit.ok = false;
+      fit.why = 'You can\'t reach that from here';
+    }
+  }
+  return fit;
+}
+
+function stopAim() {
+  S.aiming = false;
+  ghost.root.visible = false;
+  if (!S.cling) S.pitch = Math.max(S.pitch, -0.25);
+}
+
+// Each frame while aiming: move the see-through copy to where you'd stick.
+function updateAim() {
+  if (!S.aiming) return;
+  if (!canCling()) return stopAim();
+  const fit = clingAim();
+  if (!fit) {
+    ghost.root.visible = false;
+    return;
+  }
+  ghost.root.visible = true;
+  ghost.root.position.copy(fit.pos);
+  ghost.root.quaternion.copy(fit.q);
+  ghost.setPose(S.pose, true);
+  ghostMat.color.set(fit.ok ? '#59f0a0' : '#ff5a5a');
+}
+
+function clingAction() {
+  if (S.cling) return unstick(true);
+  if (!canCling()) {
+    if (!S.room || S.mode !== 'walk' || propGame() || splatGame() || firstPerson() || S.shape) return;
+    return ui.toast(S.room.phase === 'seek' ? 'Too late to move now. Stay still!' : 'You can stick yourself to things while hiding');
+  }
+  if (!S.aiming) {
+    S.aiming = true;
+    S.aimSpin = 0;
+    sfx.pick();
+    return;
+  }
+  placeCling(clingAim());
+}
+
+function placeCling(fit) {
+  if (!fit || !fit.ok) {
+    ui.toast(fit?.why || 'Aim at a wall, the ceiling or a table top');
+    return false;
+  }
+  S.cling = { point: fit.point.clone(), n: fit.n.clone(), up: fit.up.clone(), spin: fit.spin || 0, q: fit.q.clone(), center: fit.center.clone() };
+  S.pos.copy(fit.pos);
+  S.vel.set(0, 0, 0);
+  S.moving = false;
+  stopAim();
+  const av = myAvatar();
+  if (av) {
+    av.setStuck(true);
+    av.root.position.copy(S.pos);
+    av.root.quaternion.copy(S.cling.q);
+    av.setPose(S.pose, true);
+  }
+  sfx.poof();
+  fx.burst(S.cling.center.clone().addScaledVector(S.cling.n, 0.2), '#ffffff', 10, 1.5);
+  sendState(0, true);
+  return true;
+}
+
+// Re-fit where you're stuck in another pose, or turned round.
+function reCling(pose, spin) {
+  const c = S.cling;
+  const fit = clingFit(c.point, c.n, spin, pose, {}, c.up);
+  if (!fit.ok) {
+    ui.toast(fit.why === NO_GRIP ? 'Not enough room for that here' : fit.why);
+    return false;
+  }
+  c.spin = spin;
+  c.q.copy(fit.q);
+  c.center.copy(fit.center);
+  S.pos.copy(fit.pos);
+  S.pose = pose;
+  const av = myAvatar();
+  if (av) {
+    av.root.position.copy(S.pos);
+    av.root.quaternion.copy(c.q);
+  }
+  sendState(0, true);
+  return true;
+}
+
+// Let go: step off a wall (or drop from the ceiling) and fall to the floor.
+function unstick(drop = true) {
+  const c = S.cling;
+  if (!c) return;
+  S.cling = null;
+  const av = myAvatar();
+  if (av) {
+    av.setStuck(false);
+    av.root.quaternion.identity();
+  }
+  S.pitch = Math.max(S.pitch, -0.25);
+  if (!drop) return;
+  const h = POSES[S.pose].h;
+  let x = c.center.x;
+  let z = c.center.z;
+  let y;
+  if (c.n.y > 0.7) y = c.point.y + 0.05;
+  else if (c.n.y < -0.7) y = c.point.y - h - 0.2;
+  else {
+    x += c.n.x * 0.45;
+    z += c.n.z * 0.45;
+    y = c.center.y - h / 2;
+    S.facing = Math.atan2(c.n.x, c.n.z);
+  }
+  y = clamp(y, 0, Math.max(0, (world.wallH || 6) - h - 0.1));
+  const [fx_, fy, fz] = world.findFree(x, z, y, 0.3, h);
+  S.pos.set(fx_, fy, fz);
+  S.vel.set(c.n.x * 1.5, 0, c.n.z * 1.5);
+  S.onGround = false;
+  S.camTSet = false;
+  if (av) {
+    av.root.position.copy(S.pos);
+    av.root.rotation.set(0, S.facing, 0);
+  }
+  sfx.jump();
+  sendState(0, true);
 }
 
 // ---------------------------------------------------------------- Prop Blind
@@ -1163,6 +1449,7 @@ input.on('tap', ({ x, y, mouse }) => {
   if (!S.room || S.mode === 'paint' || ui.menuOpen) return;
   if (atTable()) return void splatView.tap(x, y);
   const shooting = S.room.phase === 'seek' && amSeeker();
+  if (S.aiming && (!mouse || input.lockUnavailable)) return void placeCling(clingAim(x, y));
   if (mouse && !input.lockUnavailable) {
     input.requestLock();
     return;
@@ -1175,6 +1462,7 @@ input.on('tap', ({ x, y, mouse }) => {
 });
 input.on('fire-locked', () => {
   if (atTable()) return;
+  if (S.aiming) return void placeCling(clingAim());
   if (canBecome()) become(S.target);
   else tryShoot();
 });
@@ -1211,6 +1499,9 @@ input.on('action', (a) => {
     case 'burst':
       burstClones();
       break;
+    case 'cling':
+      clingAction();
+      break;
     case 'taunt':
       taunt();
       break;
@@ -1223,6 +1514,8 @@ input.on('action', (a) => {
       break;
     case 'turnL':
     case 'turnR':
+      if (S.cling) return void reCling(S.pose, S.cling.spin + (a === 'turnL' ? 1 : -1) * (Math.PI / 8));
+      if (S.aiming) S.aimSpin += (a === 'turnL' ? 1 : -1) * (Math.PI / 8);
       if (S.lock) return ui.toast('Unlock first to turn');
       if (!firstPerson()) turnTo(S.facing + (a === 'turnL' ? 1 : -1) * (Math.PI / 8), true);
       break;
@@ -1230,7 +1523,8 @@ input.on('action', (a) => {
       ui.setMenu(!ui.menuOpen);
       break;
     case 'escape':
-      if (S.mode === 'paint') closePaint();
+      if (S.aiming) stopAim();
+      else if (S.mode === 'paint') closePaint();
       else if (ui.menuOpen) ui.setMenu(false);
       break;
     default:
@@ -1421,27 +1715,41 @@ function updateLocal(dt) {
   const look = input.consumeLook();
   if (S.mode === 'paint') {
     painter.update(dt);
-    P.av.root.position.copy(S.pos);
-    P.av.root.rotation.y = S.facing;
+    placeRoot(P.av);
     P.av.setPose(S.pose);
     return;
   }
   if (!ui.menuOpen) {
     S.yaw -= look.x;
     if (firstPerson() || S.mode === 'spectate') S.fpPitch = clamp(S.fpPitch - look.y, -1.35, 1.35);
-    else S.pitch = clamp(S.pitch + look.y, -0.25, 1.2);
+    else S.pitch = clamp(S.pitch + look.y, S.cling || S.aiming ? -1.1 : -0.25, 1.2); // (look up at ceilings to stick to them)
   }
   if (S.mode === 'spectate') {
     flyCam(dt);
     return;
   }
   const frozen = S.mode === 'blind' || ui.menuOpen || S.mode === 'none' || S.lock;
+  if (S.cling) {
+    // Stuck: no gravity, no walking. Moving or jumping lets go.
+    const m = frozen ? null : input.moveVector();
+    const go = !frozen && (S.jumpQueued || Math.hypot(m.x, m.y) > 0.3);
+    S.jumpQueued = false;
+    if (go && S.mode === 'walk') unstick(true);
+    else {
+      S.vel.set(0, 0, 0);
+      S.moving = false;
+      placeRoot(P.av);
+      P.av.setPose(S.pose);
+      setLook(P, S.shape);
+      return;
+    }
+  }
   // A little faster than before: the maps are bigger now.
   let speed = 6.6;
   if (inRound() && myRole() === 'seeker') speed = 7.6;
   else if (propGame()) speed = S.shape ? PROP_SPEED : 6.6;
   else if (inRound() && S.room.phase === 'seek') speed = 2.5;
-  if (!S.shape) speed *= POSE_SPEED[S.pose] || 1;
+  if (!S.shape) speed *= POSES[S.pose]?.speed || 1;
   const mv = frozen ? { x: 0, y: 0 } : input.moveVector();
   const sy = Math.sin(S.yaw);
   const cy = Math.cos(S.yaw);
@@ -1469,8 +1777,7 @@ function updateLocal(dt) {
   S.moving = Math.hypot(S.vel.x, S.vel.z) > 0.6;
   if (firstPerson()) S.facing = S.yaw + Math.PI;
   else if (Math.hypot(wx, wz) > 0.1) turnTo(lerpAngle(S.facing, Math.atan2(wx, wz), Math.min(1, dt * 12)));
-  P.av.root.position.copy(S.pos);
-  P.av.root.rotation.y = S.facing;
+  placeRoot(P.av);
   P.av.setPose(S.pose);
   setLook(P, S.shape);
   if (S.room.phase === 'seek' && amHiderAlive() && S.moving && !propGame()) {
@@ -1480,6 +1787,13 @@ function updateLocal(dt) {
       S.dripT = 0.22;
     }
   }
+}
+
+// Put my figure where I am: upright and turned to face my way, or stuck flat to something.
+function placeRoot(av) {
+  av.root.position.copy(S.pos);
+  if (S.cling) av.root.quaternion.copy(S.cling.q);
+  else av.root.rotation.set(0, S.facing, 0);
 }
 
 const _f = new THREE.Vector3();
@@ -1498,7 +1812,7 @@ function flyCam(dt) {
   const lim = Math.max(world.bounds, world.boundsZ) + 15;
   S.specPos.x = clamp(S.specPos.x, -lim, lim);
   S.specPos.z = clamp(S.specPos.z, -lim, lim);
-  S.specPos.y = clamp(S.specPos.y, 0.6, 60);
+  S.specPos.y = clamp(S.specPos.y, 0.6, world.wallH ? world.wallH - 0.4 : 60); // stay under the ceiling
 }
 
 const _t = new THREE.Vector3();
@@ -1520,17 +1834,32 @@ function updateCamera(dt) {
     return;
   }
   const h = heightFor(S.pose, S.shape);
-  const ty = S.pos.y + Math.min(h, 1.5) * 0.8 + 0.3;
+  let tx = S.pos.x;
+  let ty = S.pos.y + Math.min(h, 1.5) * 0.8 + 0.3;
+  let tz = S.pos.z;
+  if (S.cling) {
+    // stuck to something: look at it from a little way out in front
+    const { center: c, n } = S.cling;
+    tx = c.x + n.x * 0.7;
+    ty = c.y + n.y * 0.7 + (n.y > 0.7 ? 0.4 : 0);
+    tz = c.z + n.z * 0.7;
+  }
+  // Aiming where to stick: look over the shoulder, so the crosshair isn't on your own figure.
+  S.camSide += ((S.aiming ? 0.85 : 0) - S.camSide) * Math.min(1, dt * 8);
+  if (Math.abs(S.camSide) > 0.01) {
+    tx += Math.cos(S.yaw) * S.camSide;
+    tz -= Math.sin(S.yaw) * S.camSide;
+  }
   // Follow a smoothed point: soaks up the small nudges from bumping into things, and glides over
   // steps, landings and pose changes instead of jolting.
   const T = S.camT;
-  if (!S.camTSet || Math.hypot(T.x - S.pos.x, T.y - ty, T.z - S.pos.z) > 3) {
-    T.set(S.pos.x, ty, S.pos.z);
+  if (!S.camTSet || Math.hypot(T.x - tx, T.y - ty, T.z - tz) > 3) {
+    T.set(tx, ty, tz);
     S.camTSet = true;
   } else {
     const kh = 1 - Math.exp(-dt * 25);
-    T.x += (S.pos.x - T.x) * kh;
-    T.z += (S.pos.z - T.z) * kh;
+    T.x += (tx - T.x) * kh;
+    T.z += (tz - T.z) * kh;
     T.y += (ty - T.y) * (1 - Math.exp(-dt * 12));
   }
   S.camY = T.y;
@@ -1541,6 +1870,8 @@ function updateCamera(dt) {
   // other low clutter, so it doesn't keep zooming in and out as you walk through a room.
   const hit = world.rayHit(_t, _d, dist + 0.3, 1.2);
   if (hit !== null) dist = Math.max(0.5, hit - 0.25);
+  // Looking up (to aim at a ceiling): come in close rather than sink into the floor.
+  if (S.pitch < 0) dist = Math.min(dist, Math.max(0.6, (_t.y - 0.25) / -Math.sin(S.pitch)));
   // Pull in at once (never look through walls) but ease back out, so brushing past a prop
   // doesn't make the camera jump back and forth.
   S.camCur = dist < S.camCur ? dist : S.camCur + (dist - S.camCur) * Math.min(1, dt * 6);
@@ -1573,6 +1904,7 @@ function keepCameraClear(p) {
   }
 }
 
+const _rq = new THREE.Quaternion();
 function updateRemotes(dt) {
   const rt = performance.now() - INTERP_MS;
   const k = 1 - Math.exp(-dt * 30); // a light touch, only to hide small corrections
@@ -1602,7 +1934,14 @@ function updateRemotes(dt) {
       }
       if (r.position.distanceToSquared(_rp) > 9) r.position.copy(_rp);
       else r.position.lerp(_rp, k);
-      r.rotation.y = lerpAngle(r.rotation.y, yaw, k);
+      if (t.q) {
+        // stuck flat to something
+        _rq.set(t.q[0], t.q[1], t.q[2], t.q[3]).normalize();
+        if (!P.av.stuck) r.quaternion.copy(_rq);
+        else r.quaternion.slerp(_rq, k);
+      } else if (P.av.stuck) r.rotation.set(0, yaw, 0);
+      else r.rotation.y = lerpAngle(r.rotation.y, yaw, k);
+      P.av.setStuck(!!t.q);
     }
     P.av.setPose(t.pose);
     setLook(P, t.prop);
@@ -1621,6 +1960,10 @@ function sendState(now, force = false) {
   if (!force && now - S.lastSend < 50) return;
   if (!force) S.lastSend = now;
   const msg = { p: [r2(S.pos.x), r2(S.pos.y), r2(S.pos.z)], r: r2(normAngle(S.facing)), pose: S.pose, mv: S.moving ? 1 : 0, pr: propGame() ? S.shape || '' : '', t: Math.round(performance.now()) };
+  if (S.cling) {
+    const q = S.cling.q;
+    msg.q = [q.x, q.y, q.z, q.w].map((v) => Math.round(v * 1000) / 1000);
+  }
   if (force) socket.emit('state', msg);
   else socket.volatile.emit('state', msg);
 }
@@ -1660,7 +2003,9 @@ function updateHud(now) {
   const shooting = seekNow && amSeeker() && S.mode === 'walk';
   const becoming = canBecome();
   const propHider = prop && round && amHiderAlive() && S.mode === 'walk';
+  const clingOk = (canCling() || !!S.cling) && S.mode === 'walk';
   ui.actions({
+    cling: clingOk,
     paint: canPaint() && !prop,
     become: becoming,
     lock: becoming && !!S.shape,
@@ -1673,9 +2018,11 @@ function updateHud(now) {
     pose: !firstPerson() && S.mode === 'walk' && !(round && myRole() === 'spectator') && !S.shape,
   });
   ui.pose(S.pose);
+  if (clingOk) ui.cling(S.cling ? 'stuck' : S.aiming ? 'aim' : 'idle');
   if (prop) ui.abilities(me.decoys || 0, me.bursts || 0, S.lock);
   const changeLeft = seekNow ? Math.max(0, S.nextChange - now) : 0;
   if (becoming) ui.crosshair(input.locked || isTouch, changeLeft / CHANGE_MS);
+  else if (S.aiming) ui.crosshair(true, 0);
   else ui.crosshair(shooting && (input.locked || isTouch), Math.max(0, (S.nextShot - now) / S.shotDur));
   ui.cooldown('becomeBtn', changeLeft);
   ui.cooldown('sniffBtn', Math.max(0, S.nextSniff - now));
@@ -1685,6 +2032,10 @@ function updateHud(now) {
   let hint = '';
   if (S.mode === 'spectate') hint = isTouch ? 'Spectating: move with the stick, drag to look' : 'Spectating: WASD to fly, Space/C for up/down';
   else if (S.mode === 'paint' || S.mode === 'blind') hint = '';
+  else if (S.aiming) {
+    const why = S.aimFit && !S.aimFit.ok && ghost.root.visible ? `${S.aimFit.why} · ` : '';
+    hint = why + (isTouch ? 'Aim the dot at a wall, the ceiling or a table, then tap ✔ (or tap the spot)' : 'Aim at a wall, the ceiling or a table · C or click to stick · Z/X turn · Esc cancels');
+  } else if (S.cling) hint = isTouch ? 'Stuck! Pose and paint here · move or jump to let go' : 'Stuck! 1–0, -, = to pose · Z/X turn · E paint · move or jump to let go';
   else if (shooting) {
     if (isTouch) hint = 'Tap anything suspicious to splat it';
     else if (!input.locked && !input.lockUnavailable) hint = 'Click to aim with the mouse';
@@ -1698,9 +2049,9 @@ function updateHud(now) {
     else if (s.phase === 'hide') hint = isTouch ? 'Aim the dot at a thing (or tap it) to become it' : 'Aim at a thing, E to become it · Z/X turn · R lock';
     else if (seekNow) hint = isTouch ? 'You whistle every 30 s · 🔒 lock · 👥 decoy · ✨ burst' : 'You whistle every 30 s · R lock · G decoy · V burst · T taunt';
     else hint = isTouch ? 'Practise: aim at a thing and tap 🎭' : 'Practise: click, aim at any thing, press E to become it';
-  } else if (s.phase === 'hide' && myRole() === 'hider') hint = isTouch ? 'Find a spot, then tap 🎨 Paint' : 'Find a spot, press E to paint · 1–0 to pose · Space to climb';
+  } else if (s.phase === 'hide' && myRole() === 'hider') hint = isTouch ? 'Find a spot (📌 sticks you to walls), then tap 🎨 Paint' : 'Find a spot, E to paint · 1–0, -, = to pose · C sticks you to a wall or the ceiling';
   else if (seekNow && amHiderAlive()) hint = 'Stay still! Moving leaves drips · Taunt for points';
-  else if (s.phase === 'lobby') hint = isTouch ? 'Practise: tap 🎨 Paint to try camouflage' : 'Click to look around · WASD move · Space jump · E paint · 1–0 poses · Enter chat';
+  else if (s.phase === 'lobby') hint = isTouch ? 'Practise: tap 🎨 Paint to try camouflage, 📌 to stick to a wall' : 'Click to look around · WASD move · Space jump · E paint · C stick · 1–0 poses · Enter chat';
   ui.hint(hint);
 }
 
@@ -1747,6 +2098,7 @@ function frame(now) {
     updateDecoys(dt);
     refreshVisibilityCheap();
     updateCamera(dt);
+    updateAim();
     updateTarget();
     sendState(now);
     updateHud(now);

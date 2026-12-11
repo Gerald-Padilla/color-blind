@@ -17,10 +17,12 @@ The host picks the mode in the lobby:
 
 | Map | Floors | What's there |
 |---|---|---|
-| **Courtyard** | 1 | Outdoor plaza with a library, paint shop, garden, playground and market stalls |
-| **Art Gallery** | 2 | Double-height hall with a U-shaped mezzanine, two staircases, dozens of paintings and sculptures |
-| **Mansion** | 2 | Ten furnished rooms (living room, study, kitchen, dining, bedrooms, bathroom…) around a grand staircase |
-| **Supermarket** | 1 | Aisles of colourful products, fridges, produce, bakery and checkouts |
+| **Courtyard** | 1 | Plaza with a library, paint shop, garden, playground and market stalls, under a glass roof on steel girders and timber beams |
+| **Art Gallery** | 2 | Double-height hall with a U-shaped mezzanine, two staircases, dozens of paintings and sculptures, and a coffered ceiling with gold rosettes and a skylight |
+| **Mansion** | 2 | Ten furnished rooms (living room, study, kitchen, dining, bedrooms, bathroom…) around a grand staircase, with moulded ceilings, timber beams over the bedrooms and brass chandeliers |
+| **Supermarket** | 1 | Aisles of colourful products, fridges, produce, bakery and checkouts, under a tiled drop ceiling with light panels and air ducts |
+
+Every map has a ceiling at the height of its walls, and you can stick yourself to it.
 
 The host taps a map card in the lobby (or **Random** for a different map each round); everyone else sees the host's pick. Maps are built "big world" style: furniture and props are oversized next to the players, so you can hide under tables, behind sofas and on top of counters. Every map is also scattered with giant toys (rubber ducks, robots, donuts, beach balls, toy blocks, traffic cones, mushrooms, teacups, pencils, dice, gift boxes, apples, soda cans, book stacks and teddy bears), plus everyday clutter (cardboard boxes, beanbags, barrels, stools, laundry baskets, toy cars, cushions, lamps, buckets and plants). **All of it moves to new random spots every round**, so seekers can't memorise the hiding places.
 
@@ -96,9 +98,11 @@ The same steps work on other Node.js hosts that support WebSockets (Railway, Fly
 | Hide phase | Find a spot, press **Paint**, colour your mannequin, pick a pose | Blindfolded at the start point |
 | Hunt phase | Move slowly (you leave paint drips!). **Taunt** for bonus points | Splat suspicious spots. A hit costs a 0.25 s reload, a miss 0.75 s. **Sniff** says if a hider is hot, warm or cold |
 
-**Painting tools:** Brush, Spray (speckles for grass/gravel), Fill, and **Pick**, which grabs the exact colour of anything you tap in the world. Use ◐− / ◐+ to darken or lighten a colour, and ⟲ ⟳ to turn yourself. Your character is one smooth figure (only the head is a separate piece), and you can paint anywhere on it. With the Brush or Spray selected every drag paints; use **✋ Move**, right-drag or two fingers to turn the camera.
+**Painting tools:** Brush, Spray (speckles for grass/gravel), Fill, and **Pick**, which grabs the exact colour of anything you tap in the world. Drag the size slider to set how big the brush is. Colours are shown by name ("Dark olive", "Pale pink", "Bluish grey") rather than as codes. Use ◐− / ◐+ to darken or lighten a colour, and ⟲ ⟳ to turn yourself. Your character is a plain figure: a straight body, a round head and smooth limbs that bend in curves, with no hands, feet or visible joints. You can paint anywhere on it. With the Brush or Spray selected every drag paints; use **✋ Move**, right-drag or two fingers to turn the camera.
 
-**Poses:** Stand, Crouch, Kneel, Sit, Floor sit, Ball, Lie (on your back), Prone (face down), Star and Reach (arms up).
+**Poses (12):** Stand, Hands up, Cheer (arms up in a V), Hoop (arms curved over your head), Star, Bend (over, hands on knees), Kneel, Curl (curled up), Crouch, Sit, Lie (on your back) and Prone (face down).
+
+**Stick anywhere:** press **📌 Stick** (C), aim at a wall, the ceiling, a shelf or a table top, and press it again (or click) to stick yourself flat against it, like a sticker. A see-through copy shows where you'll go: green if you fit, red if not (too far, out of sight, nothing flat enough, or higher than the walls). Nothing goes above the top of the walls; on a wall you slide down until you fit. While stuck you can change pose, turn (Z / X) and paint. Moving, jumping or **Let go** drops you off. You can stick yourself in the lobby and while hiding.
 
 **Hiding spots:** press against a wall and up to half your body sinks into it, so there's no tell-tale gap. If a pose or turn doesn't fit where you are (standing up under a table, lying across a narrow gap), you're nudged a little or it's refused, rather than popped somewhere else. Jump (about 2 m) to climb onto counters, crates, stalls and furniture, and take the stairs to the upper floors of the Gallery and Mansion.
 
@@ -231,7 +235,8 @@ On a computer, every button shows its keyboard shortcut.
 | Move | WASD / arrows | Left joystick |
 | Look | Click to lock the mouse, then move it (or drag) | Drag the screen |
 | Jump | Space | ⤒ button |
-| Poses | 1–9, 0 | Pose bar |
+| Poses | 1–9, 0, -, = | Pose bar |
+| Stick to a wall or ceiling (Color Blind) | C to aim, C or click to stick, Esc to cancel | 📌 button, then ✔ (or tap the spot) |
 | Paint | E | 🎨 button |
 | Turn around | Z / X | ⟲ ⟳ in the paint panel |
 | Splat (seeker) | Click | Tap the spot, or 💥 for the crosshair |
@@ -279,7 +284,7 @@ public/js/facecam.js the "Wear your own face" camera: the live preview, the face
 public/js/post.js    the picture's finish at the Black Roulette table: glow, vignette, grain, gunshot fringe, heat shimmer and focus blur
 public/js/chat.js    room chat: the 💬 button, the message log and the typing box
 public/js/props.js   furniture and decorations, including framed procedural paintings
-public/js/avatar.js  the paintable human mannequin, its poses, disguises and collision size
+public/js/avatar.js  the paintable figure, its poses (standing and stuck flat), disguises and collision size
 public/js/painter.js paint mode: tools, colour picker, undo
 public/js/input.js   keyboard, mouse, joystick and touch look
 public/js/fx.js      splats, drips, bursts, taunt notes

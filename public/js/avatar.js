@@ -1,5 +1,6 @@
-// Paintable character: one smooth, seamless body (torso, arms, hands, legs,
-// feet) that bends with a skeleton, plus a separate head.
+// Paintable character: one plain, seamless body (a straight-sided torso, round
+// limbs with no hands, feet or visible joints) that bends with a skeleton, plus
+// a round head.
 // Every region maps into its own rectangle of one shared paint texture, so
 // painting, the colour picker and network sync all work on one canvas.
 import * as THREE from 'three';
@@ -8,11 +9,25 @@ export const HUE_COLORS = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#6a4c93'
 
 export const TEX = 512;
 const SCALE = 0.92; // overall body size
-const THIGH = 0.37;
-const SHIN = 0.34;
-const HIP_DROP = 0.04;
-const ANKLE_H = 0.085;
+// A plain figure: a straight-sided body, a round head sunk onto its shoulders, and even, round
+// limbs that grow out of the body with no seams, hands, feet or visible joints. Elbows and knees
+// bend over a stretch of the limb (three bones each), so a bent arm curves like a noodle instead
+// of folding at a hinge.
 const REST_HIPS = 0.835; // hips height in the rest (bind) pose
+const HIP_Y = 0.795; // the hip joints (rest)
+const LEG_R = 0.07;
+const LEG_X = 0.085;
+const ARM_R = 0.062;
+const ARM_X = 0.185;
+const SHOULDER_Y = 1.25;
+const ARM_LEN = 0.52;
+const TORSO_W = 0.175; // half-width
+const TORSO_D = 0.115; // half-depth
+const NECK_Y = 1.345;
+const HEAD_R = 0.165;
+const HEAD_UP = 0.11; // head centre above the neck joint (it sinks a little into the shoulders)
+const ARM_BEND = [0.17, 0.26, 0.35]; // the arm's three bend bones, this far below the shoulder
+const LEG_BEND = [0.3, 0.37, 0.44]; // the leg's three bend bones, this far below the hip
 const BASE = '#f2f2f2';
 
 // ---------------------------------------------------------------------------
@@ -57,16 +72,23 @@ function lathe(outline, region, { sx = 1, sz = 1, radial = 18, n = 30 } = {}) {
 }
 
 // Bone order (indices used by the skin weights)
-const BONES = ['hips', 'spine', 'neck', 'shL', 'elL', 'wrL', 'shR', 'elR', 'wrR', 'hipL', 'knL', 'anL', 'hipR', 'knR', 'anR'];
+const BONES = ['hips', 'spine', 'chest', 'neck',
+  'shL', 'aL1', 'aL2', 'aL3', 'shR', 'aR1', 'aR2', 'aR3',
+  'hipL', 'kL1', 'kL2', 'kL3', 'hipR', 'kR1', 'kR2', 'kR3'];
 const B = Object.fromEntries(BONES.map((n, i) => [n, i]));
 // Rest-pose bone positions relative to their parent
+const CHEST_Y = 1.115;
 const BONE_REST = {
-  hips: [null, 0, REST_HIPS, 0], spine: ['hips', 0, 0.08, 0], neck: ['spine', 0, 0.42, 0],
-  shL: ['spine', 0.215, 0.37, 0], elL: ['shL', 0, -0.25, 0], wrL: ['elL', 0, -0.235, 0],
-  shR: ['spine', -0.215, 0.37, 0], elR: ['shR', 0, -0.25, 0], wrR: ['elR', 0, -0.235, 0],
-  hipL: ['hips', 0.095, -HIP_DROP, 0], knL: ['hipL', 0, -THIGH, 0], anL: ['knL', 0, -SHIN, 0],
-  hipR: ['hips', -0.095, -HIP_DROP, 0], knR: ['hipR', 0, -THIGH, 0], anR: ['knR', 0, -SHIN, 0],
+  hips: [null, 0, REST_HIPS, 0], spine: ['hips', 0, 0.08, 0], chest: ['spine', 0, CHEST_Y - REST_HIPS - 0.08, 0], neck: ['chest', 0, NECK_Y - CHEST_Y, 0],
 };
+for (const [S, sx] of [['L', 1], ['R', -1]]) {
+  BONE_REST[`sh${S}`] = ['chest', ARM_X * sx, SHOULDER_Y - CHEST_Y, 0];
+  BONE_REST[`hip${S}`] = ['hips', LEG_X * sx, HIP_Y - REST_HIPS, 0];
+  for (let k = 0; k < 3; k++) {
+    BONE_REST[`a${S}${k + 1}`] = [k ? `a${S}${k}` : `sh${S}`, 0, -(ARM_BEND[k] - (k ? ARM_BEND[k - 1] : 0)), 0];
+    BONE_REST[`k${S}${k + 1}`] = [k ? `k${S}${k}` : `hip${S}`, 0, -(LEG_BEND[k] - (k ? LEG_BEND[k - 1] : 0)), 0];
+  }
+}
 
 // Weights along a vertical chain: bones top→bottom, joints [height, blend].
 function chain(y, bones, joints) {
@@ -85,28 +107,27 @@ function chain(y, bones, joints) {
 // Build the seamless body as one skinned geometry (shared by every player).
 const BODY = (() => {
   const pieces = [];
-  const shoulderY = REST_HIPS + 0.08 + 0.37; // 1.285
-  const elbowY = shoulderY - 0.25;
-  const wristY = elbowY - 0.235;
-  const hipY = REST_HIPS - HIP_DROP; // 0.795
-  const kneeY = hipY - THIGH;
-  const ankleY = kneeY - SHIN; // 0.085
-  // Simple, chunky figure: soft torso, thick limbs that end in rounded stubs
-  // (no separate hands or feet), all one smooth surface.
+  // the body: straight sides, a flat-ish top with rounded shoulders, a rounded seat
   pieces.push({
     region: 'torso',
-    geo: lathe([[0, 0.62], [0.11, 0.635], [0.155, 0.69], [0.165, 0.78], [0.158, 0.9], [0.155, 1.0], [0.16, 1.1], [0.158, 1.18], [0.13, 1.26], [0.08, 1.31], [0.05, 1.34], [0, 1.355]], 'torso', { sx: 1.15, sz: 0.82, radial: 22 }),
-    w: (p) => chain(p.y, [B.spine, B.hips], [[0.96, 0.07]]),
+    geo: lathe([[0, 0.7], [0.1, 0.706], [0.152, 0.735], [0.172, 0.79], [0.175, 0.85], [0.175, 1.2], [0.171, 1.262], [0.152, 1.31], [0.1, 1.337], [0, 1.346]], 'torso', { sz: TORSO_D / TORSO_W, radial: 24 }),
+    // the back bends over two bones, so it curls round instead of hinging
+    w: (p) => chain(p.y, [B.chest, B.spine, B.hips], [[CHEST_Y, 0.1], [REST_HIPS + 0.08, 0.1]]),
   });
   for (const [S, sx] of [['L', 1], ['R', -1]]) {
-    // arm: an even, thick tube with a rounded end
-    const arm = lathe([[0, 0.7], [0.04, 0.705], [0.058, 0.73], [0.062, 0.8], [0.062, 1.0], [0.064, 1.15], [0.062, 1.25], [0.045, 1.31], [0, 1.33]], `arm${S}`, { sz: 0.92 });
-    arm.translate(0.215 * sx, 0, 0);
-    pieces.push({ region: `arm${S}`, geo: arm, w: (p) => chain(p.y, [B[`sh${S}`], B[`el${S}`], B[`wr${S}`]], [[elbowY, 0.06], [wristY, 0.04]]) });
-    // leg: thick tube down to a rounded stub on the floor
-    const leg = lathe([[0, 0], [0.05, 0.008], [0.075, 0.04], [0.082, 0.12], [0.082, 0.4], [0.086, 0.6], [0.088, 0.75], [0.07, 0.84], [0, 0.87]], `leg${S}`);
-    leg.translate(0.095 * sx, 0, 0);
-    pieces.push({ region: `leg${S}`, geo: leg, w: (p) => chain(p.y, [B[`hip${S}`], B[`kn${S}`], B[`an${S}`]], [[kneeY, 0.07], [ankleY + 0.02, 0.04]]) });
+    // arm: an even tube with a rounded end; its rounded top sits on the shoulder joint, inside
+    // the top corner of the body, so the arm turns there without a seam
+    const tip = SHOULDER_Y - ARM_LEN;
+    const top = SHOULDER_Y + ARM_R;
+    const arm = lathe([[0, tip], [0.044, tip + 0.008], [0.06, tip + 0.03], [ARM_R, tip + 0.07], [ARM_R, SHOULDER_Y], [0.044, top - 0.018], [0, top]], `arm${S}`);
+    arm.translate(ARM_X * sx, 0, 0);
+    const aj = ARM_BEND.map((d) => [SHOULDER_Y - d, 0.05]);
+    pieces.push({ region: `arm${S}`, geo: arm, w: (p) => chain(p.y, [B[`sh${S}`], B[`a${S}1`], B[`a${S}2`], B[`a${S}3`]], aj) });
+    // leg: an even tube down to a rounded stub on the floor, its top rounded round the hip joint
+    const leg = lathe([[0, 0], [0.048, 0.01], [0.065, 0.04], [LEG_R, 0.09], [LEG_R, HIP_Y], [0.05, HIP_Y + 0.05], [0, HIP_Y + LEG_R]], `leg${S}`);
+    leg.translate(LEG_X * sx, 0, 0);
+    const lj = LEG_BEND.map((d) => [HIP_Y - d, 0.035]);
+    pieces.push({ region: `leg${S}`, geo: leg, w: (p) => chain(p.y, [B[`hip${S}`], B[`k${S}1`], B[`k${S}2`], B[`k${S}3`]], lj) });
   }
   // merge into one indexed geometry with skinning + region attributes
   let vCount = 0;
@@ -157,36 +178,51 @@ const BODY = (() => {
   return geo;
 })();
 
-// Big round head (the only separate piece)
-const HEAD = lathe([[0, -0.155], [0.08, -0.135], [0.14, -0.07], [0.156, 0], [0.14, 0.07], [0.08, 0.135], [0, 0.155]], 'head', { radial: 24, n: 26 });
+// A round head (the only separate piece)
+const HEAD = lathe(Array.from({ length: 9 }, (_, i) => {
+  const a = (i / 8) * Math.PI;
+  return [Math.sin(a) * HEAD_R, -Math.cos(a) * HEAD_R];
+}), 'head', { radial: 24, n: 26 });
 
 // A generous fixed bounding volume (covers every pose) so the renderer and
 // raycaster never need to re-measure the bent body.
 const BODY_SPHERE = new THREE.Sphere(new THREE.Vector3(0, 0.75, 0), 1.3);
+const _up = new THREE.Vector3();
+const _qi = new THREE.Quaternion();
+const _qa = new THREE.Quaternion();
+const _eu = new THREE.Euler();
 
 // ---------------------------------------------------------------------------
 // Poses. Joint angles in radians, given for the left side ([x, y, z]); the
 // right side mirrors them unless given explicitly (e.g. "hipR").
 // x: + bends forward for spine/neck/knee-back; - swings arm/leg forward.
+// el / kn are the whole bend of the elbow / knee (spread along the limb).
+// speed: how fast you can move in it. still: no walking in it. lie: lying down (1 on the back,
+// -1 face down). The height the hips sit at is worked out (lowest point on the floor).
 export const POSES = [
-  { key: 'stand', label: 'Stand', icon: '🧍', j: { sh: [0.05, 0, 0.1], el: [-0.12, 0, 0], hip: [0, 0, 0.03] } },
-  { key: 'crouch', label: 'Crouch', icon: '🦆', j: { spine: [0.35, 0, 0], neck: [-0.25, 0, 0], sh: [-0.55, 0, 0.12], el: [-0.9, 0, 0], hip: [-1.25, 0, 0.14], kn: [2.05, 0, 0] } },
-  { key: 'kneel', label: 'Kneel', icon: '🧎', j: { spine: [0.05, 0, 0], sh: [-0.15, 0, 0.1], el: [-0.6, 0, 0], hip: [0, 0, 0.06], kn: [1.57, 0, 0], anL: [0.7, 0, 0], hipR: [-1.45, 0, -0.06], knR: [1.45, 0, 0] } },
-  { key: 'sit', label: 'Sit', icon: '🪑', j: { sh: [-0.35, 0, 0.08], el: [-0.95, 0, 0], hip: [-1.57, 0, 0.08], kn: [1.57, 0, 0] } },
-  { key: 'floor', label: 'Floor', icon: '🧘', j: { spine: [-0.1, 0, 0], sh: [0.55, 0, 0.2], el: [0, 0, 0], hip: [-1.48, 0, 0.16], kn: [0.12, 0, 0] }, minY: 0.18 },
-  { key: 'ball', label: 'Ball', icon: '⚪', j: { spine: [0.8, 0, 0], neck: [0.55, 0, 0], sh: [-1.25, 0, -0.25], el: [-1.2, 0, 0], hip: [-2.3, 0, 0.12], kn: [2.6, 0, 0] }, minY: 0.18 },
-  { key: 'lie', label: 'Lie', icon: '🛌', lie: 1, j: { sh: [0, 0, 0.14], el: [-0.1, 0, 0], hip: [0, 0, 0.05], an: [0.6, 0, 0] } },
-  { key: 'prone', label: 'Prone', icon: '🐊', lie: -1, j: { sh: [0, 0, 0.14], hip: [0, 0, 0.05], an: [1.2, 0, 0] } },
-  { key: 'star', label: 'Star', icon: '⭐', j: { sh: [0, 0, 1.5], el: [0, 0, 0], hip: [0, 0, 0.32] } },
-  { key: 'reach', label: 'Reach', icon: '🙌', j: { sh: [0, 0, 2.95], el: [0, 0, 0], hip: [0, 0, 0.02], an: [0.45, 0, 0] } },
+  { key: 'stand', label: 'Stand', icon: '🧍', speed: 1, j: { sh: [0.02, 0, 0.13], el: [-0.12, 0, 0], hip: [0, 0, 0.02] } },
+  { key: 'handsup', label: 'Hands up', icon: '🙌', speed: 0.9, j: { sh: [0, 0, 1.42], el: [0, 0, 1.6], hip: [0, 0, 0.02] } },
+  { key: 'cheer', label: 'Cheer', icon: '🙆', speed: 0.9, j: { sh: [0, 0, 2.55], el: [0, 0, 0.1], hip: [0, 0, 0.02] } },
+  { key: 'hoop', label: 'Hoop', icon: '⭕', speed: 0.9, j: { sh: [0, 0, 2.62], el: [0, 0, 1.15], hip: [0, 0, 0.02] } },
+  { key: 'star', label: 'Star', icon: '⭐', speed: 0.8, j: { sh: [0, 0, 2.25], el: [0, 0, 0], hip: [0, 0, 0.34] } },
+  { key: 'bend', label: 'Bend', icon: '🙇', speed: 0.6, j: { spine: [0.95, 0, 0], neck: [-0.5, 0, 0], sh: [-0.8, 0, 0.12], el: [-0.25, 0, 0], hip: [-0.5, 0, 0.06], kn: [0.7, 0, 0] } },
+  { key: 'kneel', label: 'Kneel', icon: '🧎', speed: 0.35, still: true, j: { spine: [0.08, 0, 0], sh: [-0.45, 0, 0.1], el: [-0.75, 0, 0], hip: [-1.45, 0, 0.07], kn: [2.95, 0, 0] } },
+  { key: 'curl', label: 'Curl', icon: '🥚', speed: 0.3, still: true, j: { spine: [1.45, 0, 0], neck: [0.35, 0, 0], sh: [-0.85, 0, 0.12], el: [-0.35, 0, 0], hip: [-2.55, 0, 0.1], kn: [2.95, 0, 0] } },
+  { key: 'crouch', label: 'Crouch', icon: '🦆', speed: 0.6, j: { spine: [0.35, 0, 0], neck: [-0.25, 0, 0], sh: [-0.55, 0, 0.12], el: [-0.9, 0, 0], hip: [-1.25, 0, 0.14], kn: [2.05, 0, 0] } },
+  { key: 'sit', label: 'Sit', icon: '🪑', speed: 0.45, j: { sh: [-0.35, 0, 0.08], el: [-0.95, 0, 0], hip: [-1.57, 0, 0.08], kn: [1.57, 0, 0] } },
+  { key: 'lie', label: 'Lie', icon: '🛌', speed: 0.3, lie: 1, j: { neck: [0.45, 0, 0], sh: [0, 0, 0.14], el: [-0.1, 0, 0], hip: [0, 0, 0.05] } },
+  { key: 'prone', label: 'Prone', icon: '🐊', speed: 0.35, lie: -1, j: { neck: [-0.45, 0, 0], sh: [0, 0, 0.14], hip: [0, 0, 0.05] } },
 ];
 
-const JOINTS = ['spine', 'neck', 'shL', 'elL', 'wrL', 'shR', 'elR', 'wrR', 'hipL', 'knL', 'anL', 'hipR', 'knR', 'anR'];
+const JOINTS = ['spine', 'neck', 'shL', 'elL', 'shR', 'elR', 'hipL', 'knL', 'hipR', 'knR'];
 const NJ = JOINTS.length;
-// pose vector layout: [joint xyz * NJ, hipsY, bodyRotX, bodyY]
-const VLEN = NJ * 3 + 3;
+// pose vector layout: [joint xyz * NJ, hipsY, bodyRotX, bodyY, bodyRotY]
+const VLEN = NJ * 3 + 4;
+const HY = NJ * 3; // index of hipsY
+// lying on your back or front: how high the body sits (measured: see the end of this file)
+const LIE_Y = TORSO_D * SCALE;
 
-function poseVector(p) {
+function poseVector(p, stuck = false) {
   const v = new Float32Array(VLEN);
   const j = p.j;
   const get = (k) => j[k] || [0, 0, 0];
@@ -196,34 +232,30 @@ function poseVector(p) {
     neck: get('neck'),
     shL: get('sh'),
     elL: get('el'),
-    wrL: get('wr'),
     shR: j.shR || mirror(get('sh')),
     elR: j.elR || mirror(get('el')),
-    wrR: j.wrR || mirror(get('wr')),
     hipL: get('hip'),
     knL: get('kn'),
     hipR: j.hipR || mirror(get('hip')),
     knR: j.knR || mirror(get('kn')),
   };
-  // keep feet flat on the floor unless the pose says otherwise ("an" = both, "anL"/"anR" = one)
-  map.anL = j.anL || j.an || [-(map.hipL[0] + map.knL[0]), 0, 0];
-  map.anR = j.anR || (j.an ? mirror(j.an) : [-(map.hipR[0] + map.knR[0]), 0, 0]);
   JOINTS.forEach((name, i) => v.set(map[name], i * 3));
-  const drop = (hip, kn) => (THIGH * Math.cos(hip[0]) + SHIN * Math.cos(hip[0] + kn[0])) * Math.cos(hip[2]) + ANKLE_H;
-  let hipsY = Math.max(drop(map.hipL, map.knL), drop(map.hipR, map.knR)) + HIP_DROP;
-  hipsY = Math.max(hipsY, p.minY || 0);
-  if (p.lie) {
-    v[NJ * 3] = 0;
-    v[NJ * 3 + 1] = (-Math.PI / 2) * p.lie;
-    v[NJ * 3 + 2] = 0.125 * SCALE;
+  // (the hips height is measured once the figure exists: see the end of this file)
+  if (p.lie && !stuck) {
+    v[HY] = 0;
+    v[HY + 1] = (-Math.PI / 2) * p.lie;
+    v[HY + 2] = LIE_Y;
   } else {
-    v[NJ * 3] = hipsY;
-    v[NJ * 3 + 1] = 0;
-    v[NJ * 3 + 2] = 0;
+    v[HY] = REST_HIPS;
+    // stuck flat to something: lying face down turns round to face it
+    v[HY + 3] = p.lie < 0 ? Math.PI : 0;
   }
   return v;
 }
-for (const p of POSES) p.vec = poseVector(p);
+for (const p of POSES) {
+  p.vec = poseVector(p);
+  p.svec = poseVector(p, true); // stuck flat to a wall, the ceiling or a table top
+}
 
 // Collision box: half the visible width and half the visible depth, turned
 // with the player's facing. Pressing into a wall from any side sinks up to
@@ -297,7 +329,7 @@ export class Avatar {
     this.skin.boundingSphere = BODY_SPHERE.clone();
     this.skin.frustumCulled = true;
     this.head = new THREE.Mesh(HEAD, this.material);
-    this.head.position.set(0, 0.165, 0);
+    this.head.position.set(0, HEAD_UP, 0);
     this.j.neck.add(this.head);
     this.head.userData.region = 'head';
     this.meshes = [this.skin, this.head];
@@ -310,9 +342,9 @@ export class Avatar {
     this.blaster = makeBlaster(HUE_COLORS[hue % HUE_COLORS.length]);
     this.blaster.scale.setScalar(0.75);
     this.blaster.rotation.x = Math.PI / 2;
-    this.blaster.position.set(0, -0.1, 0.02);
+    this.blaster.position.set(0, -(ARM_LEN - ARM_BEND[2]) + 0.06, 0.02);
     this.blaster.visible = false;
-    this.j.wrR.add(this.blaster);
+    this.j.aR3.add(this.blaster);
 
     this.arrow = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.5, 12), new THREE.MeshBasicMaterial({ color: '#ffd60a' }));
     this.arrow.rotation.x = Math.PI;
@@ -320,6 +352,7 @@ export class Avatar {
     this.root.add(this.arrow);
 
     this.pose = 0;
+    this.stuck = false; // stuck flat to a wall, the ceiling or a table top
     this.cur = new Float32Array(POSES[0].vec);
     this.walkT = Math.random() * 10;
     this.walkAmt = 0;
@@ -333,7 +366,19 @@ export class Avatar {
   }
 
   get height() {
-    return this.disguise ? this.propH : (POSES[this.pose] || POSES[0]).h;
+    const p = POSES[this.pose] || POSES[0];
+    return this.disguise ? this.propH : this.stuck ? p.sh : p.h;
+  }
+
+  // The middle of the figure in the world (wherever it's stuck, whichever way up).
+  centerPoint(out = new THREE.Vector3()) {
+    this.root.updateMatrixWorld();
+    return this.root.localToWorld(out.set(0, this.height / 2, 0));
+  }
+
+  // Stuck flat to a surface: lying poses lie flat against it instead of on the floor.
+  setStuck(on) {
+    this.stuck = !!on;
   }
 
   // Prop Blind: show an everyday thing instead of the mannequin (null = back to the mannequin).
@@ -403,51 +448,77 @@ export class Avatar {
   setPose(i, instant = false) {
     this.pose = Math.max(0, Math.min(POSES.length - 1, i | 0));
     if (instant) {
-      this.cur.set(POSES[this.pose].vec);
+      this.cur.set(this.stuck ? POSES[this.pose].svec : POSES[this.pose].vec);
       this.applyPose(0);
     }
   }
 
-  // Write the current pose vector (plus walk swing) onto the bones.
+  // Write the current pose vector (plus walk swing) onto the bones. The back bends over two
+  // bones and each elbow and knee over three, so they curve rather than fold.
   applyPose(walk) {
     const c = this.cur;
     const J = this.j;
-    for (let i = 0; i < NJ; i++) J[JOINTS[i]].rotation.set(c[i * 3], c[i * 3 + 1], c[i * 3 + 2]);
+    const rot = (b, i, k = 1) => b.rotation.set(c[i] * k, c[i + 1] * k, c[i + 2] * k);
+    rot(J.spine, 0, 0.5);
+    rot(J.chest, 0, 0.5);
+    rot(J.neck, 3);
+    for (const [S, o] of [['L', 6], ['R', 12]]) {
+      rot(J[`sh${S}`], o);
+      for (let k = 1; k <= 3; k++) rot(J[`a${S}${k}`], o + 3, 1 / 3);
+    }
+    for (const [S, o] of [['L', 18], ['R', 24]]) {
+      rot(J[`hip${S}`], o);
+      for (let k = 1; k <= 3; k++) rot(J[`k${S}${k}`], o + 3, 1 / 3);
+    }
     if (walk) {
       const s = Math.sin(this.walkT) * walk;
-      const lift = (v) => Math.max(0, v) * walk;
+      const lift = (v) => Math.max(0, v) * walk * (0.7 / 3);
       J.hipL.rotation.x += s * 0.55;
       J.hipR.rotation.x -= s * 0.55;
-      J.knL.rotation.x += lift(-Math.sin(this.walkT)) * 0.7;
-      J.knR.rotation.x += lift(Math.sin(this.walkT)) * 0.7;
+      for (let k = 1; k <= 3; k++) {
+        J[`kL${k}`].rotation.x += lift(-Math.sin(this.walkT));
+        J[`kR${k}`].rotation.x += lift(Math.sin(this.walkT));
+      }
       J.shL.rotation.x -= s * 0.45;
       J.shR.rotation.x += s * 0.45;
     }
     if (this.kind === 'seeker') {
       // hold the blaster forward
       J.shR.rotation.set(-1.35, 0, -0.05);
-      J.elR.rotation.set(-0.15, 0, 0);
+      for (let k = 1; k <= 3; k++) J[`aR${k}`].rotation.set(-0.05, 0, 0);
     }
-    J.hips.position.y = c[NJ * 3] + Math.abs(Math.sin(this.walkT)) * 0.03 * walk;
-    this.body.rotation.x = c[NJ * 3 + 1];
-    this.body.position.y = c[NJ * 3 + 2];
+    J.hips.position.y = c[HY] + Math.abs(Math.sin(this.walkT)) * 0.03 * walk;
+    this.body.rotation.set(c[HY + 1], c[HY + 3], 0);
+    this.body.position.y = c[HY + 2];
   }
 
   update(dt, t, moving = false) {
-    const target = POSES[this.pose].vec;
+    const P = POSES[this.pose];
+    const target = this.stuck ? P.svec : P.vec;
     const k = 1 - Math.exp(-dt * 12);
     const c = this.cur;
     for (let i = 0; i < VLEN; i++) c[i] += (target[i] - c[i]) * k;
-    const canWalk = !POSES[this.pose].lie && this.pose !== 5 && this.pose !== 4;
+    const canWalk = !P.lie && !P.still && !this.stuck;
     const want = moving && canWalk ? 1 : 0;
     this.walkAmt += (want - this.walkAmt) * Math.min(1, dt * 10);
     if (this.walkAmt > 0.01) this.walkT += dt * 9;
     this.applyPose(this.walkAmt > 0.01 ? this.walkAmt : 0);
     const top = this.height;
-    if (this.tag) this.tag.position.set(0, top + 0.3, 0);
-    if (this.arrow.visible) {
-      this.arrow.position.set(0, top + 0.7 + Math.sin(t * 5) * 0.12, 0);
-      this.arrow.rotation.y = t * 2;
+    // (the name tag and the found-arrow stay upright over the figure, however it's stuck)
+    const q = this.root.quaternion;
+    if (Math.abs(q.x) < 1e-4 && Math.abs(q.z) < 1e-4) {
+      if (this.tag) this.tag.position.set(0, top + 0.3, 0);
+      if (this.arrow.visible) {
+        this.arrow.position.set(0, top + 0.7 + Math.sin(t * 5) * 0.12, 0);
+        this.arrow.rotation.set(Math.PI, t * 2, 0);
+      }
+    } else {
+      this.centerPoint(_up);
+      if (this.tag) this.root.worldToLocal(this.tag.position.copy(_up).setY(_up.y + 0.75));
+      if (this.arrow.visible) {
+        this.root.worldToLocal(this.arrow.position.copy(_up).setY(_up.y + 1.15 + Math.sin(t * 5) * 0.12));
+        this.arrow.quaternion.copy(_qi.copy(q).invert()).multiply(_qa.setFromEuler(_eu.set(Math.PI, t * 2, 0)));
+      }
     }
   }
 
@@ -666,20 +737,36 @@ export class Avatar {
   }
 }
 
-// Measure each pose once (height for cameras/collisions, half-width/depth).
+// Measure each pose once: first set the hips so its lowest point is on the floor, then its
+// height (for cameras and collisions) and half-width/depth; and the same stuck flat to a surface
+// (sh: length along the surface, sback: how far the root sits off the surface).
 {
   const probe = new Avatar('probe', { name: '' });
-  probe.j.wrR.remove(probe.blaster);
+  probe.j.aR3.remove(probe.blaster);
   const box = new THREE.Box3();
-  for (let i = 0; i < POSES.length; i++) {
+  const measure = (i, stuck) => {
+    probe.setStuck(stuck);
     probe.setPose(i, true);
     probe.root.updateMatrixWorld(true);
     probe.skin.computeBoundingBox();
-    box.setFromObject(probe.body);
+    return box.setFromObject(probe.body);
+  };
+  for (let i = 0; i < POSES.length; i++) {
     const p = POSES[i];
+    for (const stuck of [false, true]) {
+      const v = stuck ? p.svec : p.vec;
+      if (stuck || !p.lie) v[HY] = REST_HIPS - measure(i, stuck).min.y / SCALE;
+      else v[HY + 2] -= measure(i, false).min.y;
+    }
+    measure(i, false);
     p.h = Math.max(0.3, box.max.y);
     p.hx = Math.max(Math.abs(box.min.x), box.max.x);
     p.hz = Math.max(Math.abs(box.min.z), box.max.z);
+    measure(i, true);
+    p.sh = Math.max(0.3, box.max.y);
+    p.sback = -box.min.z;
+    p.sfront = box.max.z;
+    p.shx = Math.max(Math.abs(box.min.x), box.max.x);
   }
   probe.dispose();
 }

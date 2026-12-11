@@ -1,11 +1,77 @@
 // Paint mode: orbit around your own character and paint it.
 import * as THREE from 'three';
 import { sampleHit } from './world.js';
+import { POSES } from './avatar.js';
 
-const SIZES = [5, 10, 18, 30];
+const SIZE_MIN = 3; // brush radius range (texture pixels)
+const SIZE_MAX = 40;
 const PALETTE = ['#ffffff', '#d9d9d9', '#8c8c8c', '#3a3a3a', '#111111', '#e63946', '#f4a261', '#ffd166', '#8ac926', '#2a9d8f', '#219ebc', '#3d5a80', '#6a4c93', '#ff99c8', '#8d5524', '#c9a27e'];
 
 const $ = (id) => document.getElementById(id);
+
+// ------------------------------------------------------------------ colour names
+// Everyday words for any colour ("Dark olive", "Pale pink", "Bluish grey") instead of hex codes.
+const HUE_NAMES = [[12, 'red'], [24, 'red-orange'], [41, 'orange'], [66, 'yellow'], [85, 'lime'], [150, 'green'], [165, 'sea green'], [188, 'teal'], [210, 'sky blue'], [245, 'blue'], [262, 'indigo'], [285, 'violet'], [300, 'purple'], [335, 'magenta'], [350, 'rose'], [361, 'red']];
+const hueName = (h) => HUE_NAMES.find(([end]) => h < end)[1];
+
+function toHSL(hex) {
+  const n = parseInt(String(hex).replace('#', '').padEnd(6, '0').slice(0, 6), 16) || 0;
+  const r = ((n >> 16) & 255) / 255;
+  const g = ((n >> 8) & 255) / 255;
+  const b = (n & 255) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  let h = 0;
+  let s = 0;
+  if (d > 1e-6) {
+    s = d / (1 - Math.abs(2 * l - 1));
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+  }
+  return [h, s, l, d];
+}
+
+export function colorName(hex) {
+  const [h, s, l, chroma] = toHSL(hex);
+  let name;
+  if (chroma < 0.06 || s < 0.08) {
+    // greys
+    if (l < 0.09) name = 'black';
+    else if (l < 0.25) name = 'charcoal';
+    else if (l < 0.45) name = 'dark grey';
+    else if (l < 0.68) name = 'grey';
+    else if (l < 0.9) name = 'light grey';
+    else name = 'white';
+  } else if (chroma < 0.13 && l > 0.12 && l < 0.8) {
+    // nearly grey, with a tint
+    const tint = h < 20 || h >= 330 ? 'reddish' : h < 50 ? 'brownish' : h < 70 ? 'yellowish' : h < 170 ? 'greenish' : h < 260 ? 'bluish' : 'purplish';
+    name = `${tint} ${l < 0.35 ? 'dark grey' : l > 0.7 ? 'light grey' : 'grey'}`;
+  } else if (h >= 12 && h < 50 && l < 0.45) name = l < 0.2 ? 'dark brown' : h < 22 ? 'reddish brown' : 'brown';
+  else if (h >= 12 && h < 65 && l >= 0.8) name = h < 34 ? 'peach' : 'cream';
+  else if (h >= 15 && h < 50 && s < 0.55 && l >= 0.5) name = l < 0.66 ? 'tan' : 'beige';
+  else if (h >= 50 && h < 85 && l < 0.36) name = l < 0.2 ? 'dark olive' : 'olive';
+  else if (h >= 210 && h < 262 && l < 0.26) name = 'navy';
+  else if (h >= 170 && h < 200 && l >= 0.45 && l < 0.8 && s > 0.6) name = 'cyan';
+  else if ((h >= 345 || h < 12) && l < 0.28) name = 'maroon';
+  else if ((h >= 315 || h < 12) && l >= 0.72) name = l > 0.88 ? 'pale pink' : 'pink';
+  else if (h >= 262 && h < 315 && l >= 0.74) name = 'lavender';
+  else if (h >= 85 && h < 188 && l >= 0.8) name = 'mint';
+  else {
+    const mods = [];
+    if (l < 0.2) mods.push('very dark');
+    else if (l < 0.35) mods.push('dark');
+    else if (l > 0.86) mods.push('pale');
+    else if (l > 0.68) mods.push('light');
+    if (s < 0.3 && l <= 0.86) mods.push('muted');
+    else if (s > 0.85 && l > 0.42 && l < 0.62) mods.push('bright');
+    name = [...mods, hueName(h)].join(' ');
+  }
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
 
 export class Painter {
   constructor({ camera, world, input, sfx, others, onChange, onTurn, onClose, toast }) {
@@ -19,6 +85,7 @@ export class Painter {
     this.recent = [];
     this.undoStack = [];
     this.orbit = { yaw: 0, pitch: 0.2, dist: 2.6 };
+    this.minPitch = -0.6;
     this.pointers = new Map();
     this.press = null;
     this.pinch = null;
@@ -33,12 +100,12 @@ export class Painter {
       const b = document.createElement('button');
       b.className = 'swatch';
       b.style.background = c;
-      b.title = c;
+      b.title = colorName(c);
       b.addEventListener('click', () => this.setColor(c));
       pal.appendChild(b);
     }
     document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => this.clickTool(b.dataset.tool)));
-    document.querySelectorAll('[data-size]').forEach((b) => b.addEventListener('click', () => this.setSize(Number(b.dataset.size))));
+    $('sizeRange').addEventListener('input', (e) => this.setSize(Number(e.target.value)));
     $('colorInput').addEventListener('input', (e) => this.setColor(e.target.value));
     $('undoBtn').addEventListener('click', () => this.undo());
     $('doneBtn').addEventListener('click', () => this.onClose());
@@ -54,7 +121,7 @@ export class Painter {
     });
     this.setColor(this.color);
     this.setTool('brush');
-    this.setSize(1);
+    this.setSize(10);
   }
 
   // Tapping the active brush/spray again puts it down and switches to Move.
@@ -78,15 +145,23 @@ export class Painter {
     $('paintHint').textContent = hints[t];
   }
 
-  setSize(i) {
-    this.size = i;
-    document.querySelectorAll('[data-size]').forEach((b) => b.classList.toggle('on', Number(b.dataset.size) === i));
+  // Brush size: a radius from the slider, shown as a dot that grows with it.
+  setSize(r) {
+    this.size = Math.min(SIZE_MAX, Math.max(SIZE_MIN, Math.round(r) || 10));
+    $('sizeRange').value = String(this.size);
+    const d = Math.round(4 + ((this.size - SIZE_MIN) / (SIZE_MAX - SIZE_MIN)) * 24);
+    const dot = $('sizeDot');
+    dot.style.width = dot.style.height = `${d}px`;
   }
 
   setColor(c) {
     this.color = c;
     $('curSwatch').style.background = c;
     $('colorInput').value = c;
+    $('sizeDot').style.background = c;
+    const name = colorName(c);
+    $('colorName').textContent = name;
+    $('curSwatch').title = `${name}: choose any colour`;
   }
 
   shiftColor(amt) {
@@ -105,18 +180,20 @@ export class Painter {
       const b = document.createElement('button');
       b.className = 'swatch';
       b.style.background = rc;
-      b.title = rc;
+      b.title = colorName(rc);
       b.addEventListener('click', () => this.setColor(rc));
       box.appendChild(b);
     }
   }
 
-  open(avatar, facing) {
+  open(avatar, facing, view = {}) {
     this.avatar = avatar;
     this.active = true;
     this.undoStack = [];
     this.orbit.yaw = facing; // look at the front of the blob
-    this.orbit.pitch = avatar.pose === 3 ? 1.1 : 0.2;
+    this.orbit.pitch = view.pitch ?? (POSES[avatar.pose]?.key === 'sit' ? 1.1 : 0.2);
+    // stuck to a ceiling you need to look up at it
+    this.minPitch = avatar.stuck ? -1.4 : -0.6;
     this.orbit.dist = 2.6;
     this.input.capture = this;
     $('paintPanel').classList.remove('hidden');
@@ -168,7 +245,7 @@ export class Painter {
       this.pushUndo();
       stroke.painted = true;
     }
-    const r = SIZES[this.size];
+    const r = this.size;
     const spray = this.tool === 'spray';
     this.avatar.dab(hit, spray ? r * 1.6 : r, this.color, spray);
     return true;
@@ -185,7 +262,7 @@ export class Painter {
     this.setColor(c);
     this.addRecent(c);
     this.sfx.pick();
-    this.toast(`Picked ${c}`);
+    this.toast(`Picked ${colorName(c).toLowerCase()}`);
     this.setTool(this.lastPaintTool);
   }
 
@@ -228,7 +305,7 @@ export class Painter {
       const mx = (a.x + b.x) / 2;
       const my = (a.y + b.y) / 2;
       this.orbit.yaw -= (mx - this.pinch.mx) * 0.009;
-      this.orbit.pitch = Math.min(1.45, Math.max(-0.6, this.orbit.pitch + (my - this.pinch.my) * 0.007));
+      this.orbit.pitch = Math.min(1.45, Math.max(this.minPitch, this.orbit.pitch + (my - this.pinch.my) * 0.007));
       this.pinch.mx = mx;
       this.pinch.my = my;
       return;
@@ -246,7 +323,7 @@ export class Painter {
       if (p.mode !== 'orbit' && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 8) p.mode = 'orbit';
       if (p.mode === 'orbit') {
         this.orbit.yaw -= dx * 0.009;
-        this.orbit.pitch = Math.min(1.45, Math.max(-0.6, this.orbit.pitch + dy * 0.007));
+        this.orbit.pitch = Math.min(1.45, Math.max(this.minPitch, this.orbit.pitch + dy * 0.007));
       }
     }
     p.x = e.clientX;
@@ -284,9 +361,7 @@ export class Painter {
   // ----------------------------------------------------------- camera
   update() {
     if (!this.avatar) return;
-    const root = this.avatar.root.position;
-    const h = this.avatar.height;
-    const center = new THREE.Vector3(root.x, root.y + h / 2, root.z);
+    const center = this.avatar.centerPoint();
     const o = this.orbit;
     const dir = new THREE.Vector3(Math.sin(o.yaw) * Math.cos(o.pitch), Math.sin(o.pitch), Math.cos(o.yaw) * Math.cos(o.pitch));
     let dist = o.dist;

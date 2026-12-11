@@ -29,6 +29,75 @@ function ring(n, r, cx = 0, cz = 0, y = 0, offset = 0) {
   });
 }
 
+// ---- ceilings ----
+// Ceilings are stickable (hiders can stick themselves to them) and cast no shadow, so the rooms
+// keep the daylight they had. A slab over [x0,x1]x[z0,z1] with its underside at y, finished
+// with `under` (and a plain top).
+function ceiling(K, x0, x1, z0, z1, y, under, t = 0.2) {
+  const top = K.col('#9a968f');
+  K.box((x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, t, z1 - z0, [top, top, top, under, top, top], { y, cast: false });
+}
+
+// Something that gives off its own light (skylights, light panels, bulbs): unshaded.
+function glow(K, color, canvas = null) {
+  const m = new K.THREE.MeshBasicMaterial({ color });
+  if (canvas) m.map = K.texMat(canvas, 1).map;
+  return m;
+}
+
+// A flat panel facing down, just under a ceiling at y.
+function downPanel(K, x, z, w, d, y, mat) {
+  const g = new K.THREE.PlaneGeometry(w, d);
+  g.rotateX(Math.PI / 2);
+  const m = new K.THREE.Mesh(g, mat);
+  m.position.set(x, y, z);
+  K.root.add(m);
+  return m;
+}
+
+// Skylight glass: bright sky behind a grid of glazing bars.
+function skylightCanvas() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 128, 128);
+  gr.addColorStop(0, '#ffffff');
+  gr.addColorStop(1, '#d3e9f8');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = '#8d99a6';
+  g.lineWidth = 4;
+  for (const v of [2, 64, 126]) {
+    g.beginPath();
+    g.moveTo(v, 0);
+    g.lineTo(v, 128);
+    g.moveTo(0, v);
+    g.lineTo(128, v);
+    g.stroke();
+  }
+  return c;
+}
+
+// A brass chandelier hanging from a ceiling at `top`: a rose, a rod, four arms with candle bulbs.
+function chandelier(K, x, z, top, { drop = 0.6, r = 0.42 } = {}) {
+  const { box, cyl, sphere, col } = K;
+  const brass = col('#b8893a');
+  const wax = col('#f6f1e4');
+  const bulb = glow(K, '#ffe7a8');
+  const o = { collide: false, cast: false };
+  cyl(x, z, 0.16, 0.2, 0.06, brass, { ...o, y: top - 0.06 });
+  cyl(x, z, 0.018, 0.018, drop, brass, { ...o, y: top - drop });
+  const y = top - drop;
+  sphere(x, y - 0.04, z, 0.11, brass, o);
+  box(x, z, r * 2, 0.035, 0.035, brass, { ...o, y: y - 0.02 });
+  box(x, z, 0.035, 0.035, r * 2, brass, { ...o, y: y - 0.02 });
+  for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r]]) {
+    cyl(x + dx, z + dz, 0.06, 0.04, 0.05, brass, { ...o, y: y - 0.01 });
+    cyl(x + dx, z + dz, 0.025, 0.025, 0.12, wax, { ...o, y: y + 0.03 });
+    sphere(x + dx, y + 0.19, z + dz, 0.035, bulb, o);
+  }
+}
+
 // =============================================================================
 // COURTYARD — outdoor plaza with five themed zones
 // =============================================================================
@@ -233,6 +302,20 @@ function courtyard(K) {
   box(-4, -9.6, 1.6, 0.9, 1.0, M.crate);
   box(4.2, 9.5, 1.1, 1.1, 1.1, M.crate);
 
+  // ---- a glass roof at the height of the walls, on steel girders and timber purlins ----
+  W.wallH = WH;
+  const glass = K.lowSpec
+    ? new K.THREE.MeshLambertMaterial({ color: '#d4ecf7', transparent: true, opacity: 0.2, depthWrite: false })
+    : new K.THREE.MeshStandardMaterial({ color: '#d4ecf7', transparent: true, opacity: 0.18, depthWrite: false, roughness: 0.08, metalness: 0 });
+  box(0, 0, L * 2, 0.12, L * 2, glass, { y: WH, cast: false });
+  const girder = col('#46555c');
+  for (let x = -22.5; x <= 22.5; x += 7.5) box(x, 0, 0.3, 0.5, L * 2, girder, { y: WH - 0.5 });
+  for (let z = -27; z <= 27; z += 3) box(0, z, L * 2, 0.16, 0.12, M.woodLight, { y: WH - 0.16, collide: false });
+  for (const sd of [-1, 1]) {
+    box(0, sd * (L - 0.15), L * 2, 0.3, 0.3, girder, { y: WH - 0.3, collide: false });
+    box(sd * (L - 0.15), 0, 0.3, 0.3, L * 2, girder, { y: WH - 0.3, collide: false });
+  }
+
   W.hiderSpawns = [[-28.5, -21], [-20, -14.2], [-11.5, -25], [12, -28.6], [28.5, -21], [19.8, -14], [-28.6, 27.5], [-12, 22.5], [-19.5, 23.5], [28.5, 28.5], [11.5, 28.6], [18, 12.5], [-3, -27.5], [3, 27.5], [-27.5, -7.5], [27.5, 7.5]];
   W.seekerSpawns = ring(8, 4.2, 0, 0, 0, Math.PI / 8);
   W.lobbySpawns = ring(12, 9.2);
@@ -327,6 +410,29 @@ function gallery(K) {
   P.plant(K, -19, -13, { y: F2, type: 'tall' });
   P.plant(K, 19, -13, { y: F2, type: 'tall' });
   P.easel(K, -3.5, -12.6, 0, 5, { y: F2 });
+
+  // ---- ceiling: plaster coffers on a grid of beams, with a skylight over the middle ----
+  W.wallH = H;
+  ceiling(K, -X, X, -Z, Z, H, M.plasterWhite);
+  const beam = col('#e8e1cf');
+  const BD = 0.45;
+  for (let z = -Z + 4; z < Z; z += 4) box(0, z, X * 2, BD, 0.3, beam, { y: H - BD, cast: false });
+  for (let x = -X + 4; x < X; x += 4) box(x, 0, 0.3, BD, Z * 2, beam, { y: H - BD, cast: false });
+  const sky = glow(K, '#ffffff', skylightCanvas());
+  for (const x of [-2, 2]) for (const z of [0, 4]) downPanel(K, x, z, 3.7, 3.7, H - 0.02, sky);
+  // a gold rosette in the middle of every other coffer
+  const gold = col('#e2c77e');
+  const goldDark = col('#b88f3a');
+  for (let i = 0; i < X / 2; i++) {
+    for (let j = 0; j < Z / 2; j++) {
+      const x = -X + 2 + i * 4;
+      const z = -Z + 2 + j * 4;
+      if (Math.abs(x) < 4 && z > -2 && z < 6) continue; // the skylight
+      if ((i + j) % 2 !== 0) continue;
+      K.cyl(x, z, 0.42, 0.48, 0.05, gold, { y: H - 0.05, collide: false, cast: false });
+      K.cyl(x, z, 0.18, 0.26, 0.1, goldDark, { y: H - 0.15, collide: false, cast: false, seg: 12 });
+    }
+  }
 
   W.hiderSpawns = [[-17, -4], [17, -4], [-10, 10], [10, 10], [-5, 12.6], [5, 12.6], [-9, -6.5], [9, -6.5], [-17, -12, F2], [17, -12, F2], [-8, -12.6, F2], [8, -12.6, F2], [-17, 1.5, F2], [17, 1.5, F2], [3, -12.4, F2], [-12, 8]];
   W.seekerSpawns = ring(8, 2.0);
@@ -546,6 +652,27 @@ function mansion(K) {
   P.bookshelf(K, -3.66, 8.5, 1, { y: F2, w: 1.6, h: 1.85 });
   P.rug(K, 0.5, -6, 2.4, 7, M.carpetBlue, { y: F2 });
 
+  // ---- ceilings: plaster with a moulded edge, timber beams over the bedrooms, chandeliers ----
+  const TOP = 7.4;
+  W.wallH = TOP;
+  ceiling(K, -X, X, -Z, Z, TOP, M.plasterWhite);
+  for (let x = -14.5; x <= -5.5; x += 1.8) box(x, 0, 0.22, 0.28, Z * 2, M.woodDark, { y: TOP - 0.28, cast: false });
+  const mould = col('#f4efe2');
+  for (const [y, h] of [[TOP, 0.16], [F2 - 0.3, 0.12]]) {
+    for (const sd of [-1, 1]) {
+      box(0, sd * (Z - 0.06), X * 2, h, 0.12, mould, { y: y - h, collide: false, cast: false });
+      box(sd * (X - 0.06), 0, 0.12, h, Z * 2, mould, { y: y - h, collide: false, cast: false });
+    }
+  }
+  chandelier(K, 0.5, 7.6, TOP, { drop: 1.1, r: 0.55 }); // over the stairwell
+  chandelier(K, 10.5, 6, TOP);
+  chandelier(K, 10.5, -6, TOP, { drop: 0.5, r: 0.32 });
+  chandelier(K, -10.4, -6, TOP, { drop: 0.5 });
+  chandelier(K, -10.4, 6, TOP, { drop: 0.5 });
+  chandelier(K, 0.5, -6, F2 - 0.3, { drop: 0.45 }); // hall
+  chandelier(K, 10.5, 6, F2 - 0.3, { drop: 0.45 }); // dining
+  chandelier(K, -10, -6, F2 - 0.3, { drop: 0.45, r: 0.34 }); // living
+
   W.hiderSpawns = [[-14, -10.5], [-6, -1.5], [-15, 1.2], [-6, 11], [-3.2, -11], [6.2, -1.2], [15, -4], [6.2, 11], [15, 11], [-15, -11, F2], [-5.5, -1.2, F2], [-15, 11, F2], [-5.5, 1.3, F2], [6.2, -11, F2], [15, 1, F2], [6.2, 11, F2]];
   W.seekerSpawns = ring(8, 1.5, 0.5, -5);
   W.lobbySpawns = ring(10, 2.8, 0.5, -5, 0, 0.3);
@@ -680,6 +807,17 @@ function market(K) {
   K.panel(-6, 2.6, Z - 0.02, 1.6, 2.24, K.clampMat(TX.poster('FRESH', '#06d6a0', '#ffffff', '#ffd166')), '-z');
   K.panel(6, 2.6, Z - 0.02, 1.6, 2.24, K.clampMat(TX.poster('NEW!', '#ef476f', '#ffffff', '#ffd166')), '-z');
   K.panel(0, 3.6, Z - 0.02, 6, 0.9, K.signMat('THANK YOU!', '#e63946', '#ffffff'), '-z');
+
+  // ---- ceiling: a drop ceiling of acoustic tiles, rows of light panels and air ducts ----
+  W.wallH = H;
+  ceiling(K, -X, X, -Z, Z, H, K.texMat(TX.tiles(['#efeeea', '#e9e8e3', '#f3f2ee'], '#b4b3ad', { n: 2, seed: 77, gap: 2 }), 1.2));
+  const lightPanel = glow(K, '#f4fbff');
+  for (const x of [-15, -9, -3, 3, 9, 15]) for (let z = -12; z <= 12; z += 3) box(x, z, 0.6, 0.05, 1.2, lightPanel, { y: H - 0.05, collide: false, cast: false });
+  const hanger = col('#6c757d');
+  for (const z of [-12.6, 10.4]) {
+    box(0, z, X * 2, 0.5, 0.8, M.metal, { y: H - 0.75, cast: false });
+    for (let x = -18; x <= 18; x += 4) box(x, z, 0.05, 0.25, 0.9, hanger, { y: H - 0.25, collide: false, cast: false });
+  }
 
   W.hiderSpawns = [[-9, -7], [-3, -3], [3, 2], [9, -6], [-15, -9], [-15, 9], [15, -12.5], [9, -13.4], [-9, -13.4], [17, 9], [-3, 7.2], [3, -9.5], [-17, -13.6], [-9, 3.8], [15, 1], [9, 6.8]];
   W.seekerSpawns = ring(8, 1.6, 6, 11.8);
