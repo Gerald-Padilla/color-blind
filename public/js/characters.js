@@ -1,11 +1,15 @@
 // Black Roulette characters: eight grim regulars of the crypt table.
-// Each is built from simple shapes on the same rig (body, head, two arms, eyes, and where they have
-// them, brows and a mouth), so the table can animate any of them: idle, fidget (more when the
-// cylinder runs low), blink, aim, cower when a gun points at them, flinch when shot, fall off the
-// stool when slain, and four emotes (taunt, pray, laugh, shrug). Their faces move: eyes widen and
-// brows knit with fear, mouths open to gasp, cry, laugh or mutter. Capes, hoods, hair, plumes and
-// tails sway with every move and every gust. `voice` pitches their cries.
+// Their bodies are modelled in charmodels.js, with lifelike proportions: sculpted heads with eyes
+// that blink and dart about, lids, brows, noses, ears and lips; necks, shoulders, arms that bend at
+// the elbow, five-fingered hands, legs folded onto the stool. This is the rig that moves them, the
+// same for all eight: idle, fidget (more when the cylinder runs low), blink, aim (the hands go to
+// the revolver's grip), cower when a gun points at them, flinch when shot, fall off the stool when
+// slain, and four emotes (taunt, pray, laugh, shrug). Their faces move: eyes widen and brows knit
+// with fear, mouths open to gasp, cry, laugh or mutter. Capes, hoods, hair, plumes and tails sway
+// with every move and every gust. `voice` pitches their cries.
 import * as THREE from 'three';
+import { DecalGeometry } from '/vendor/three/examples/jsm/geometries/DecalGeometry.js';
+import { buildCharacter, bake, plain, GEO as G, isPBR, setCharacterPBR as setModelsPBR } from './charmodels.js';
 
 export const CHARACTERS = [
   { name: 'Mortis', voice: 0.95, kind: 'Skeleton', emoji: '💀', color: '#cfc6b0', blurb: 'Nothing left to lose but bones' },
@@ -19,45 +23,18 @@ export const CHARACTERS = [
 ];
 
 const SEAT_Y = 0.5; // stool height
-const LIE_Y = 0.3; // where the body ends up when it lies on the floor
+const LIE_Y = 0.13; // where the hips end up when the body lies on the floor
 // The death fall: thrown back by the shot, off the stool, onto the floor (seconds from the shot).
 export const DIE_LAND = 0.74; // when the body hits the floor (or the table)
 // How a body goes down: off the stool backwards to one side, thrown straight back, toppled over
 // sideways, or slumped forward face-down on the table.
 export const DEATHS = ['fall', 'back', 'side', 'slump'];
 const DIE_END = 4;
-let PBR = false;
 export function setCharacterPBR(v) {
-  PBR = !!v;
+  setModelsPBR(v);
 }
+const mat = (color, o) => plain(color, o);
 
-const matCache = new Map();
-function mat(color, o = {}) {
-  const key = `${color}|${o.rough ?? ''}|${o.metal ?? ''}|${o.emissive ?? ''}|${o.opacity ?? ''}|${PBR}`;
-  if (matCache.has(key)) return matCache.get(key);
-  const base = { color };
-  if (o.emissive) Object.assign(base, { emissive: o.emissive, emissiveIntensity: o.ei ?? 1 });
-  if (o.opacity) Object.assign(base, { transparent: true, opacity: o.opacity });
-  const m = PBR
-    ? new THREE.MeshStandardMaterial({ ...base, roughness: o.rough ?? 0.55, metalness: o.metal ?? 0 })
-    : new THREE.MeshLambertMaterial(base);
-  matCache.set(key, m);
-  return m;
-}
-
-const G = {
-  sphere: new THREE.SphereGeometry(1, 24, 18),
-  lowSphere: new THREE.SphereGeometry(1, 12, 9),
-  cone: new THREE.ConeGeometry(1, 1, 16),
-  cyl: new THREE.CylinderGeometry(1, 1, 1, 16),
-  box: new THREE.BoxGeometry(1, 1, 1),
-  capsule: new THREE.CapsuleGeometry(1, 1, 6, 12),
-  torus: new THREE.TorusGeometry(1, 0.22, 10, 24, Math.PI),
-  ring: new THREE.TorusGeometry(1, 0.18, 8, 28),
-  cap: new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-};
-
-// One shape: geometry at unit size, scaled, placed and rotated.
 function part(parent, geo, material, [x = 0, y = 0, z = 0] = [], [sx = 1, sy = sx, sz = sx] = [], [rx = 0, ry = 0, rz = 0] = []) {
   const m = new THREE.Mesh(geo, material);
   m.position.set(x, y, z);
@@ -69,300 +46,97 @@ function part(parent, geo, material, [x = 0, y = 0, z = 0] = [], [sx = 1, sy = s
   return m;
 }
 
-// White eyes with dark pupils; returns the eye groups (scaled flat to blink).
-function eyes(head, { x = 0.1, y = 0.04, z = 0.22, r = 0.075, pupil = 0.042, iris = null } = {}) {
-  const out = [];
-  for (const s of [-1, 1]) {
-    const e = new THREE.Group();
-    e.position.set(s * x, y, z);
-    part(e, G.sphere, mat('#ffffff', { rough: 0.25 }), [0, 0, 0], [r, r, r * 0.8]);
-    if (iris) part(e, G.sphere, mat(iris, { rough: 0.3 }), [0, 0, r * 0.62], [pupil * 1.35, pupil * 1.35, pupil * 0.5]);
-    part(e, G.sphere, mat('#1b1530', { rough: 0.2 }), [0, 0, r * 0.7], [pupil, pupil, pupil * 0.6]);
-    part(e, G.sphere, mat('#ffffff', { rough: 0.2 }), [pupil * 0.35, pupil * 0.4, r * 0.85], [pupil * 0.32]);
-    head.add(e);
-    out.push(e);
-  }
-  return out;
-}
-
-// Glowing eyes (no whites): returns the eye groups, like eyes() does.
-function glowEyes(head, { x = 0.09, y = 0.03, z = 0.22, r = 0.03, sy = 1, color = '#ff3020', ei = 2.4 } = {}) {
-  const out = [];
-  for (const s of [-1, 1]) {
-    const e = new THREE.Group();
-    e.position.set(s * x, y, z);
-    part(e, G.lowSphere, mat(color, { emissive: color, ei }), [0, 0, 0], [r, r * sy, r * 0.6]);
-    head.add(e);
-    out.push(e);
-  }
-  return out;
-}
-
-// A part that hangs from a pivot and sways (a cape, a hood's tip, hair, a plume, a tail): the
-// group is placed at the pivot; put the part in it, hanging from there.
-function pivot(c, parent, [x, y, z], [rx = 0, ry = 0, rz = 0] = [], amp = 0.08) {
-  const g = new THREE.Group();
-  g.position.set(x, y, z);
-  g.rotation.set(rx, ry, rz);
-  parent.add(g);
-  c.sway.push({ o: g, base: g.rotation.clone(), amp, a: 0, v: 0, ph: Math.random() * 10 });
-  return g;
-}
-
-// Brows that knit and lift; remembers how they sit at rest.
-function brows(c, list) {
-  c.brows = list.map((m) => ({ m, rz: m.rotation.z, y: m.position.y }));
-}
-
-// The mouth: 'box' and 'torus' mouths stretch open, a 'jaw' drops, a stitched one strains.
-function mouth(c, obj, kind) {
-  c.mouth = { obj, kind, sx: obj.scale.x, sy: obj.scale.y, y: obj.position.y };
-}
-
-function arm(body, side, color, { len = 0.2, r = 0.072, hand = null } = {}) {
-  const g = new THREE.Group();
-  g.position.set(side * 0.27, 0.42, 0.04);
-  part(g, G.capsule, mat(color), [0, -len / 2 - r * 0.3, 0], [r, len, r]);
-  part(g, G.sphere, mat(hand || color), [0, -len - r * 0.6, 0], [r * 1.25]);
-  g.rotation.set(-1.05, 0, side * -0.18); // resting forward, towards the table
-  body.add(g);
-  return g;
-}
-
 function stool(root, color) {
+  const g = new THREE.Group();
   const cushion = new THREE.Color(color).lerp(new THREE.Color('#120a0a'), 0.55);
-  part(root, G.cyl, mat('#2a1a11', { rough: 0.7 }), [0, SEAT_Y - 0.06, 0], [0.28, 0.06, 0.28]);
-  part(root, G.cyl, mat(`#${cushion.getHexString()}`, { rough: 0.95 }), [0, SEAT_Y - 0.015, 0], [0.24, 0.035, 0.24]);
+  part(g, G.cyl, mat('#2a1a11', { rough: 0.7 }), [0, SEAT_Y - 0.06, 0], [0.28, 0.06, 0.28]);
+  part(g, G.cyl, mat(`#${cushion.getHexString()}`, { rough: 0.95 }), [0, SEAT_Y - 0.015, 0], [0.24, 0.035, 0.24]);
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    part(root, G.cyl, mat('#1c1b1d', { rough: 0.45, metal: 0.7 }), [Math.cos(a) * 0.18, (SEAT_Y - 0.08) / 2, Math.sin(a) * 0.18], [0.022, SEAT_Y - 0.08, 0.022], [Math.sin(a) * 0.12, 0, -Math.cos(a) * 0.12]);
+    part(g, G.cyl, mat('#1c1b1d', { rough: 0.45, metal: 0.7 }), [Math.cos(a) * 0.18, (SEAT_Y - 0.08) / 2, Math.sin(a) * 0.18], [0.022, SEAT_Y - 0.08, 0.022], [Math.sin(a) * 0.12, 0, -Math.cos(a) * 0.12]);
   }
+  root.add(g);
+  bake(g);
 }
 
-// ---------------------------------------------------------------- the eight builds
-// Each fills: body (torso group), head (head group), arms, eyes, and returns the head radius.
-const BUILDS = [
-  // Mortis the skeleton: a skull in a tattered cowl, ribs showing through the robe
-  (c) => {
-    const bone = mat('#d9d0b8', { rough: 0.7 });
-    const robe = mat('#2a2326', { rough: 0.95 });
-    const hole = mat('#0a0606', { rough: 0.9 });
-    part(c.body, G.sphere, robe, [0, 0.27, 0], [0.29, 0.31, 0.25]);
-    part(c.body, G.capsule, bone, [0, 0.33, 0.215], [0.018, 0.15, 0.018]);
-    for (let i = 0; i < 3; i++) {
-      const r = 0.16 - i * 0.012;
-      part(c.body, G.torus, bone, [0, 0.43 - i * 0.075, 0.07], [r, r, 0.09], [Math.PI / 2, 0, 0]);
-    }
-    part(c.head, G.sphere, robe, [0, 0.03, -0.07], [0.3, 0.31, 0.27]);
-    part(c.head, G.sphere, bone, [0, 0.03, 0.03], [0.23, 0.24, 0.22]);
-    const jaw = new THREE.Group();
-    jaw.position.set(0, -0.13, 0.03);
-    c.head.add(jaw);
-    part(jaw, G.box, bone, [0, -0.03, 0.06], [0.15, 0.07, 0.13]);
-    part(c.head, G.box, hole, [0, -0.13, 0.157], [0.12, 0.012, 0.01]);
-    for (let i = -2; i <= 2; i++) part(jaw, G.box, hole, [i * 0.024, -0.02, 0.127], [0.005, 0.04, 0.01]);
-    mouth(c, jaw, 'jaw');
-    for (const sx of [-1, 1]) part(c.head, G.sphere, hole, [sx * 0.08, 0.04, 0.215], [0.06, 0.065, 0.03]);
-    part(c.head, G.sphere, hole, [0, -0.05, 0.235], [0.022, 0.032, 0.015]);
-    c.eyes = glowEyes(c.head, { x: 0.08, y: 0.04, z: 0.236, r: 0.018, color: '#ff3a20' });
-    c.arms = [arm(c.body, -1, '#2a2326', { r: 0.066, hand: '#d9d0b8' }), arm(c.body, 1, '#2a2326', { r: 0.066, hand: '#d9d0b8' })];
-    return 0.26;
-  },
-  // Vesper the vampire: pale, slicked hair with a widow's peak, high-collared cape lined in red
-  (c) => {
-    const skin = mat('#c9c3cf', { rough: 0.5 });
-    const suit = mat('#1a161b', { rough: 0.8 });
-    const cape = mat('#121014', { rough: 0.8 });
-    const lining = mat('#7a0a14', { rough: 0.6 });
-    const hair = mat('#0d0b0e', { rough: 0.45 });
-    part(c.body, G.sphere, suit, [0, 0.28, 0], [0.28, 0.3, 0.25]);
-    part(c.body, G.box, mat('#e8e2d8'), [0, 0.37, 0.2], [0.09, 0.15, 0.04], [0.28, 0, 0]);
-    part(c.body, G.sphere, mat('#b0141f', { rough: 0.2, emissive: '#5a0008', ei: 0.6 }), [0, 0.46, 0.225], [0.035, 0.03, 0.02]);
-    const capeP = pivot(c, c.body, [0, 0.62, -0.1], [0.04, 0, 0], 0.07);
-    part(capeP, G.cone, cape, [0, -0.32, 0], [0.36, 0.68, 0.26]);
-    for (const sx of [-1, 1]) {
-      part(c.body, G.box, cape, [sx * 0.15, 0.66, -0.08], [0.2, 0.34, 0.03], [-0.25, sx * 0.55, sx * -0.3]);
-      part(c.body, G.box, lining, [sx * 0.145, 0.66, -0.06], [0.18, 0.3, 0.01], [-0.25, sx * 0.55, sx * -0.3]);
-    }
-    part(c.head, G.sphere, skin, [0, 0, 0], [0.24, 0.27, 0.24]);
-    part(c.head, G.cap, hair, [0, 0.01, -0.01], [0.255, 0.28, 0.255], [-0.5, 0, 0]);
-    part(c.head, G.cone, hair, [0, 0.15, 0.205], [0.05, 0.1, 0.03], [Math.PI - 0.3, 0, 0]);
-    const vb = [];
-    for (const sx of [-1, 1]) {
-      part(c.head, G.cone, skin, [sx * 0.235, 0.03, -0.01], [0.035, 0.12, 0.025], [0, 0, sx * -1.25]);
-      vb.push(part(c.head, G.box, hair, [sx * 0.085, 0.09, 0.215], [0.08, 0.016, 0.02], [0, 0, sx * -0.3]));
-      part(c.head, G.cone, mat('#f4f0e6'), [sx * 0.03, -0.125, 0.215], [0.011, 0.035, 0.011], [Math.PI, 0, 0]);
-    }
-    brows(c, vb);
-    mouth(c, part(c.head, G.box, mat('#3a0a10'), [0, -0.1, 0.225], [0.09, 0.012, 0.01]), 'box');
-    c.eyes = glowEyes(c.head, { x: 0.085, y: 0.03, z: 0.21, r: 0.03, sy: 0.55, color: '#e0102a' });
-    c.arms = [arm(c.body, -1, '#1a161b', { hand: '#c9c3cf' }), arm(c.body, 1, '#1a161b', { hand: '#c9c3cf' })];
-    return 0.26;
-  },
-  // Morrow the plague doctor: beaked leather mask, round goggles, wide-brimmed hat
-  (c) => {
-    const coat = mat('#1c1a17', { rough: 0.9 });
-    const leather = mat('#6b4a2e', { rough: 0.6 });
-    const glass = mat('#0f1c1c', { rough: 0.05, metal: 0.5 });
-    const brass = mat('#8a6a30', { rough: 0.35, metal: 0.8 });
-    part(c.body, G.sphere, coat, [0, 0.27, 0], [0.3, 0.31, 0.26]);
-    part(c.body, G.cyl, leather, [0, 0.2, 0], [0.296, 0.045, 0.26]);
-    part(c.body, G.box, brass, [0, 0.2, 0.26], [0.05, 0.036, 0.012]);
-    for (let i = 0; i < 3; i++) part(c.body, G.sphere, brass, [0, 0.44 - i * 0.08, 0.235], [0.014]);
-    part(c.head, G.sphere, leather, [0, 0, 0], [0.25, 0.25, 0.24]);
-    part(c.head, G.cone, leather, [0, -0.07, 0.36], [0.08, 0.36, 0.066], [Math.PI / 2 + 0.35, 0, 0]);
-    part(c.head, G.box, mat('#3a2716'), [0, -0.02, 0.36], [0.006, 0.006, 0.3], [0.35, 0, 0]);
-    for (const sx of [-1, 1]) {
-      part(c.head, G.cyl, brass, [sx * 0.09, 0.05, 0.21], [0.058, 0.04, 0.058], [Math.PI / 2, 0, 0]);
-      part(c.head, G.cyl, glass, [sx * 0.09, 0.05, 0.232], [0.046, 0.008, 0.046], [Math.PI / 2, 0, 0]);
-    }
-    c.eyes = glowEyes(c.head, { x: 0.09, y: 0.05, z: 0.238, r: 0.016, color: '#9fe8d0', ei: 1.4 });
-    part(c.head, G.cyl, coat, [0, 0.2, -0.01], [0.31, 0.02, 0.31]);
-    part(c.head, G.cyl, coat, [0, 0.29, -0.01], [0.18, 0.18, 0.18]);
-    part(c.head, G.cyl, leather, [0, 0.23, -0.01], [0.185, 0.04, 0.185]);
-    c.arms = [arm(c.body, -1, '#1c1a17', { hand: '#3a2a1c' }), arm(c.body, 1, '#1c1a17', { hand: '#3a2a1c' })];
-    return 0.25;
-  },
-  // Agatha the witch: green-grey skin, hooked nose, stringy hair, a crooked pointed hat
-  (c) => {
-    const skin = mat('#8fae7c', { rough: 0.7 });
-    const robe = mat('#2a1838', { rough: 0.9 });
-    const hatM = mat('#17111c', { rough: 0.85 });
-    const hair = mat('#55555c', { rough: 0.95 });
-    part(c.body, G.sphere, robe, [0, 0.27, 0], [0.29, 0.31, 0.25]);
-    part(c.body, G.sphere, mat('#7fff6a', { emissive: '#3aff40', ei: 1.4 }), [0, 0.42, 0.225], [0.03]);
-    part(c.head, G.sphere, hair, [0, -0.03, -0.07], [0.26, 0.3, 0.2]);
-    for (const sx of [-1, 1]) {
-      const strand = pivot(c, c.head, [sx * 0.2, -0.02, -0.02], [0.1, 0, sx * 0.15], 0.1);
-      part(strand, G.capsule, hair, [0, -0.12, 0], [0.05, 0.22, 0.05]);
-    }
-    part(c.head, G.sphere, skin, [0, 0, 0], [0.23, 0.26, 0.23]);
-    part(c.head, G.cone, skin, [0, -0.03, 0.27], [0.04, 0.14, 0.04], [Math.PI / 2 + 0.5, 0, 0]);
-    part(c.head, G.sphere, mat('#4a6a3a'), [0.022, -0.06, 0.3], [0.013]);
-    part(c.head, G.cone, skin, [0, -0.2, 0.12], [0.06, 0.12, 0.05], [2.6, 0, 0]);
-    mouth(c, part(c.head, G.box, mat('#1a0f12'), [0, -0.11, 0.215], [0.1, 0.014, 0.01], [0, 0, 0.12]), 'box');
-    c.eyes = glowEyes(c.head, { x: 0.085, y: 0.05, z: 0.205, r: 0.028, sy: 0.8, color: '#e8ff5a', ei: 1.8 });
-    brows(c, [-1, 1].map((sx) => part(c.head, G.box, hair, [sx * 0.085, 0.105, 0.2], [0.075, 0.016, 0.02], [0, 0, sx * -0.2])));
-    const hat = new THREE.Group();
-    hat.position.set(0, 0.17, -0.02);
-    hat.rotation.x = -0.18;
-    part(hat, G.cyl, hatM, [0, 0, 0], [0.34, 0.018, 0.34]);
-    part(hat, G.cone, hatM, [0, 0.21, 0], [0.22, 0.42, 0.22]);
-    const tip = pivot(c, hat, [0, 0.4, -0.02], [-0.9, 0, 0], 0.14);
-    part(tip, G.cone, hatM, [0, 0.07, 0], [0.07, 0.16, 0.07]);
-    part(hat, G.cyl, mat('#4a1f63', { rough: 0.8 }), [0, 0.035, 0], [0.214, 0.05, 0.214]);
-    part(hat, G.box, mat('#8a6a30', { rough: 0.35, metal: 0.8 }), [0, 0.035, 0.212], [0.06, 0.045, 0.012]);
-    c.head.add(hat);
-    c.arms = [arm(c.body, -1, '#2a1838', { hand: '#8fae7c' }), arm(c.body, 1, '#2a1838', { hand: '#8fae7c' })];
-    return 0.26;
-  },
-  // Grim the hooded one: a deep hood with nothing inside but two embers for eyes
-  (c) => {
-    const robe = mat('#2b1736', { rough: 0.95 });
-    const trim = mat('#6e5428', { rough: 0.5, metal: 0.6 });
-    const voidM = mat('#020102', { rough: 1 });
-    part(c.body, G.cone, robe, [0, 0.2, 0], [0.36, 0.46, 0.32]);
-    part(c.body, G.sphere, robe, [0, 0.3, 0], [0.29, 0.3, 0.25]);
-    part(c.body, G.cyl, trim, [0, 0.2, 0], [0.3, 0.025, 0.27]);
-    part(c.body, G.ring, trim, [0, 0.43, 0.235], [0.04, 0.04, 0.04]);
-    part(c.head, G.sphere, robe, [0, 0.03, -0.03], [0.3, 0.31, 0.31]);
-    const hoodTip = pivot(c, c.head, [0, 0.2, -0.06], [-0.7, 0, 0], 0.1);
-    part(hoodTip, G.cone, robe, [0, 0.09, 0], [0.12, 0.22, 0.12]);
-    part(c.head, G.ring, robe, [0, -0.01, 0.245], [0.18, 0.21, 0.3]);
-    part(c.head, G.sphere, voidM, [0, -0.01, 0.16], [0.18, 0.2, 0.1]);
-    c.eyes = glowEyes(c.head, { x: 0.065, y: 0.01, z: 0.255, r: 0.028, sy: 0.6, color: '#ffae1a' });
-    c.arms = [arm(c.body, -1, '#2b1736', { r: 0.08, hand: '#cfc6b0' }), arm(c.body, 1, '#2b1736', { r: 0.08, hand: '#cfc6b0' })];
-    return 0.29;
-  },
-  // Gristle the ghoul: rotting skin, a stitched mouth and a stitched scalp, a torn shirt
-  (c) => {
-    const skin = mat('#7d8f5a', { rough: 0.8 });
-    const dark = mat('#34411f', { rough: 0.9 });
-    const thread = mat('#1a120c');
-    part(c.body, G.sphere, mat('#4a3f35', { rough: 1 }), [0, 0.27, 0], [0.3, 0.3, 0.26]);
-    part(c.body, G.sphere, skin, [0.08, 0.3, 0.17], [0.13, 0.15, 0.09]);
-    for (let i = 0; i < 4; i++) part(c.body, G.box, thread, [0.08 + (i - 1.5) * 0.035, 0.3, 0.258], [0.006, 0.05, 0.006]);
-    part(c.body, G.box, thread, [0.08, 0.3, 0.258], [0.13, 0.006, 0.006]);
-    part(c.head, G.sphere, skin, [0, -0.01, 0], [0.27, 0.25, 0.25], [0, 0, 0.12]);
-    for (const sx of [-1, 1]) part(c.head, G.sphere, dark, [sx * 0.09, 0.04, 0.19], [0.075, 0.07, 0.05]);
-    c.eyes = eyes(c.head, { x: 0.09, y: 0.04, z: 0.205, r: 0.058, pupil: 0.016, iris: '#c8c040' });
-    const lips = new THREE.Group();
-    lips.position.set(0, -0.11, 0.225);
-    c.head.add(lips);
-    part(lips, G.box, thread, [0, 0, 0], [0.15, 0.012, 0.01]);
-    for (let i = -2; i <= 2; i++) part(lips, G.box, thread, [i * 0.03, 0, 0.003], [0.006, 0.045, 0.008]);
-    mouth(c, lips, 'stitch');
-    brows(c, [-1, 1].map((sx) => part(c.head, G.box, dark, [sx * 0.09, 0.115, 0.215], [0.08, 0.018, 0.02], [0, 0, sx * -0.12])));
-    part(c.head, G.box, thread, [0.04, 0.2, 0.1], [0.012, 0.012, 0.22], [-0.6, 0.2, 0]);
-    for (let i = 0; i < 4; i++) part(c.head, G.box, thread, [0.04 - 0.013 + (i % 2) * 0.026, 0.2 - i * 0.03, 0.04 + i * 0.045], [0.03, 0.006, 0.006], [-0.6, 0.2, 0]);
-    for (const [x, z, r] of [[-0.12, -0.02, 0.5], [-0.05, -0.08, -0.2], [0.13, -0.05, -0.6]]) part(c.head, G.cone, dark, [x, 0.22, z], [0.03, 0.1, 0.03], [r * 0.4, 0, r]);
-    c.arms = [arm(c.body, -1, '#4a3f35', { len: 0.24, hand: '#7d8f5a' }), arm(c.body, 1, '#4a3f35', { len: 0.24, hand: '#7d8f5a' })];
-    return 0.27;
-  },
-  // Cinder the imp: red skin, curling horns, yellow eyes, bat wings and a spaded tail
-  (c) => {
-    const skin = mat('#b3261e', { rough: 0.6 });
-    const dark = mat('#6e140f', { rough: 0.7 });
-    const horn = mat('#2a2220', { rough: 0.4 });
-    part(c.body, G.sphere, skin, [0, 0.27, 0], [0.27, 0.3, 0.24]);
-    part(c.body, G.sphere, dark, [0, 0.24, 0.12], [0.17, 0.2, 0.13]);
-    part(c.head, G.sphere, skin, [0, 0, 0], [0.27, 0.25, 0.25]);
-    for (const sx of [-1, 1]) {
-      part(c.head, G.cone, horn, [sx * 0.15, 0.24, -0.02], [0.055, 0.2, 0.055], [-0.3, 0, sx * -0.5]);
-      part(c.head, G.cone, horn, [sx * 0.235, 0.36, -0.08], [0.032, 0.13, 0.032], [-0.6, 0, sx * -1.1]);
-      part(c.head, G.cone, skin, [sx * 0.25, 0.04, -0.02], [0.04, 0.14, 0.03], [0, 0, sx * -1.2]);
-      (c.cb ||= []).push(part(c.head, G.box, dark, [sx * 0.09, 0.11, 0.215], [0.1, 0.025, 0.03], [0, 0, sx * 0.35]));
-      part(c.head, G.cone, mat('#f4f0e6'), [sx * 0.045, -0.12, 0.215], [0.012, 0.035, 0.012], [Math.PI, 0, 0]);
-      const wing = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0.14, 0.26), new THREE.Vector2(0.34, 0.2), new THREE.Vector2(0.27, 0.08), new THREE.Vector2(0.32, -0.04), new THREE.Vector2(0.2, -0.02), new THREE.Vector2(0.18, -0.12), new THREE.Vector2(0.05, -0.06)])), mat('#4a0d0a', { rough: 0.7 }));
-      wing.material.side = THREE.DoubleSide;
-      wing.position.set(sx * 0.12, 0.4, -0.17);
-      wing.rotation.set(0.2, sx > 0 ? -0.5 : Math.PI + 0.5, 0);
-      wing.castShadow = true;
-      c.body.add(wing);
-    }
-    brows(c, c.cb);
-    mouth(c, part(c.head, G.torus, mat('#1a0505'), [0, -0.075, 0.225], [0.09, 0.06, 0.06], [0, 0, Math.PI]), 'torus');
-    c.eyes = glowEyes(c.head, { x: 0.09, y: 0.04, z: 0.21, r: 0.038, sy: 0.7, color: '#ffd200', ei: 2 });
-    const tail = pivot(c, c.body, [-0.08, 0.06, -0.22], [-1.0, -0.5, 0], 0.22);
-    part(tail, G.capsule, skin, [0, 0.18, 0], [0.035, 0.3, 0.035]);
-    part(tail, G.cone, dark, [0, 0.4, 0], [0.07, 0.12, 0.02]);
-    c.arms = [arm(c.body, -1, '#b3261e', { hand: '#6e140f' }), arm(c.body, 1, '#b3261e', { hand: '#6e140f' })];
-    return 0.26;
-  },
-  // Sable the dark knight: blackened plate, a T-visor with red light behind it, a crimson plume
-  (c) => {
-    const plate = mat('#3a3d44', { rough: 0.35, metal: 0.85 });
-    const darkPlate = mat('#1d1f24', { rough: 0.4, metal: 0.8 });
-    const gold = mat('#8a6a30', { rough: 0.35, metal: 0.85 });
-    const red = mat('#7a0a14', { rough: 0.9 });
-    const slit = mat('#050404');
-    part(c.body, G.sphere, plate, [0, 0.27, 0], [0.3, 0.31, 0.26]);
-    part(c.body, G.box, darkPlate, [0, 0.31, 0.235], [0.04, 0.24, 0.04], [0.1, 0, 0]);
-    part(c.body, G.box, red, [0, 0.1, 0.235], [0.17, 0.18, 0.02]);
-    for (const sx of [-1, 1]) {
-      part(c.body, G.sphere, darkPlate, [sx * 0.26, 0.48, 0], [0.13, 0.1, 0.14]);
-      part(c.body, G.torus, gold, [sx * 0.26, 0.49, 0], [0.13, 0.13, 0.06], [Math.PI / 2, 0, 0]);
-    }
-    part(c.head, G.sphere, plate, [0, 0, 0], [0.26, 0.28, 0.26]);
-    part(c.head, G.cyl, gold, [0, -0.12, 0], [0.262, 0.03, 0.262]);
-    part(c.head, G.box, slit, [0, 0.03, 0.235], [0.3, 0.035, 0.06]);
-    part(c.head, G.box, slit, [0, -0.06, 0.245], [0.032, 0.14, 0.04]);
-    part(c.head, G.box, gold, [0, 0.2, 0.02], [0.025, 0.1, 0.36]);
-    const plume = pivot(c, c.head, [0, 0.21, 0.015], [-1.0, 0, 0], 0.16);
-    part(plume, G.capsule, red, [0, 0.16, 0], [0.05, 0.22, 0.05]);
-    c.eyes = glowEyes(c.head, { x: 0.075, y: 0.03, z: 0.258, r: 0.022, sy: 0.5, color: '#ff2a1a' });
-    c.arms = [arm(c.body, -1, '#3a3d44', { r: 0.08, hand: '#1d1f24' }), arm(c.body, 1, '#3a3d44', { r: 0.08, hand: '#1d1f24' })];
-    for (const a of c.arms) a.children[0].material = plate;
-    return 0.28;
-  },
-];
+// ---------------------------------------------------------------- blood on them
+// A splash of blood, as a flat stain that follows the surface it lands on (a few shapes).
+const bloodTex = [];
+function bloodTexture(i) {
+  if (bloodTex[i]) return bloodTex[i];
+  const S = 128;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const g = cv.getContext('2d');
+  let seed = 17 + i * 31;
+  const r = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  g.fillStyle = '#ffffff';
+  // a ragged middle, a few spatters round it, the odd streak flung out
+  g.beginPath();
+  const n = 18;
+  for (let k = 0; k <= n; k++) {
+    const a = (k / n) * Math.PI * 2;
+    const rr = S * (0.16 + r() * 0.09);
+    const x = S / 2 + Math.cos(a) * rr;
+    const y = S / 2 + Math.sin(a) * rr;
+    if (k) g.lineTo(x, y);
+    else g.moveTo(x, y);
+  }
+  g.fill();
+  for (let k = 0; k < 14; k++) {
+    const a = r() * Math.PI * 2;
+    const d = S * (0.22 + r() * 0.24);
+    g.beginPath();
+    g.arc(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d, 1 + r() * 4.5 * (1 - d / S), 0, Math.PI * 2);
+    g.fill();
+  }
+  g.lineCap = 'round';
+  g.strokeStyle = '#ffffff';
+  for (let k = 0; k < 3; k++) {
+    const a = r() * Math.PI * 2;
+    g.lineWidth = 2 + r() * 3;
+    g.beginPath();
+    g.moveTo(S / 2 + Math.cos(a) * S * 0.18, S / 2 + Math.sin(a) * S * 0.18);
+    g.lineTo(S / 2 + Math.cos(a) * S * (0.3 + r() * 0.12), S / 2 + Math.sin(a) * S * (0.3 + r() * 0.12));
+    g.stroke();
+  }
+  const t = new THREE.CanvasTexture(cv);
+  bloodTex[i] = t;
+  return t;
+}
+// Fresh blood, then a little darker and duller as it dries, three steps: a deep red-brown,
+// never black.
+const DRY = new THREE.Color('#3e0d0b');
+const bloodMats = new Map();
+function bloodMat(color, stage, shape) {
+  const key = `${color}|${stage}|${shape}|${isPBR()}`;
+  if (!bloodMats.has(key)) {
+    const c = new THREE.Color(color).lerp(DRY, [0, 0.3, 0.5, 0.62][stage]);
+    const base = {
+      color: c,
+      alphaMap: bloodTexture(shape),
+      transparent: true,
+      opacity: [0.92, 0.88, 0.84, 0.8][stage],
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    };
+    bloodMats.set(key, isPBR() ? new THREE.MeshStandardMaterial({ ...base, roughness: 0.18 + stage * 0.2, metalness: 0 }) : new THREE.MeshLambertMaterial(base));
+  }
+  return bloodMats.get(key);
+}
+const _helper = new THREE.Object3D();
+const _inv = new THREE.Matrix4();
 
 // ---------------------------------------------------------------- the rig
 const _ray = new THREE.Raycaster();
 const _v = new THREE.Vector3();
 const _n = new THREE.Vector3();
 const _q = new THREE.Quaternion();
-const _up = new THREE.Vector3(0, 0, 1);
 const _axis = new THREE.Vector3();
 const FIDGETS = ['drum', 'wipe', 'rub', 'shift', 'neck'];
 const FIDGET_DUR = { drum: 1.6, wipe: 1.4, rub: 1.3, shift: 1.8, neck: 1.3 };
@@ -371,19 +145,24 @@ const EMOTE_DUR = { taunt: 2.2, pray: 2.8, laugh: 2.2, shrug: 1.8 };
 // how a sound moves the mouth: [seconds, how wide, wobble (per second, 0: none)]
 const TALK = { gasp: [0.35, 0.85, 0], sigh: [0.9, 0.3, 0], groan: [0.75, 0.55, 9], cry: [0.6, 1, 0], laugh: [0.75, 0.8, 14], gulp: [0.15, 0.2, 0], taunt: [0.6, 0.6, 10], pray: [1.8, 0.22, 9], shrug: [0.4, 0.2, 0] };
 const ease = (x) => x * x * (3 - 2 * x);
-const paintMats = new Map();
+const clamp1 = (x) => Math.max(-1, Math.min(1, x));
 const _zf = new THREE.Vector3(0, 0, 1);
-// Blood on a character dries as the round goes on: darker and duller, in steps.
-const agedMats = new Map();
-function agedMat(color, stage) {
-  const key = `${color}|${stage}`;
-  if (!agedMats.has(key)) {
-    const c = new THREE.Color(color).multiply(new THREE.Color().setRGB(1 - stage * 0.19, 1 - stage * 0.12, 1 - stage * 0.12));
-    agedMats.set(key, new THREE.MeshStandardMaterial({ color: c, roughness: 0.25 + stage * 0.2, metalness: 0 }));
-  }
-  return agedMats.get(key);
-}
 const _yUp = new THREE.Vector3(0, 1, 0);
+// (for reaching: see Character.reach)
+const _t = new THREE.Vector3();
+const _d = new THREE.Vector3();
+const _u = new THREE.Vector3();
+const _p = new THREE.Vector3();
+const _ua = new THREE.Vector3();
+const _f = new THREE.Vector3();
+const _fp = new THREE.Vector3();
+const _x = new THREE.Vector3();
+const _y = new THREE.Vector3();
+const _m = new THREE.Matrix4();
+const _qa = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const HIP = -Math.PI / 2; // (legs folded on the stool: thighs forward, shins down)
+const KNEE = Math.PI / 2;
 // wounds (see Character.wound and .bandage)
 const WOUND = {
   gash: new THREE.MeshStandardMaterial({ color: '#1e0103', roughness: 0.15 }),
@@ -407,12 +186,21 @@ export class Character {
     this.root.add(this.body);
     this.eyes = [];
     this.arms = [];
+    this.legs = [];
     this.sway = []; // parts that swing: capes, hoods, hair, plumes, tails
     this.brows = null;
     this.mouth = null;
-    this.headR = BUILDS[this.index](this);
-    delete this.cb;
+    // (fills in the body, head, eyes, brows, mouth, arms, legs and what sways; returns the
+    // geometries it made, freed with the character)
+    this.geos = buildCharacter(this, this.index);
     if (withStool) stool(this.root, this.def.color);
+    this.grip = null; // the revolver's grip (world), while they hold it: their hands go there
+    this.gripAt = null;
+    this.gripSelf = false; // held to their own head: one hand
+    this.eyeYaw = 0; // the eyes dart about
+    this.eyePitch = 0;
+    this.eyeWant = { yaw: 0, pitch: 0 };
+    this.eyeAt = 0.5;
     this.phase = Math.random() * 10;
     this.blinkAt = 1 + Math.random() * 3;
     this.blinkT = 0;
@@ -444,18 +232,17 @@ export class Character {
     this.bandages = 0;
   }
 
-  // A hit leaves its mark: a gash that bleeds (bone and steel crack instead), on the head or the
-  // body in turn, roughly facing the shot. Cleared with the blood at the next round.
+  // A hit leaves its mark: a gash that bleeds (bone and steel crack instead), on the chest or
+  // shoulders, roughly facing the shot. Cleared with the blood at the next round.
   wound(from = null) {
-    const onHead = this.marks % 2 === 0;
+    // (always on the body, left and right of the chest in turn: the head and face stay clean)
+    const side = this.marks % 2 === 0 ? -1 : 1;
     this.marks += 1;
-    const group = onHead ? this.head : this.body;
-    const skip = new Set(this.blobs);
-    const meshes = [];
-    group.traverse((o) => { if (o.isMesh && !skip.has(o) && !o.userData.sway) meshes.push(o); });
-    const centre = onHead ? new THREE.Vector3(0, 0, 0) : new THREE.Vector3(0, 0.3, 0);
-    const dir = new THREE.Vector3((Math.random() - 0.5) * 0.9, onHead ? 0.1 + Math.random() * 0.3 : Math.random() * 0.4 - 0.1, 1);
-    if (from) dir.add(this.root.worldToLocal(from.clone()).setY(0).normalize().multiplyScalar(0.6));
+    const group = this.body;
+    const meshes = this.surfaces(group);
+    const centre = new THREE.Vector3(0, 0.34, 0);
+    const dir = new THREE.Vector3(side * (0.15 + Math.random() * 0.45), Math.random() * 0.4 - 0.15, 1);
+    if (from) dir.add(this.root.worldToLocal(from.clone()).setY(0).normalize().multiplyScalar(0.4));
     dir.normalize();
     group.updateWorldMatrix(true, true);
     const o = group.localToWorld(centre.clone().addScaledVector(dir, 1.2));
@@ -464,6 +251,7 @@ export class Character {
     const hit = _ray.intersectObjects(meshes, false)[0];
     if (!hit) return;
     const p = group.worldToLocal(hit.point.clone());
+    if (p.y > 0.58) return; // (nothing on the neck)
     _n.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
     _q.copy(group.getWorldQuaternion(new THREE.Quaternion())).invert();
     _n.applyQuaternion(_q).normalize();
@@ -478,6 +266,7 @@ export class Character {
       b.quaternion.setFromUnitVectors(_zf, _n);
       b.rotateZ(roll);
       b.scale.set(sx, sy, sz);
+      b.userData.blood = true;
       group.add(b);
       this.blobs.push(b);
     };
@@ -488,24 +277,24 @@ export class Character {
       let at = p.clone();
       let a = tilt;
       for (let i = 0; i < 3; i++) {
-        const len = 0.022 + Math.random() * 0.018;
+        const len = 0.013 + Math.random() * 0.011;
         const step = t1.clone().multiplyScalar(Math.cos(a)).addScaledVector(t2, Math.sin(a));
         add(WOUND.crack, at.clone().addScaledVector(step, len * 0.5), len * 0.55, 0.0035, 0.004, a);
         at = at.addScaledVector(step, len * 0.92);
         a += (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.5);
       }
-      add(WOUND.crack, p, 0.009, 0.009, 0.004, 0); // the dent it started from
+      add(WOUND.crack, p, 0.006, 0.006, 0.003, 0); // the dent it started from
     } else {
       // a gash: dark and wet in the middle, a raw rim, and a trickle running down
-      const w = onHead ? 0.032 : 0.045;
+      const w = 0.026;
       add(WOUND.rim, p, w * 1.25, w * 0.42, 0.006, tilt);
       add(WOUND.gash, p, w, w * 0.22, 0.008, tilt);
       const runs = 1 + Math.floor(Math.random() * 2);
       for (let i = 0; i < runs; i++) {
         const along = (Math.random() - 0.5) * w * 1.2;
-        const len = 0.025 + Math.random() * 0.03;
+        const len = 0.016 + Math.random() * 0.02;
         const at = p.clone().addScaledVector(t1, along * Math.cos(tilt)).addScaledVector(t2, -len * 0.7);
-        add(WOUND.run, at, 0.0055, len * 0.75, 0.004, Math.PI / 2 + (Math.random() - 0.5) * 0.2 - Math.PI / 2);
+        add(WOUND.run, at, 0.0035, len * 0.75, 0.003, Math.PI / 2 + (Math.random() - 0.5) * 0.2 - Math.PI / 2);
       }
     }
   }
@@ -513,17 +302,16 @@ export class Character {
   // A relit candle (a Blood Vial): a bandage wound round an arm, one after another.
   bandage() {
     const a = this.arms[this.bandages % Math.max(1, this.arms.length)];
-    if (!a || !a.children[0]) return;
+    if (!a) return;
     const k = Math.floor(this.bandages / Math.max(1, this.arms.length));
     this.bandages += 1;
-    const cap = a.children[0];
-    const r = cap.scale.x * 1.2;
-    const y = -cap.scale.y * (0.3 + (k % 3) * 0.28);
+    const r = (a.userData.r || 0.05) * 1.05;
+    const y = -(a.userData.len || 0.28) * (0.3 + (k % 3) * 0.22);
     for (let i = 0; i < 2; i++) {
       const b = new THREE.Mesh(G.cyl, WOUND.cloth);
       b.position.set(0, y - i * 0.022, 0);
       b.rotation.set(0.12 * (i ? -1 : 1), 0, 0.22 * (i ? 1 : -1));
-      b.scale.set(r + i * 0.002, 0.026, r + i * 0.002);
+      b.scale.set(r + i * 0.002, 0.02, r + i * 0.002);
       a.add(b);
       this.blobs.push(b);
     }
@@ -574,8 +362,9 @@ export class Character {
     this.lookWant = 0;
   }
 
-  setAiming(on) {
+  setAiming(on, self = false) {
     this.aimWant = on ? 1 : 0;
+    if (on) this.gripSelf = !!self;
   }
 
   // Slain (or back at the start of a round). `fall`: play the death fall; otherwise someone who
@@ -609,6 +398,10 @@ export class Character {
       this.body.quaternion.identity();
       this.body.position.set(0, SEAT_Y, 0);
       this.head.rotation.set(0, 0, 0);
+      for (const l of this.legs) {
+        l.rotation.x = HIP;
+        l.userData.knee.rotation.x = KNEE;
+      }
     }
   }
 
@@ -631,61 +424,63 @@ export class Character {
     this.kick(kind === 'hit' ? 1.4 : 0.7);
   }
 
-  // Blood (or paint) where a shot hit: n blobs on the head and body, facing roughly `from` (world).
-  splat(color, n = 5, from = null) {
-    if (!paintMats.has(color)) paintMats.set(color, new THREE.MeshStandardMaterial({ color, roughness: 0.25, metalness: 0 }));
-    const m = paintMats.get(color);
-    const targets = [];
-    this.head.traverse((o) => { if (o.isMesh) targets.push(o); });
-    const bodyMeshes = [];
-    this.body.children.forEach((o) => { if (o.isMesh) bodyMeshes.push(o); });
-    let toward = null;
-    if (from) {
-      toward = this.root.worldToLocal(from.clone()).setY(0).normalize();
-    }
-    for (let i = 0; i < n; i++) {
-      const onHead = i % 3 !== 2;
-      const group = onHead ? this.head : this.body;
-      const meshes = onHead ? targets : bodyMeshes;
-      const centre = onHead ? new THREE.Vector3(0, 0, 0) : new THREE.Vector3(0, 0.28, 0);
-      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.9 - 0.2, Math.random() * 0.8 + 0.2);
-      if (toward) dir.add(toward.clone().multiplyScalar(0.9));
-      dir.normalize();
-      group.updateWorldMatrix(true, true);
-      const o = group.localToWorld(centre.clone().addScaledVector(dir, 1.2));
-      const c = group.localToWorld(centre.clone());
-      _ray.set(o, c.sub(o).normalize());
-      const hit = _ray.intersectObjects(meshes, false)[0];
-      if (!hit) continue;
-      const p = group.worldToLocal(hit.point.clone());
-      _n.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
-      _q.copy(group.getWorldQuaternion(new THREE.Quaternion())).invert();
-      _n.applyQuaternion(_q).normalize();
-      const r = 0.045 + Math.random() * 0.05;
-      const blob = new THREE.Mesh(G.lowSphere, m);
-      blob.position.copy(p).addScaledVector(_n, 0.004);
-      blob.quaternion.setFromUnitVectors(_up, _n);
-      blob.scale.set(r, r * (0.8 + Math.random() * 0.4), r * 0.28);
-      blob.castShadow = false;
-      blob.userData.born = performance.now();
-      blob.userData.color = color;
-      group.add(blob);
-      this.blobs.push(blob);
-      // a drip running down
-      if (Math.random() < 0.5) {
-        const d = new THREE.Mesh(G.lowSphere, m);
-        d.position.copy(blob.position).add(new THREE.Vector3(0, -r * 0.9, 0));
-        d.quaternion.copy(blob.quaternion);
-        d.scale.set(r * 0.3, r * 0.7, r * 0.2);
-        d.userData.born = blob.userData.born;
-        d.userData.color = color;
-        group.add(d);
-        this.blobs.push(d);
+  // What blood and wounds can land on: the skin, clothes and armour of the head or the body (not
+  // the eyes, the mouth, or blood already there).
+  surfaces(group) {
+    const skip = new Set(this.blobs);
+    return group.children.filter((o) => o.isMesh && !skip.has(o) && !o.userData.keep && !o.userData.blood);
+  }
+
+  // Blood where a shot hit: one to three small splashes lying flat on the clothes and skin of the
+  // chest, belly and shoulders (never the head or face), roughly facing `from` (world).
+  // n: how hard the hit was (more, up to three splashes).
+  splat(color, n = 3, from = null) {
+    const count = Math.max(1, Math.min(3, Math.round(n / 4)));
+    const toward = from ? this.root.worldToLocal(from.clone()).setY(0).normalize() : null;
+    this.root.updateWorldMatrix(true, true);
+    // (only on the clothes and chest: never the head, so faces stay clean)
+    const group = this.body;
+    const meshes = this.surfaces(group);
+    if (!meshes.length) return;
+    const centre = new THREE.Vector3(0, 0.38, 0);
+    for (let i = 0; i < count; i++) {
+      let hit = null;
+      for (let tries = 0; tries < 4 && !hit; tries++) {
+        const dir = new THREE.Vector3((Math.random() - 0.5) * 1.3, Math.random() * 0.6 - 0.1, 0.7);
+        if (toward) dir.addScaledVector(toward, 0.5);
+        dir.normalize();
+        const o = group.localToWorld(centre.clone().addScaledVector(dir, 0.8));
+        const c = group.localToWorld(centre.clone());
+        _ray.set(o, c.sub(o).normalize());
+        const h = _ray.intersectObjects(meshes, false)[0];
+        if (!h) continue;
+        // (nothing above the collar)
+        if (group.worldToLocal(_v.copy(h.point)).y > 0.6) continue;
+        _n.copy(h.face.normal).transformDirection(h.object.matrixWorld);
+        hit = h;
       }
+      if (!hit) continue;
+      const size = 0.05 + Math.random() * 0.045;
+      _helper.position.copy(hit.point);
+      _helper.lookAt(_v.copy(hit.point).add(_n));
+      _helper.rotateZ(Math.random() * Math.PI * 2);
+      const geo = new DecalGeometry(hit.object, hit.point, _helper.rotation, new THREE.Vector3(size, size, size * 0.7));
+      if (!geo.attributes.position.count) {
+        geo.dispose();
+        continue;
+      }
+      geo.applyMatrix4(_inv.copy(group.matrixWorld).invert());
+      const shape = Math.floor(Math.random() * 3);
+      const d = new THREE.Mesh(geo, bloodMat(color, 0, shape));
+      d.renderOrder = 2;
+      d.userData = { born: performance.now(), color, shape, blood: true, own: true };
+      group.add(d);
+      this.blobs.push(d);
     }
   }
 
-  // the blood on them dries: a step darker and duller every ~16 s, after the first few seconds
+  // the blood on them dries: a step darker (a deep red-brown) and duller every ~16 s, after the
+  // first few seconds
   ageSplats(now) {
     for (const b of this.blobs) {
       const u = b.userData;
@@ -693,14 +488,62 @@ export class Character {
       const st = Math.max(0, Math.min(3, Math.floor((now - u.born - 8000) / 16000) + 1));
       if (st > (u.st || 0)) {
         u.st = st;
-        b.material = agedMat(u.color, st);
+        b.material = bloodMat(u.color, st, u.shape ?? 0);
       }
     }
   }
 
   clearSplats() {
-    for (const b of this.blobs) b.removeFromParent();
+    for (const b of this.blobs) {
+      b.removeFromParent();
+      if (b.userData.own) b.geometry.dispose();
+    }
     this.blobs = [];
+  }
+
+  // Where the shoulders and elbows turn to put the palms on world point T (the revolver's grip):
+  // both hands (the second just under the first), or the nearer one when it's held to their own
+  // head. Two bones, elbows down and out. Per arm: { q: the shoulder's turn, el: the elbow's } or null.
+  reach(T) {
+    const tl = this.body.worldToLocal(_v.copy(T));
+    const out = [null, null];
+    let one = -1;
+    if (this.gripSelf) {
+      let best = Infinity;
+      this.arms.forEach((a, i) => {
+        const d = a.position.distanceToSquared(tl);
+        if (d < best) {
+          best = d;
+          one = i;
+        }
+      });
+    }
+    this.arms.forEach((a, i) => {
+      if (one >= 0 && i !== one) return;
+      const s = i === 0 ? -1 : 1;
+      const U = a.userData.len || 0.28;
+      const F = (a.userData.fore || 0.25) + 0.055;
+      _t.copy(tl);
+      if (one < 0 && i === 1) _t.y -= 0.05;
+      _d.copy(_t).sub(a.position);
+      const dist = _d.length() || 1;
+      _u.copy(_d).divideScalar(dist);
+      const d = Math.max(Math.abs(U - F) + 0.01, Math.min(U + F - 0.004, dist));
+      _p.set(s * 0.6, -1, -0.35).normalize();
+      _p.addScaledVector(_u, -_p.dot(_u)).normalize();
+      const al = Math.acos(clamp1((U * U + d * d - F * F) / (2 * U * d)));
+      _ua.copy(_u).multiplyScalar(Math.cos(al)).addScaledVector(_p, Math.sin(al));
+      _f.copy(_u).multiplyScalar(d).addScaledVector(_ua, -U).normalize();
+      const bend = Math.acos(clamp1(_ua.dot(_f)));
+      _fp.copy(_f).addScaledVector(_ua, -_ua.dot(_f));
+      if (_fp.lengthSq() < 1e-6) _fp.copy(_p).negate();
+      _fp.normalize();
+      _y.copy(_ua).negate();
+      _x.crossVectors(_y, _fp);
+      _m.makeBasis(_x, _y, _fp);
+      out[i] = { q: new THREE.Quaternion().setFromRotationMatrix(_m), el: -bend };
+    });
+    return out;
   }
 
   update(dt, t) {
@@ -809,20 +652,28 @@ export class Character {
     // arms: rest on the table, come up to hold the revolver, up in front of the face when a gun
     // points at them, flop when slain
     const cheer = this.react && this.react.kind === 'cheer' ? 1 : 0;
+    // (the hands stay on the grip as the gun is put down, letting go as the arms come back)
+    if (this.grip) (this.gripAt ||= new THREE.Vector3()).copy(this.grip);
+    else if (this.aiming < 0.01) this.gripAt = null;
+    const hands = this.gripAt && this.aiming > 0.01 && this.out < 0.05 ? this.reach(this.gripAt) : null;
     this.arms.forEach((a, i) => {
       const s = i === 0 ? -1 : 1;
       const rest = -1.05;
-      const hold = -1.45;
+      const hold = -1.5;
+      // shoulder: x swings the arm forward and up, z out to the side; el bends the elbow
       let x = rest + (hold - rest) * this.aiming + this.out * 0.9 - cheer * 1.9 + Math.sin(t * 1.7 + ph + i) * 0.03 + wd * 0.16 * (1 - this.aiming);
-      let z = s * (-0.18 + this.aiming * 0.22 - cheer * 0.5);
-      x += (-2.2 - x) * c;
-      z += (-s * 0.5 - z) * c;
+      let z = s * (-0.16 - this.aiming * 0.1 - cheer * 0.5);
+      let el = -0.45 + 0.15 * this.aiming + this.out * 0.3 + cheer * 0.2;
+      x += (-1.75 - x) * c;
+      z += (-s * 0.45 - z) * c;
+      el += (-1.35 - el) * c;
       if (fid) {
         const mine = fid.arm === i;
         if (fid.kind === 'drum' && mine) x -= 0.07 * Math.abs(Math.sin(fid.t * 15)) * Math.min(1, fe * 4);
         else if (fid.kind === 'wipe' && mine) {
-          x += (-2.6 - x) * fe;
-          z += (-s * 0.75 - z) * fe;
+          x += (-2.3 - x) * fe;
+          z += (-s * 0.6 - z) * fe;
+          el += (-1.9 - el) * fe;
         } else if (fid.kind === 'rub') {
           z += -s * 0.3 * fe;
           x += Math.sin(fid.t * 17 + i * Math.PI) * 0.06 * fe;
@@ -832,26 +683,37 @@ export class Character {
       if (ee) {
         let ex = x;
         let ez = z;
+        let eel = el;
         if (ek === 'taunt') {
           if (i === 1) {
-            ex = -1.75 + (em.t > 0.8 ? Math.sin(em.t * 13) * 0.14 : 0);
+            ex = -1.6 + (em.t > 0.8 ? Math.sin(em.t * 13) * 0.14 : 0);
             ez = -0.05;
+            eel = -0.1 - (em.t > 0.8 ? Math.abs(Math.sin(em.t * 13)) * 0.5 : 0);
           }
         } else if (ek === 'pray') {
-          ex = -1.78;
-          ez = -s * 0.44;
+          ex = -1.55;
+          ez = -s * 0.5;
+          eel = -1.05;
         } else if (ek === 'laugh') {
-          ex = -0.55 + Math.sin(em.t * 24 + i) * 0.05;
-          ez = -s * 0.32;
+          ex = -0.5 + Math.sin(em.t * 24 + i) * 0.05;
+          ez = -s * 0.3;
+          eel = -1.25;
         } else if (ek === 'shrug') {
-          ex = -0.85;
-          ez = s * 0.8;
+          ex = -0.6;
+          ez = s * 0.7;
+          eel = -1.3;
         }
         x += (ex - x) * ee;
         z += (ez - z) * ee;
+        el += (eel - el) * ee;
       }
-      a.rotation.x = x;
-      a.rotation.z = z;
+      const ik = hands?.[i];
+      if (ik) {
+        _qa.setFromEuler(_e.set(x, 0, z)).slerp(ik.q, this.aiming);
+        a.quaternion.copy(_qa);
+        el += (ik.el - el) * this.aiming;
+      } else a.rotation.set(x, 0, z);
+      if (a.userData.elbow) a.userData.elbow.rotation.x = el;
     });
 
     // the face: eyes widen and brows knit with fear; the mouth gasps, cries, laughs, mutters
@@ -895,11 +757,31 @@ export class Character {
       this.blinkAt = (2 + Math.random() * 4) * (1 - nv * 0.6);
     }
     this.blinkT = Math.max(0, this.blinkT - dt);
-    const lid = this.out > 0.5 || this.blinkT > 0 || squint > 0.9 ? 0.12 : (1 - squint * 0.6) * (1 + fear * 0.3);
+    const shut = this.out > 0.5 || this.blinkT > 0 || squint > 0.9;
+    const lid = shut ? 0.12 : (1 - squint * 0.6) * (1 + fear * 0.3);
     const wide = 1 + fear * 0.25;
+    // the eyes dart about, more often the more scared they are
+    this.eyeAt -= dt * (1 + nv * 2.5);
+    if (this.eyeAt <= 0) {
+      this.eyeAt = 0.4 + Math.random() * 2.2;
+      const far = Math.random() < 0.3;
+      this.eyeWant.yaw = (Math.random() - 0.5) * (far ? 0.7 : 0.25);
+      this.eyeWant.pitch = (Math.random() - 0.5) * (far ? 0.3 : 0.12);
+    }
+    const eyeK = Math.min(1, dt * 22);
+    this.eyeYaw += (this.eyeWant.yaw * live - this.eyeYaw) * eyeK;
+    this.eyePitch += (this.eyeWant.pitch * live - this.eyePitch) * eyeK;
     for (const e of this.eyes) {
-      e.scale.y += (lid - e.scale.y) * Math.min(1, dt * 30);
-      e.scale.x += (wide - e.scale.x) * Math.min(1, dt * 12);
+      const ud = e.userData;
+      if (ud.lid) {
+        // an upper lid that drops to blink, lifts with fear and comes down to squint
+        const want = shut ? 0.42 : ud.open - fear * 0.32 + (0.42 - ud.open) * squint * 0.55;
+        ud.lid.rotation.x += (want - ud.lid.rotation.x) * Math.min(1, dt * 30);
+        e.children[0].rotation.set(this.eyePitch, -Math.PI / 2 + this.eyeYaw, 0);
+      } else {
+        e.scale.y += (lid - e.scale.y) * Math.min(1, dt * 30);
+        e.scale.x += (wide - e.scale.x) * Math.min(1, dt * 12);
+      }
     }
   }
 
@@ -911,14 +793,22 @@ export class Character {
         const s = i === 0 ? -1 : 1;
         const rz = b.rz - s * 0.38 * lift + s * 0.32 * angry;
         b.m.rotation.z += (rz - b.m.rotation.z) * k;
-        b.m.position.y += (b.y + 0.014 * lift - 0.008 * angry - b.m.position.y) * k;
+        b.m.position.y += (b.y + 0.005 * lift - 0.003 * angry - b.m.position.y) * k;
       });
     }
     const m = this.mouth;
     if (!m) return;
     const o = m.obj;
     if (m.kind === 'jaw') o.rotation.x += (open * 0.42 - o.rotation.x) * k;
-    else {
+    else if (m.kind === 'lips') {
+      // the lower lip drops, the dark of the mouth opens behind, the corners pull back in a grin
+      const lower = o.userData.lower;
+      const inner = o.userData.inner;
+      lower.position.y += (m.ly - open * 0.012 - lower.position.y) * k;
+      inner.scale.y += (m.iy + open * 0.013 - inner.scale.y) * k;
+      inner.position.y += (m.iy0 - open * 0.006 - inner.position.y) * k;
+      o.scale.x += (1 + grin * 0.16 - open * 0.08 - o.scale.x) * k;
+    } else {
       const sy = m.sy * (1 + open * (m.kind === 'box' ? 5 : m.kind === 'torus' ? 1.6 : 0.7));
       const sx = m.sx * (1 + grin * 0.35 - open * 0.15);
       o.scale.y += (sy - o.scale.y) * k;
@@ -956,13 +846,13 @@ export class Character {
     this.body.scale.set(1, 1, 1);
     if (dk === 'slump') {
       // jolted back by the shot, then pitching forward, face-down on the table, arms out over it
-      this.body.quaternion.setFromAxisAngle(_axis, -kick * 0.3 + fall * 0.8 - bounce * 0.5);
+      this.body.quaternion.setFromAxisAngle(_axis, -kick * 0.3 + fall * 0.9 - bounce * 0.5);
       this.body.position.set(d.x * 0.03 * fall, SEAT_Y - 0.05 * fall + bounce * 0.2, -0.05 * fall);
       this.head.rotation.set(-kick * 0.5 + fall * 0.12, this.side * 0.95 * fall, this.side * 0.22 * fall);
       this.arms.forEach((a, i) => {
         const s = i === 0 ? -1 : 1;
-        a.rotation.x = -1.05 - kick * 0.9 + (-0.4 + kick * 0.9) * fall;
-        a.rotation.z = s * (-0.18 + 0.42 * fall);
+        a.rotation.set(-1.05 - kick * 0.9 + (-0.4 + kick * 0.9) * fall, 0, s * (-0.18 + 0.42 * fall));
+        if (a.userData.elbow) a.userData.elbow.rotation.x = -0.45 * (1 - fall) - 0.15 * fall;
       });
     } else {
       const back = dk === 'back';
@@ -978,16 +868,27 @@ export class Character {
       // arms flung up by the shot, then lying along the body (out wide, thrown back)
       this.arms.forEach((a, i) => {
         const s = i === 0 ? -1 : 1;
-        a.rotation.x = -1.05 - kk * 0.9 + (0.8 + kk * 0.9) * fl + (side ? f * 0.6 * (1 - fl) : 0);
-        a.rotation.z = s * (-0.18 + (back ? 0.95 : 0.55) * fl);
+        a.rotation.set(-1.05 - kk * 0.9 + (0.8 + kk * 0.9) * fl + (side ? f * 0.6 * (1 - fl) : 0), 0, s * (-0.18 + (back ? 0.95 : 0.55) * fl));
+        if (a.userData.elbow) a.userData.elbow.rotation.x = -0.45 * (1 - fl) - 0.2 * fl;
       });
+      // the legs come off the stool and straighten out (the knees stay a little bent)
+      for (const l of this.legs) {
+        l.rotation.x = HIP + (Math.PI / 2 - 0.4) * fl;
+        l.userData.knee.rotation.x = KNEE - (Math.PI / 2 - 0.3) * fl;
+      }
     }
-    for (const e of this.eyes) e.scale.y += (0.12 - e.scale.y) * Math.min(1, dt * 30);
+    for (const e of this.eyes) {
+      // (eyes half-shut)
+      if (e.userData.lid) e.userData.lid.rotation.x += (0.2 - e.userData.lid.rotation.x) * Math.min(1, dt * 30);
+      else e.scale.y += (0.12 - e.scale.y) * Math.min(1, dt * 30);
+    }
   }
 
   dispose() {
     this.clearSplats();
     this.root.removeFromParent();
+    for (const g of this.geos || []) g.dispose();
+    this.geos = [];
   }
 }
 
@@ -1047,8 +948,8 @@ export function characterThumbs(size = 168) {
     rim.position.set(-2, 1.5, -2.5);
     scene.add(rim);
     const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
-    cam.position.set(0.55, 1.42, 2.05);
-    cam.lookAt(0, 1.06, 0);
+    cam.position.set(0.34, 1.36, 1.3);
+    cam.lookAt(0, 1.21, 0);
     thumbs = CHARACTERS.map((_, i) => {
       const c = new Character(i, { withStool: false });
       c.root.rotation.y = 0.18;
@@ -1056,7 +957,7 @@ export function characterThumbs(size = 168) {
       scene.add(c.root);
       r.render(scene, cam);
       const url = canvas.toDataURL('image/png');
-      scene.remove(c.root);
+      c.dispose();
       return url;
     });
     r.dispose();

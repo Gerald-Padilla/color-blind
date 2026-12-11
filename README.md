@@ -135,6 +135,8 @@ Up to 6 seats around the table. Humans sit first; the host's **Bots** setting (0
 | 🧙 **Agatha** the Witch | 🌑 **Grim** the Hooded One | 🧟 **Gristle** the Ghoul |
 | 😈 **Cinder** the Imp | ⚔️ **Sable** the Dark Knight | |
 
+The characters have life-like proportions: a full skeleton of joints (shoulders, elbows, wrists, hips and knees), five-fingered hands, sculpted heads with eyelids, brows, noses, ears and lips, and skin, cloth, leather, bone and steel that each catch the light their own way. They are built in code (no downloaded models). Whoever holds the revolver grips it in both hands to aim across the table, and in one hand to put it to their own head.
+
 **A round:**
 
 1. Everyone starts with the same number of **candles** (lives): 2–4, random each round. They burn in a row on the table in front of each player.
@@ -174,7 +176,7 @@ After you use an item, your buttons come back about a second later, so you can u
 
 **The final shot:** the shot that ends a round is replayed in slow motion from low beside the table, between black bars, before the results. If someone else fired it, the camera rides the bullet out of the barrel and across the table, with time all but stopped, until it hits.
 
-**Blood:** whoever is hit bleeds: a burst of red mist, blood on their character, and a spray of drops that land on the table and floor (fast ones smear into streaks). A pool spreads on the table in front of them, they keep dripping for a few seconds, and the blood runs over the table's edge onto the floor. It all stays until the round ends. When you're the one shot, your screen flashes red and blood splatters across the edges of it and runs down. The blood is stylised, with no gore beyond that.
+**Blood:** whoever is hit bleeds: a burst of red mist, a few splashes of blood on their clothes and chest (never on the face), and a spray of drops that land on the table and floor (fast ones smear into streaks). A pool spreads on the table in front of them, they keep dripping for a few seconds, and the blood runs over the table's edge onto the floor. It all stays until the round ends. When you're the one shot, your screen flashes red and blood splatters across the edges of it and runs down. The blood is stylised, with no gore beyond that.
 
 **Death:** a slain player goes down in one of four ways: off the stool backwards to one side, thrown straight back (always, by a Hellfire Round), toppled over sideways, or slumped forward face-down on the table. Every screen sees the same fall, and so does the replay. A pool of blood spreads out from under them, their soul drifts up, and one of the chandelier's eight candles goes out (the room gets a little darker with every death). The game waits a moment longer after a death so everyone sees it. If it's you, the camera floats up over your body, **YOU ARE DEAD** fills the screen, the crypt loses its colour for the rest of the round, and a "You are dead" tag stays on your bar while you watch.
 
@@ -182,19 +184,21 @@ After you use an item, your buttons come back about a second later, so you can u
 
 **The crypt reacts:** every live shot shakes dust and grit down from the vault through the lamp's light, sends the rats running for the cracks in the walls, and sometimes startles the bats out of the rafters. A bullet that goes through someone carries on into the stone behind them and leaves a scorched bullet hole (with some of their blood). A bullet turned by a Ward whines off into the room: it chips the stone where it lands, or now and then rings off the hanging cage and sets it swinging. Every so often lightning flickers through the windows, lighting the room cold and blue, and the thunder follows (a near strike makes the nervous jump).
 
-**Candles and wounds:** a hit snuffs one of the candles in front of you (a Hellfire hit two) with a thread of smoke, and a Blood Vial lights one again. The candles light the table, so it dims as the round goes on. You can see it on the characters too: every hit leaves a gash (a crack on the Skeleton and the Dark Knight), healing wraps a bandage round an arm, and the more candles they've lost, the more they slump, droop their head and breathe hard.
+**Candles and wounds:** a hit snuffs one of the candles in front of you (a Hellfire hit two) with a thread of smoke, and a Blood Vial lights one again. The candles light the table, so it dims as the round goes on. You can see it on the characters too: every hit leaves a gash on the chest or shoulders (a crack on the Skeleton and the Dark Knight), healing wraps a bandage round an arm, and the more candles they've lost, the more they slump, droop their head and breathe hard.
 
 **Item magic:** each item has its own effect. The Seer's Eye opens over the revolver, looks about and stares down into the cylinder. Runes rise round the table and spiral into the gun for a Hex, which then glows violet. A ghostly hand reaches across to snatch the stolen item for the Thief's Hand. The Hourglass turns over, runs its sand and swings round to show the new turn order. A Grave Hook comes down, hooks the round and yanks it out. The Ward, Hellfire Round and Shackles have their own looks too.
 
 **Weather:** the weather outside the windows changes every round (the same for everyone in the room): a storm with rain and lightning, a thick fog that creeps in over the floor, a blood moon hanging red in one window, or snow that drifts in through the bars. Moonlight falls through the windows in soft shafts and lays the bars' shadows on the floor, flaring bright with each lightning flash. Water stands in puddles on the floor: on computers at High graphics they mirror the room (flames, candles and lightning), otherwise they shine wet.
 
-**Smoke, breath and drying blood:** gunsmoke builds up under the lamp with every shot and clears between rounds. Everyone alive breathes little clouds into the cold air, faster when they're scared and thicker in the snow (not the Skeleton, who has nothing to breathe with). Blood dries as the round goes on, from wet red to dark and dull.
+**Smoke, breath and drying blood:** gunsmoke builds up under the lamp with every shot and clears between rounds. Everyone alive breathes little clouds into the cold air, faster when they're scared and thicker in the snow (not the Skeleton, who has nothing to breathe with). Blood dries as the round goes on, from wet red to a dull, deep red-brown.
 
 **Scars:** the bullet holes, the blood on the walls and the spent shells stay until the round ends. At each reload the shells of the rounds already fired tumble out onto the table: brass for live rounds, dull nickel for blanks.
 
-**Faces and cloth:** the characters' eyes widen and their brows knit as the danger grows; their mouths open when they gasp, cry out, laugh or mutter a prayer. Capes, hoods, hats, hair, plumes and tails sway as they move, jump at the bang of a shot, and fly about in a ghost's gust.
+**Faces and cloth:** the characters blink and glance about; their eyes widen and their brows knit as the danger grows; their mouths open when they gasp, cry out, laugh or mutter a prayer. Capes, hoods, hats, hair, plumes and tails sway as they move, jump at the bang of a shot, and fly about in a ghost's gust.
 
 **Looking round:** at the table, drag the screen (or move the mouse with the pointer locked) to look round from your seat; the view drifts back after a moment. Your character turns their head with you, and the others see it.
+
+**Zoom:** at the table, scroll the mouse wheel (or pinch with two fingers) to move the camera in over the table or back out. It works from your seat, as a ghost and while watching; the close-ups while you aim and the replays stay as they are.
 
 **Emotes:** taunt 😈, pray 🙏, laugh 😂 or shrug 🤷 with **7**, **8**, **9** and **0**, or tap the buttons on the right. Your character acts it out with a voice to match, and its sign floats up over their head. Living players can emote during the round and on the results; bots gloat over a hit, laugh off a blank at their own head and sometimes pray on their last candle.
 
@@ -243,6 +247,7 @@ On a computer, every button shows its keyboard shortcut.
 | Make the torches gutter, as a ghost (Black Roulette) | H | Tap **Make the torches gutter** |
 | Emote: taunt / pray / laugh / shrug (Black Roulette) | 7 / 8 / 9 / 0 | Tap 😈 🙏 😂 🤷 |
 | Look round from your seat (Black Roulette) | Drag (or move the locked mouse) | Drag the screen |
+| Zoom in or out at the table (Black Roulette) | Mouse wheel | Pinch |
 | Chat | Enter, type, Enter to send (Esc closes) | 💬 button |
 | Scores | Hold Tab | Menu |
 
@@ -265,7 +270,8 @@ public/js/maps.js    the four Color Blind maps
 public/js/propmaps.js the three Prop Blind maps (house, office, diner)
 public/js/things.js  the everyday things players can turn into (Prop Blind)
 public/js/splatmap.js the Black Roulette crypt: its lighting (the swinging chandelier and its light cone, the table candles' shadows), flames, mist, gunsmoke, the weather and the moonlight through the windows, puddles, bats, rats, the hanging cage and the table
-public/js/characters.js the eight Black Roulette characters, their faces, nerves, wounds, reactions, emotes and ways of dying, and their ghosts
+public/js/charmodels.js the eight Black Roulette characters' bodies, built in code: heads, faces, hands, limbs, clothes and their skin, cloth and bone surfaces
+public/js/characters.js how the Black Roulette characters move: their arms holding the revolver, faces, nerves, blood and wounds, reactions, emotes and ways of dying, and their ghosts
 public/js/splatview.js the Black Roulette table: seats, the revolver and rounds, the item draft, the life candles, item effects, gunshots, blood (and its drying) and deaths, breath, bullet holes and shells, ghosts, slow motion and the replay (with its bullet cam), the round's opening and close, looking round, camera, HUD and controls
 public/js/post.js    the picture's finish at the Black Roulette table: glow, vignette, grain, gunshot fringe, heat shimmer and focus blur
 public/js/chat.js    room chat: the 💬 button, the message log and the typing box

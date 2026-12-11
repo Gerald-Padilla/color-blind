@@ -1166,7 +1166,14 @@ input.on('fire-locked', () => {
   if (canBecome()) become(S.target);
   else tryShoot();
 });
-input.on('wheel', (dy) => { S.camDist = clamp(S.camDist * (dy > 0 ? 1.1 : 0.9), 2, 8); });
+input.on('wheel', (dy) => {
+  if (atTable()) return void splatView.zoomBy(Math.exp(dy * 0.0011));
+  S.camDist = clamp(S.camDist * (dy > 0 ? 1.1 : 0.9), 2, 8);
+});
+input.on('pinch', (f) => {
+  if (atTable()) return void splatView.zoomBy(f);
+  S.camDist = clamp(S.camDist * f, 2, 8);
+});
 input.on('scores', (on) => { if (S.room) ui.scoreboard(on, S.room, S.me); });
 input.on('action', (a) => {
   if (!S.room) return;

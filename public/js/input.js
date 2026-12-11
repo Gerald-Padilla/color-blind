@@ -11,8 +11,15 @@ export class Input {
     this.capture = null; // painter takes over canvas pointer events
     this.listeners = {};
     this.drag = null;
+    this.touches = new Map(); // fingers on the canvas (two: a pinch)
+    this.pinch = null; // how far apart the two fingers were
     this.jumpHeld = false;
     this.bind();
+  }
+
+  touchGap() {
+    const [a, b] = [...this.touches.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
   }
 
   on(name, fn) {
@@ -132,6 +139,16 @@ export class Input {
         if (e.button === 0) this.emit('fire-locked');
         return;
       }
+      if (e.pointerType === 'touch') {
+        this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.touches.size === 2) {
+          // two fingers: a pinch to zoom (the first finger stops looking round)
+          this.pinch = this.touchGap();
+          this.drag = null;
+          try { c.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+          return;
+        }
+      }
       if (this.drag) return;
       this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: 0, t: performance.now(), mouse: e.pointerType === 'mouse' };
       try { c.setPointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -140,6 +157,15 @@ export class Input {
       if (this.capture) {
         this.capture.move(e);
         return;
+      }
+      if (this.touches.has(e.pointerId)) {
+        this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.pinch && this.touches.size >= 2) {
+          const g = this.touchGap();
+          if (g > 1) this.emit('pinch', this.pinch / g);
+          this.pinch = g;
+          return;
+        }
       }
       const d = this.drag;
       if (!d || d.id !== e.pointerId) return;
@@ -157,6 +183,11 @@ export class Input {
         this.capture.up(e);
         return;
       }
+      this.touches.delete(e.pointerId);
+      if (this.pinch) {
+        if (this.touches.size < 2) this.pinch = null;
+        return;
+      }
       const d = this.drag;
       if (!d || d.id !== e.pointerId) return;
       this.drag = null;
@@ -169,7 +200,11 @@ export class Input {
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
       if (this.capture) this.capture.wheel(e);
-      else this.emit('wheel', e.deltaY);
+      else {
+        // (in pixels, whether the wheel counts lines or pages)
+        const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+        this.emit('wheel', Math.max(-300, Math.min(300, dy)));
+      }
     }, { passive: false });
 
     // virtual joystick

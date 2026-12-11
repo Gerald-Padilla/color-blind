@@ -22,7 +22,11 @@ const SEAT_R = 1.62;
 const TOP = TABLE.h;
 const TAU = Math.PI * 2;
 const BLOOD = '#5e0206';
-const GUN_SCALE = 1.45; // a little bigger than life, so it reads from across the table
+const GUN_SCALE = 1.15; // a little bigger than life (beside life-size players), so it reads from across the table
+const _grip = new THREE.Vector3();
+// how far the view at the table can come in over it (scroll or pinch), or pull back
+const ZOOM_MIN = 0.45;
+const ZOOM_MAX = 1.5;
 const REST_Y = TOP + 0.05 * GUN_SCALE; // lying on its side on the table
 const ROUND_SCALE = 2.3; // rounds are shown a little bigger than life, so they read across the table
 const SERIF = 'Georgia, "Times New Roman", serif';
@@ -909,6 +913,8 @@ export class SplatView {
     this.stormT = 8 + Math.random() * 12; // seconds to the next lightning
     this.intro = null; // { t }: the start of a round: the candles lit one by one, the camera sweeping in
     this.look = { yaw: 0, pitch: 0, idle: 9, cy: 0, cp: 0, sy: 0, sp: 0, sent: 0 }; // looking round from your seat
+    this.zoom = 1; // the mouse wheel or a pinch: in over the table (<1) or back (>1)
+    this.zoomWant = 1;
     this.pools = [];
     this.bleeders = []; // the wounded keep bleeding for a while
     this.deathCam = null; // you were just slain: the camera rises over your body
@@ -961,6 +967,7 @@ export class SplatView {
     this.parts = [];
     this.clearStains();
     this.deathCam = null;
+    this.zoom = this.zoomWant = 1;
     this.showDead(false);
     document.body.classList.remove('dead-view');
     this.endMoments();
@@ -1139,7 +1146,7 @@ export class SplatView {
     root.userData.seatId = id;
     root.traverse((o) => { o.userData.seatId = id; });
     const tag = labelSprite(320, 128, 0.8);
-    tag.position.y = ch.headY + 0.55;
+    tag.position.y = ch.headY + 0.46;
     root.add(tag);
     const umbrella = makeWard(); // (a Ward: the server still calls it an umbrella)
     umbrella.position.y = ch.headY;
@@ -1439,7 +1446,7 @@ export class SplatView {
     const s = this.s;
     this.podHold = { loaded: { ...s.loaded }, spent: { ...s.spent }, swapped: s.swapped, brush: s.brush, left: s.left };
     const target = this.aimGun(by, d.at);
-    by.ch.setAiming(true);
+    by.ch.setAiming(true, d.by === d.at);
     this.aim = { by: d.by, at: d.at };
     this.focus = target.clone();
     this.pending.add(d.at);
@@ -1467,7 +1474,7 @@ export class SplatView {
     const target = this.headPoint(atId);
     if (by.id === atId) {
       const side = new THREE.Vector3(inward.z, 0, -inward.x);
-      this.blWant.pos.copy(target).addScaledVector(side, 0.3 + 0.315 * GUN_SCALE).addScaledVector(inward, 0.06).setY(target.y + 0.06);
+      this.blWant.pos.copy(target).addScaledVector(side, 0.105 + 0.315 * GUN_SCALE).addScaledVector(inward, 0.06).setY(target.y + 0.06);
     } else this.blWant.pos.copy(p).addScaledVector(inward, 0.58).setY(1.12);
     this._dummy.position.copy(this.blWant.pos);
     this._dummy.lookAt(target);
@@ -1917,7 +1924,7 @@ export class SplatView {
     at.ch.clearSplats();
     if (at.ghost) at.ghostOp = 0;
     const target = this.aimGun(by, d.at);
-    by.ch.setAiming(true);
+    by.ch.setAiming(true, d.by === d.at);
     by.ch.aiming = 1;
     if (d.by !== d.at) at.ch.setCower(true);
     this.gunPos.copy(this.blWant.pos);
@@ -2602,7 +2609,7 @@ export class SplatView {
       for (let i = 0; i < mesh.count; i++) {
         const a = age(born[i]);
         if (a <= 0) continue;
-        _c1.setRGB(1 - a * 0.74, 1 - a * 0.68, 1 - a * 0.64);
+        _c1.setRGB(1 - a * 0.5, 1 - a * 0.47, 1 - a * 0.43);
         mesh.setColorAt(i, _c1);
         any = true;
       }
@@ -2610,7 +2617,7 @@ export class SplatView {
     }
     for (const m of this.pools) {
       const a = age(m.userData.born);
-      m.material.color.setRGB(1 - a * 0.74, 1 - a * 0.68, 1 - a * 0.64);
+      m.material.color.setRGB(1 - a * 0.5, 1 - a * 0.47, 1 - a * 0.43);
       m.material.roughness = 0.1 + a * 0.6;
     }
     for (const seat of this.seats.values()) seat.ch.ageSplats?.(now);
@@ -2859,6 +2866,10 @@ export class SplatView {
       b.rotateX(-this.recoil * 0.6);
       b.translateZ(-this.recoil * 0.07);
     }
+    // whoever holds it keeps their hands on the grip
+    b.updateMatrixWorld();
+    const holder = this.aim ? this.seats.get(this.aim.by) : null;
+    for (const seat of this.seats.values()) seat.ch.grip = seat === holder ? b.localToWorld(_grip.set(0, -0.087, -0.095)) : null;
     const hw = this.hammerWant ? -0.62 : 0;
     ud.hammer.rotation.x += (hw - ud.hammer.rotation.x) * Math.min(1, dt * (this.hammerWant ? 12 : 40));
     // the band glows red-hot for a Hellfire Round, violet while the next round is hexed
@@ -3140,6 +3151,11 @@ export class SplatView {
 
   // Looking round from your seat: drag (or move the locked mouse) to turn your view; it drifts
   // back after a moment. Your character's head turns with it, and the others see that.
+  // The mouse wheel (or a pinch) at the table: closer in over the table, or further back.
+  zoomBy(f) {
+    if (Number.isFinite(f) && f > 0) this.zoomWant = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.zoomWant * f));
+  }
+
   lookAround(dx, dy) {
     if (!this.active) return;
     const L = this.look;
@@ -3222,6 +3238,7 @@ export class SplatView {
       camera.updateProjectionMatrix();
     }
     let speed = 4;
+    let zoomable = false; // (the views you just watch from can be zoomed)
     const dc = this.deathCam;
     if (dc && (dc.t += this.sdt ?? dt) > dc.dur) this.deathCam = null;
     const ghost = mine?.ghost && !(this.s?.hp[this.me] > 0) ? mine.ghost : null;
@@ -3253,6 +3270,7 @@ export class SplatView {
       look.set(0, TOP + 0.05, 0);
       if (this.focus) look.lerp(this.focus, 0.4);
       speed = 2;
+      zoomable = true;
     } else if (mine && this.aimCam) {
       this.aimView(mine, want, look, tall);
       speed = 5;
@@ -3262,12 +3280,16 @@ export class SplatView {
       // high behind your own character and off to the side, so they don't hide the table
       want.copy(p).addScaledVector(out, 1.3 + tall * 0.9).add(new THREE.Vector3(-out.z, 0, out.x).multiplyScalar(0.75 - tall * 0.45)).setY(2.85 + tall * 0.6);
       if (this.focus) look.lerp(this.focus, 0.3);
+      zoomable = true;
     } else {
       const a = t * 0.07;
       const r = 4.4 + tall * 1.5;
       want.set(Math.cos(a) * r, 3.3 + tall * 0.8, Math.sin(a) * r);
       if (this.focus) look.lerp(this.focus, 0.3);
+      zoomable = true;
     }
+    this.zoom += (this.zoomWant - this.zoom) * (1 - Math.exp(-dt * 10));
+    if (zoomable) want.sub(look).multiplyScalar(this.zoom).add(look);
     const k = this.snapCam ? 1 : 1 - Math.exp(-dt * speed);
     this.snapCam = false;
     this.camPos.lerp(want, k);
