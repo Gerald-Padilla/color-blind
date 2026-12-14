@@ -531,14 +531,24 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     let pPaint = lp + ld ? lp / (lp + ld) : 0.5;
     if (s.swapped) pPaint = 1 - pPaint;
     const known = s.known[id] || (pPaint >= 0.999 ? 'paint' : pPaint <= 0.001 ? 'dud' : null);
-    const weakest = others.slice().sort((a, b) => s.hp[a] - s.hp[b] || rand(3) - 1)[0];
     const use = (it, target) => ({ slot: has(it), target });
+    // Who to shoot, if it comes to that: someone at random, so the bots don't all gang up on
+    // one player (they used to go for whoever had the fewest candles, which was usually you).
+    // Anyone behind a Ward is passed over while there's someone else. The pick holds for the
+    // whole turn, so a Hellfire Round played with them in mind isn't spent on someone else.
+    const open = others.filter((q) => !s.umbrella[q]);
+    const pool = open.length ? open : others;
+    let aim = s.botAim;
+    if (!aim || aim.id !== id || aim.no !== s.stepNo || !pool.includes(aim.target)) {
+      aim = s.botAim = { id, no: s.stepNo, target: pool.length ? pick(pool) : id };
+    }
+    const victim = aim.target;
 
     if (has('sponge') >= 0 && s.hp[id] < s.max) return use('sponge');
     if (!known && has('lens') >= 0) return use('lens');
     if (known === 'dud' && has('swap') >= 0) return use('swap');
     if (has('umbrella') >= 0 && !s.umbrella[id] && s.hp[id] <= 2) return use('umbrella');
-    if ((known === 'paint' || pPaint >= 0.6) && !s.brush && has('brush') >= 0 && s.hp[weakest] >= 2 && !s.umbrella[weakest]) return use('brush');
+    if ((known === 'paint' || pPaint >= 0.6) && !s.brush && has('brush') >= 0 && victim !== id && s.hp[victim] >= 2 && !s.umbrella[victim]) return use('brush');
     const next = nextSeat(s, id);
     if (has('glue') >= 0 && next && next !== id && !s.glued[next] && others.length >= 1) return use('glue', next);
     const rich = others.filter((q) => s.items[q].length).sort((a, b) => s.items[b].length - s.items[a].length)[0];
@@ -546,13 +556,9 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
     if (!known && has('pump') >= 0 && pPaint > 0.35 && pPaint < 0.65) return use('pump');
     if (has('spinner') >= 0 && others.length >= 2 && rand(4) === 0) return use('spinner');
 
-    // Fire: at an opponent when paint is likely (the weakest one without an umbrella up), at
-    // yourself when a dud is.
+    // Fire: at the opponent picked above when paint is likely, at yourself when a dud is.
     const atOther = known === 'paint' || (known !== 'dud' && pPaint >= 0.5);
-    if (!atOther) return { target: id };
-    const open = others.filter((q) => !s.umbrella[q]);
-    const pool = open.length ? open : others;
-    return { target: pool.includes(weakest) ? weakest : pick(pool) };
+    return { target: atOther ? victim : id };
   }
 
   // ---------------------------------------------------------------- loop + lifecycle

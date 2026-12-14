@@ -129,7 +129,7 @@ The abilities follow Call of Duty's Prop Hunt ([Black Ops 6 guide](https://www.d
 
 ### Black Roulette
 
-Up to 6 seats around the table. Humans sit first; the host's **Bots** setting (0–5, default 1) fills the rest, so you can play alone against bots. Anyone who joins after the round starts watches until the next one.
+Up to 6 seats around the table. Humans sit first; the host's **Bots** setting (0–5, default 1) fills the rest, so you can play alone against bots. Bots don't gang up on anyone: when a bot turns the revolver on someone else, it picks one of the living players at random, humans and bots alike (passing over anyone behind a Ward). Anyone who joins after the round starts watches until the next one.
 
 **Characters:** pick one in the lobby. Each character can belong to only one player; bots take the free ones and are named after them.
 
