@@ -4,7 +4,7 @@
 // a "paint" pod and a blank a "dud", from when this mode was Color Splat.)
 import * as THREE from 'three';
 import { Character, CHARACTERS, DEATHS, DIE_LAND, EMOTES, ghostGeometry, facePhoto } from './characters.js';
-import { TABLE, aoTexture } from './splatmap.js';
+import { TABLE, aoTexture, BIG_CASTERS } from './splatmap.js';
 
 export const ITEM_INFO = {
   lens: { icon: '👁️', name: "Seer's Eye", desc: 'See whether the next round is live or a blank. Only you see it.' },
@@ -782,6 +782,12 @@ function makeRevolver() {
   add(stock, box(0.049, 0.016, 0.066), blued, [0, -0.142, 0]);
   for (const sx of [-1, 1]) add(stock, box(0.002, 0.05, 0.012), rune, [sx * 0.0235, -0.07, 0], [0.35, 0, 0], false);
   g.scale.setScalar(GUN_SCALE);
+  // the frame, barrels, cylinder, grips and stock go into the cheaper shadows (not the screws and pins)
+  g.traverse((o) => {
+    if (!o.isMesh || !o.castShadow) return;
+    if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+    if (o.geometry.boundingSphere.radius * GUN_SCALE >= 0.03) o.layers.enable(BIG_CASTERS);
+  });
   const tipRev = new THREE.Vector3(0, 0.036, 0.315);
   const tipShot = new THREE.Vector3(0, 0.034, 0.38);
   g.userData = { cyl, hammer, tips, glow, rev, shot, rune, tipRev, tipShot, tip: tipRev.clone() };

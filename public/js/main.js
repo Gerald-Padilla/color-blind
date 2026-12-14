@@ -93,12 +93,17 @@ const store = {
 // Slow devices drop to low automatically unless the player picked a setting.
 const gfxChoice = new URLSearchParams(location.search).get('gfx') || store.get('hs:gfx');
 let gfx = gfxChoice === 'low' ? 'low' : 'high';
-const perf = { acc: 0, n: 0, warm: 0, auto: !gfxChoice, slow: 0, res: 1 };
+const perf = { acc: 0, n: 0, warm: 0, auto: !gfxChoice, slow: 0, res: 1, fast: 0, hold: 0, back: 8, raisedAt: -99 };
 // Resolution ceiling per quality; "perf.res" scales it down automatically when frames are slow.
 const maxRes = () => (gfx === 'low' ? Math.min(DPR, 1) * 0.8 : Math.min(DPR, lowSpec ? 1.25 : 1.5));
+// Changing the resolution reallocates the canvas (a visible hitch), so it's only done when the
+// pixel ratio really changes, and once (setPixelRatio resizes the canvas itself).
+let resNow = 0;
 function applyRes() {
-  renderer.setPixelRatio(Math.max(0.5, maxRes() * perf.res));
-  renderer.setSize(innerWidth, innerHeight, false);
+  const pr = Math.round(Math.max(0.5, maxRes() * perf.res) * 100) / 100;
+  if (pr === resNow) return;
+  resNow = pr;
+  renderer.setPixelRatio(pr);
 }
 function applyGfx() {
   const low = gfx === 'low';
@@ -112,8 +117,10 @@ function applyGfx() {
   const b = $('mGfx');
   if (b) b.textContent = `Graphics: ${low ? 'low (faster)' : 'high'}`;
 }
-// Dynamic resolution: drop sharpness when frames take longer than ~26 ms,
-// raise it again when there's headroom. If that isn't enough, switch to low.
+// Dynamic resolution: drop sharpness when frames take longer than ~26 ms, raise it again when
+// there's headroom for a while. A device on the edge would otherwise flip up and down every
+// second or two (a hitch each time), so after a drop it waits before trying again, and longer
+// each time a raise had to be taken straight back. If that isn't enough, switch to low.
 function watchPerf(frameSecs) {
   perf.warm += frameSecs;
   if (perf.warm < 3 || document.hidden) return; // ignore shader warm-up and background tabs
@@ -126,10 +133,17 @@ function watchPerf(frameSecs) {
   if (avg > 0.026 && perf.res > 0.6) {
     perf.res = Math.max(0.6, perf.res - 0.15);
     applyRes();
+    if (perf.warm - perf.raisedAt < 10) perf.back = Math.min(60, perf.back * 2);
+    perf.hold = perf.warm + perf.back;
+    perf.fast = 0;
   } else if (avg < 0.017 && perf.res < 1) {
-    perf.res = Math.min(1, perf.res + 0.1);
-    applyRes();
-  }
+    if (++perf.fast >= 2 && perf.warm >= perf.hold) {
+      perf.res = Math.min(1, perf.res + 0.1);
+      applyRes();
+      perf.fast = 0;
+      perf.raisedAt = perf.warm;
+    }
+  } else perf.fast = 0;
   perf.slow = avg > 0.034 && perf.res <= 0.6 ? perf.slow + 1 : 0;
   if (perf.slow >= 3 && perf.auto && gfx !== 'low') {
     gfx = 'low';
@@ -2146,4 +2160,4 @@ if (urlRoom && store.sget('hs:room') === urlRoom) {
 }
 
 // Debug handle for the browser console (world is a getter because maps rebuild it).
-window.__hs = { S, camera, scene, painter, input, sfx, fx, splatView, chat, post, get world() { return world; } };
+window.__hs = { S, camera, scene, renderer, painter, input, sfx, fx, splatView, chat, post, get world() { return world; } };

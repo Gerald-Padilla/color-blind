@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { TX, toTexture, sampleTexture, rng } from './textures.js';
 import { MAPS as COLOR_MAPS } from './maps.js';
 import { PROP_MAPS } from './propmaps.js';
-import { SPLAT_MAPS } from './splatmap.js';
+import { SPLAT_MAPS, BIG_CASTERS } from './splatmap.js';
 import { THINGS, buildThing, parseKey, turnedBox } from './things.js';
 
 const MAPS = { ...COLOR_MAPS, ...PROP_MAPS, ...SPLAT_MAPS };
@@ -598,14 +598,17 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
   }
 
   // Instanced small items (products, cans, balls): one draw call per kind.
-  const inst = { box: [], cyl: [], ball: [] };
+  // (cans and bottles, the thin cylinders, are drawn without shadows: thousands of them on the
+  // market's shelves, each hardly bigger than the shadow map's pixels)
+  const inst = { box: [], cyl: [], can: [], ball: [] };
   const ibox = (x, y, z, w, h, d, color, rotY = 0) => inst.box.push([x, y, z, w, h, d, color, rotY]);
-  const icyl = (x, y, z, r, h, color) => inst.cyl.push([x, y, z, r, h, r, color, 0]);
+  const icyl = (x, y, z, r, h, color) => inst[r < 0.08 ? 'can' : 'cyl'].push([x, y, z, r, h, r, color, 0]);
   const iball = (x, y, z, r, color) => inst.ball.push([x, y, z, r, r, r, color, 0]);
   function flushInstances() {
     const geos = {
       box: () => new THREE.BoxGeometry(1, 1, 1),
       cyl: () => new THREE.CylinderGeometry(1, 1, 1, 14),
+      can: () => new THREE.CylinderGeometry(1, 1, 1, 10), // (small: ten sides read as round)
       ball: () => new THREE.SphereGeometry(1, 12, 9),
     };
     const m4 = new THREE.Matrix4();
@@ -624,7 +627,7 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
         im.setMatrixAt(i, m4);
         im.setColorAt(i, c.set(color));
       });
-      im.castShadow = !lowSpec && kind !== 'ball';
+      im.castShadow = !lowSpec && kind !== 'ball' && kind !== 'can';
       im.receiveShadow = true;
       im.computeBoundingSphere();
       geo.add(im);
@@ -799,6 +802,8 @@ export function buildWorld(scene, mapId = 'courtyard', { lowSpec = false, seed =
     }
     if (sun.shadow.map) sun.shadow.map.dispose();
   };
+  // everything in the map that throws a shadow is big enough for the cheaper shadows too
+  root.traverse((o) => { if (o.isMesh && o.castShadow) o.layers.enable(BIG_CASTERS); });
   return W;
 }
 

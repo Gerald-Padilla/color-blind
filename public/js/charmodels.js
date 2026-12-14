@@ -8,6 +8,7 @@
 // their elbows), legs (with their knees) and everything that sways.
 import * as THREE from 'three';
 import { mergeGeometries } from '/vendor/three/examples/jsm/utils/BufferGeometryUtils.js';
+import { BIG_CASTERS } from './splatmap.js';
 
 let PBR = false;
 export function setCharacterPBR(v) {
@@ -1649,10 +1650,12 @@ export function buildCharacter(c, index) {
   c.headR = BUILDS[index](c);
   surf = null;
   bake(c.root);
-  // (little parts needn't throw shadows)
+  // (little parts needn't throw shadows, and only the big ones go into the cheaper shadows)
   c.root.traverse((o) => {
     if (o.isMesh && o.geometry.boundingSphere === null) o.geometry.computeBoundingSphere();
-    if (o.isMesh && o.geometry.boundingSphere && o.geometry.boundingSphere.radius * Math.max(o.scale.x, o.scale.y, o.scale.z) < 0.035) o.castShadow = false;
+    const r = o.isMesh && o.geometry.boundingSphere ? o.geometry.boundingSphere.radius * Math.max(o.scale.x, o.scale.y, o.scale.z) : 0;
+    if (o.isMesh && o.geometry.boundingSphere && r < 0.035) o.castShadow = false;
+    if (o.isMesh && o.castShadow && r >= 0.09) o.layers.enable(BIG_CASTERS);
   });
   const out = made;
   made = null;

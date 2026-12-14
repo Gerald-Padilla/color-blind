@@ -263,7 +263,7 @@ On a computer, every button shows its keyboard shortcut.
 | Chat | Enter, type, Enter to send (Esc closes) | 💬 button |
 | Scores | Hold Tab | Menu |
 
-Slow device? The game lowers its resolution automatically when frames get slow, and switches to low graphics if that isn't enough. You can also set **Graphics** to low in the menu (☰).
+Slow device? The game lowers its resolution automatically when frames get slow (and only sharpens it again after a stretch of smooth frames, so it doesn't keep flickering between the two), and switches to low graphics if that isn't enough. You can also set **Graphics** to low in the menu (☰).
 
 On computers the game uses physically based materials (a soft sheen on tiles and polished floors), soft shadows, gentle tone mapping and a gradient sky. Phones keep the lighter shading. Characters always use the same shading as the world, so a well-painted hider still blends in.
 

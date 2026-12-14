@@ -9,6 +9,11 @@ import { toTexture } from './textures.js';
 import { Reflector } from '/vendor/three/examples/jsm/objects/Reflector.js';
 
 export const TABLE = { r: 1.2, h: 0.8 }; // table radius and top height (metres)
+// A mark (a camera layer, though no camera uses it) on the shadow casters big enough to matter:
+// the scenery, the bodies, heads and limbs of the characters, the revolver. The costlier shadows
+// draw only these, not every finger, round and candle stub: the table candles' shadow (six views,
+// one per side of a cube) and, on phones, the lamp's. (See the crypt's shadow turns below.)
+export const BIG_CASTERS = 1;
 const H = 4.8; // wall height; the vault above is lost in the dark
 const TAU = Math.PI * 2;
 
@@ -1654,6 +1659,7 @@ function crypt(K) {
   gloss.receiveShadow = !lowSpec;
   K.root.add(gloss);
   let mirror = null;
+  let mirrorTurn = true; // (whether the reflection is redrawn this frame: see the shadow turns below)
   if (!lowSpec) {
     mirror = new Reflector(pudGeo, { textureWidth: 768, textureHeight: 768, clipBias: 0.003, color: 0x7c7c86, shader: PUDDLE_SHADER, multisample: 0 });
     mirror.material.transparent = true;
@@ -1663,6 +1669,11 @@ function crypt(K) {
     mirror.position.y = 0.007;
     mirror.userData.dynamic = true;
     mirror.visible = false;
+    // the reflection draws the whole room again: every other frame is plenty for still water
+    const reflect = mirror.onBeforeRender;
+    mirror.onBeforeRender = function (...args) {
+      if (mirrorTurn) reflect.apply(this, args);
+    };
     K.root.add(mirror);
   }
   // high graphics: mirrored puddles and the candles' shadows (see W.quality)
@@ -1685,7 +1696,30 @@ function crypt(K) {
   tableLight.shadow.normalBias = 0.03;
   tableLight.shadow.camera.near = 0.15;
   tableLight.shadow.camera.far = 16;
+  tableLight.shadow.autoUpdate = false;
   K.root.add(tableLight);
+  // Shadows are the dearest part of the picture here. Phones: the lamp's is the only one, and the
+  // little casters leave it. Computers: the lamp's and the table candles' shadows are redrawn on
+  // alternate frames, the candles' (drawn six times over, one for each side of a cube) without the
+  // little casters, and the puddles' reflection goes with the lamp's, so every frame costs about
+  // the same. The flames tremble in brightness, not place, and the lamp swings slowly.
+  const muted = [];
+  const muteSmall = () => {
+    let top = K.root;
+    while (top.parent) top = top.parent; // (the whole scene: the characters and the table's things too)
+    top.traverse((o) => {
+      if (o.isMesh && o.castShadow && !o.layers.isEnabled(BIG_CASTERS)) {
+        o.castShadow = false;
+        if (!lowSpec) muted.push(o);
+      }
+    });
+  };
+  const unmute = () => {
+    for (const o of muted) o.castShadow = true;
+    muted.length = 0;
+  };
+  let shadowN = 0;
+  let muteT = 0;
   let tableWant = 0;
   let tableK = 0;
 
@@ -1772,7 +1806,24 @@ function crypt(K) {
     tableK += (tableWant - tableK) * Math.min(1, dt * 3);
     const flick = 0.88 + Math.sin(t * 11.3) * 0.05 + Math.sin(t * 23.7 + 1.3) * 0.04 + Math.sin(t * 4.1) * 0.03;
     tableLight.intensity = 5.5 * tableK * flick;
-    tableLight.castShadow = highQ && tableK > 0.02;
+    const shadowOn = highQ && tableK > 0.02;
+    shadowN++;
+    if (lowSpec) {
+      if ((muteT -= dt) <= 0) {
+        muteT = 0.5; // (new seats and items come and go)
+        muteSmall();
+      }
+    } else {
+      unmute();
+      const first = shadowOn && !tableLight.castShadow;
+      const candles = shadowOn && (first || shadowN % 2 === 0);
+      if (candles) muteSmall();
+      tableLight.shadow.needsUpdate = candles;
+      lamp.shadow.autoUpdate = !shadowOn; // (on its own, the lamp's shadow is redrawn every frame)
+      lamp.shadow.needsUpdate = shadowOn && (!candles || first);
+      mirrorTurn = shadowOn ? !candles : shadowN % 2 === 0;
+    }
+    tableLight.castShadow = shadowOn;
     // the snow
     if (snow.visible) {
       for (let i = 0; i < SN; i++) {
