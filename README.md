@@ -202,11 +202,11 @@ After you use an item, your buttons come back about a second later, so you can u
 
 **Faces and cloth:** the characters blink and glance about; their eyes widen and their brows knit as the danger grows; their mouths open when they gasp, cry out, laugh or mutter a prayer. Capes, hoods, hats, hair, plumes and tails sway as they move, jump at the bang of a shot, and fly about in a ghost's gust.
 
-**First person:** at the table you see through your own character's eyes, on computers and phones alike: across the table at the others, with your candles in front of you and your neighbours' hands at the edges. The view turns to the action: to whoever you aim at, to whoever aims at you, and on a phone held upright (where less of the table fits) to whoever's turn it is. Name tags close to you are drawn smaller, and the one you're aiming at fades. The start of a round, your death, your ghost, the gun to your own head and the replay of the final shot keep their own camera shots.
+**First person:** at the table you start out seeing through your own character's eyes, on computers and phones alike: across the table at the others, with your candles in front of you and your neighbours' hands at the edges. The view turns to the action: to whoever you aim at, to whoever aims at you, and on a phone held upright (where less of the table fits) to whoever's turn it is. Name tags close to you are drawn smaller, and the one you're aiming at fades. The start of a round, your death, your ghost, the gun to your own head and the replay of the final shot keep their own camera shots.
 
 **Looking round:** drag the screen (or move the mouse with the pointer locked) to look round from your seat, far enough to see the players beside you; the view drifts back after a few seconds. Your character turns their head with you, and the others see it.
 
-**Zoom:** tap the **🔍** button (or press **Z**) for a close-up and again to zoom back out. You can also scroll the mouse wheel or pinch with two fingers. From your seat it narrows the lens; as a ghost or while watching it moves the camera in over the table.
+**Zoom:** zoom in and out with the **+** and **−** buttons at the left (or **Z** and **X**), the mouse wheel, or a two-finger pinch. From your seat, zoomed all the way in is first person, through your own eyes. Zooming out lifts the camera up over your own head, so you see your hands and the table below, and then back to a high view behind you over the whole table. The buttons move a step at a time; the wheel and pinch slide smoothly in between. **+** greys out once you're seeing through your own eyes, and **−** once you're all the way out. Your zoom is kept from round to round. As a ghost or while watching, the same controls move the camera in over the table or back out.
 
 **On a phone:** the list of players at the top left folds down to a slim column of faces and candles, so it doesn't cover the table. Tap it to see names and items; it folds back after a few seconds. On a phone held sideways, the zoom and emote buttons sit in the bottom corners.
 
@@ -258,7 +258,7 @@ On a computer, every button shows its keyboard shortcut.
 | Make the torches gutter, as a ghost (Black Roulette) | H | Tap **Make the torches gutter** |
 | Emote: taunt / pray / laugh / shrug (Black Roulette) | 7 / 8 / 9 / 0 | Tap 😈 🙏 😂 🤷 |
 | Look round from your seat (Black Roulette) | Drag (or move the locked mouse) | Drag the screen |
-| Zoom (Black Roulette) | Z, or the mouse wheel | 🔍 button, or pinch |
+| Zoom in / out (Black Roulette; all the way in is first person) | Z / X, or the mouse wheel | + / − buttons, or pinch |
 | Zoom in or out at the table (Black Roulette) | Mouse wheel | Pinch |
 | Chat | Enter, type, Enter to send (Esc closes) | 💬 button |
 | Scores | Hold Tab | Menu |
