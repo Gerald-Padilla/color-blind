@@ -27,6 +27,13 @@ const _grip = new THREE.Vector3();
 // how far the view at the table can come in over it (scroll or pinch), or pull back
 const ZOOM_MIN = 0.45;
 const ZOOM_MAX = 1.5;
+// from your own eyes the zoom is the lens instead: in (<1) or a little wider (>1)
+const FP_ZOOM_MIN = 0.4;
+const FP_ZOOM_MAX = 1.2;
+const FP_ZOOM_IN = 0.55; // the zoom button's close-up
+const _eye = new THREE.Vector3();
+const _fpIn = new THREE.Vector3();
+const _tagP = new THREE.Vector3();
 const REST_Y = TOP + 0.05 * GUN_SCALE; // lying on its side on the table
 const ROUND_SCALE = 2.3; // rounds are shown a little bigger than life, so they read across the table
 const SERIF = 'Georgia, "Times New Roman", serif';
@@ -951,8 +958,11 @@ export class SplatView {
     this.stormT = 8 + Math.random() * 12; // seconds to the next lightning
     this.intro = null; // { t }: the start of a round: the candles lit one by one, the camera sweeping in
     this.look = { yaw: 0, pitch: 0, idle: 9, cy: 0, cp: 0, sy: 0, sp: 0, sent: 0 }; // looking round from your seat
-    this.zoom = 1; // the mouse wheel or a pinch: in over the table (<1) or back (>1)
+    this.zoom = 1; // the mouse wheel, a pinch or the zoom button: in (<1) or back (>1)
     this.zoomWant = 1;
+    this.fp = false; // seeing the table through your own eyes (first person)
+    this.fpChar = null; // the character whose head is hidden for it
+    this.seatsOpenT = 0;
     this.pools = [];
     this.bleeders = []; // the wounded keep bleeding for a while
     this.spewers = []; // the ones a Hellfire shot hit cough up blood
@@ -973,6 +983,7 @@ export class SplatView {
     this.label = labelSprite(400, 128, 1.4);
     this.label.position.set(0, TOP + 0.85, 0);
     this.label.visible = false;
+    this.label.userData.base = this.label.scale.clone(); // (smaller seen from close, from your seat)
     this.group.add(this.label);
     this.raycaster = new THREE.Raycaster();
     this._dummy = new THREE.Object3D();
@@ -1009,6 +1020,9 @@ export class SplatView {
     this.clearStains();
     this.deathCam = null;
     this.zoom = this.zoomWant = 1;
+    this.setFirstPerson(null);
+    this.fp = false;
+    this.syncZoomBtn();
     this.showDead(false);
     document.body.classList.remove('dead-view');
     this.endMoments();
@@ -1228,6 +1242,7 @@ export class SplatView {
     root.traverse((o) => { o.userData.seatId = id; });
     const tag = labelSprite(320, 128, 0.8);
     tag.position.y = ch.headY + 0.46;
+    tag.userData.base = tag.scale.clone(); // (shrunk when it's close to the camera)
     root.add(tag);
     const umbrella = makeWard(); // (a Ward: the server still calls it an umbrella)
     umbrella.position.y = ch.headY;
@@ -1562,7 +1577,12 @@ export class SplatView {
     if (by.id === atId) {
       const side = new THREE.Vector3(inward.z, 0, -inward.x);
       this.blWant.pos.copy(target).addScaledVector(side, 0.105 + 0.315 * GUN_SCALE).addScaledVector(inward, 0.06).setY(target.y + 0.06);
-    } else this.blWant.pos.copy(p).addScaledVector(inward, 0.58).setY(1.12);
+    } else {
+      // held out towards them (most of the way: someone beside you isn't straight out to the side)
+      const to = _p2.set(target.x - p.x, 0, target.z - p.z).normalize();
+      const dir = to.multiplyScalar(0.75).addScaledVector(inward, 0.25).normalize();
+      this.blWant.pos.copy(p).addScaledVector(dir, 0.58).setY(1.12);
+    }
     this._dummy.position.copy(this.blWant.pos);
     this._dummy.lookAt(target);
     this.blWant.quat.copy(this._dummy.quaternion);
@@ -3215,6 +3235,14 @@ export class SplatView {
       }
       // a chat bubble takes the name tag's place for a moment (the seat list still shows names and stars)
       seat.tag.visible = id !== this.me && !seat.bubble?.visible;
+      if (seat.tag.visible) {
+        // a tag close to your eyes (the one beside you, seen from your seat) is drawn smaller, and
+        // the one you're aiming at fades, so it doesn't hide them
+        const near = Math.max(0.42, Math.min(1, this.camera.position.distanceTo(seat.tag.getWorldPosition(_tagP)) / 2.8));
+        const b = seat.tag.userData.base;
+        if (b) seat.tag.scale.set(b.x * near, b.y * near, 1);
+        seat.tag.material.opacity = this.aimCam?.at === id ? 0.3 : 1;
+      }
       // the slain rise as ghosts once their soul has left the body
       const dead = this.isGhost(id) && !this.pending.has(id) && seat.ch.dieT >= GHOST_AT;
       if (dead && !seat.ghost) this.makeGhost(seat);
@@ -3416,7 +3444,26 @@ export class SplatView {
   // back after a moment. Your character's head turns with it, and the others see that.
   // The mouse wheel (or a pinch) at the table: closer in over the table, or further back.
   zoomBy(f) {
-    if (Number.isFinite(f) && f > 0) this.zoomWant = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.zoomWant * f));
+    if (!Number.isFinite(f) || f <= 0) return;
+    const [lo, hi] = this.fp ? [FP_ZOOM_MIN, FP_ZOOM_MAX] : [ZOOM_MIN, ZOOM_MAX];
+    this.zoomWant = Math.max(lo, Math.min(hi, this.zoomWant * f));
+    this.syncZoomBtn();
+  }
+
+  // The zoom button (or Z): a close-up, or back to normal.
+  toggleZoom() {
+    if (!this.active) return;
+    this.zoomWant = this.zoomWant < 0.85 ? 1 : this.fp ? FP_ZOOM_IN : 0.6;
+    this.syncZoomBtn();
+  }
+
+  syncZoomBtn() {
+    const b = this.zoomEl;
+    if (!b) return;
+    const on = this.zoomWant < 0.85;
+    b.classList.toggle('on', on);
+    b.title = `${on ? 'Zoom out' : 'Zoom in'} (Z)`;
+    b.querySelector('b').textContent = on ? '−' : '+';
   }
 
   lookAround(dx, dy) {
@@ -3425,8 +3472,15 @@ export class SplatView {
     if (!dx && !dy) return;
     const free = !this.replay && !this.deathCam && !this.aimCam && !this.intro && !this.targeting;
     if (!free) return;
-    L.yaw = Math.max(-1.1, Math.min(1.1, L.yaw - dx));
-    L.pitch = Math.max(-0.45, Math.min(0.5, L.pitch - dy));
+    if (this.fp) {
+      // from your own eyes: turn further (to see the ones beside you), finer when zoomed in
+      const f = Math.min(1, this.zoom);
+      L.yaw = Math.max(-1.4, Math.min(1.4, L.yaw - dx * f));
+      L.pitch = Math.max(-0.75, Math.min(0.6, L.pitch - dy * f));
+    } else {
+      L.yaw = Math.max(-1.1, Math.min(1.1, L.yaw - dx));
+      L.pitch = Math.max(-0.45, Math.min(0.5, L.pitch - dy));
+    }
     L.idle = 0;
   }
 
@@ -3434,7 +3488,7 @@ export class SplatView {
     const L = this.look;
     L.idle += dt;
     const locked = this.replay || this.deathCam || this.aimCam || this.intro;
-    if (locked || L.idle > 2.2) {
+    if (locked || L.idle > (this.fp ? 3.5 : 2.2)) {
       const k = 1 - Math.exp(-dt * (locked ? 6 : 1.6));
       L.yaw -= L.yaw * k;
       L.pitch -= L.pitch * k;
@@ -3486,26 +3540,28 @@ export class SplatView {
     }, true);
   }
 
-  // Camera: over your own shoulder if you're at the table (in close while you aim, over your body
-  // when you're slain, drifting with your ghost after), else a slow orbit; the replay has its own.
+  // Camera: through your own eyes while you're alive at the table (first person), over your body
+  // when you're slain and drifting with your ghost after, else a slow orbit. The replay, the sweep
+  // in at the start of a round and the gun to your own head have their own shots.
   updateCamera(camera, dt, t) {
     const mine = this.seats.get(this.me);
     const want = new THREE.Vector3();
     const look = new THREE.Vector3(0, 0.5, 0);
     // 0 on wide screens, 1 on a phone held upright: pull back and widen the lens so the whole table fits
     const tall = Math.max(0, Math.min(1, (1.25 - camera.aspect) / 0.75));
-    // a narrower lens at the table: less stretching of the characters near the camera
-    const fov = Math.round(55 + tall * 20) - (this.replay ? 8 : 0);
-    if (camera.fov !== fov) {
-      camera.fov = fov;
-      camera.updateProjectionMatrix();
-    }
     let speed = 4;
     let zoomable = false; // (the views you just watch from can be zoomed)
     const dc = this.deathCam;
     if (dc && (dc.t += this.sdt ?? dt) > dc.dur) this.deathCam = null;
     const ghost = mine?.ghost && !(this.s?.hp[this.me] > 0) ? mine.ghost : null;
     const it = this.intro;
+    const fp = !!mine && !this.replay && !(it && it.t < INTRO) && !this.deathCam && !ghost && !this.aimCam?.self && this.s?.hp[this.me] > 0;
+    if (fp !== this.fp) {
+      // the zoom means something else from your own eyes (the lens) than from afar (the distance)
+      this.fp = fp;
+      this.zoomWant = fp ? Math.max(FP_ZOOM_MIN, Math.min(FP_ZOOM_MAX, this.zoomWant)) : 1;
+      this.syncZoomBtn();
+    }
     if (this.replay) {
       this.replayCam(want, look, tall);
       speed = 5;
@@ -3534,6 +3590,9 @@ export class SplatView {
       if (this.focus) look.lerp(this.focus, 0.4);
       speed = 2;
       zoomable = true;
+    } else if (fp) {
+      this.fpView(mine, want, look, tall);
+      speed = 10;
     } else if (mine && this.aimCam) {
       this.aimView(mine, want, look, tall);
       speed = 5;
@@ -3552,7 +3611,16 @@ export class SplatView {
       zoomable = true;
     }
     this.zoom += (this.zoomWant - this.zoom) * (1 - Math.exp(-dt * 10));
+    if (Math.abs(this.zoomWant - this.zoom) < 0.002) this.zoom = this.zoomWant;
     if (zoomable) want.sub(look).multiplyScalar(this.zoom).add(look);
+    // the lens: a narrower one at the table (less stretching of the characters near the camera);
+    // from your own eyes a wider one (and the zoom narrows it)
+    let fov = fp ? (62 + tall * 22) * this.zoom : 55 + tall * 20 - (this.replay ? 8 : 0);
+    fov = Math.round(Math.max(20, Math.min(100, fov)) * 10) / 10;
+    if (camera.fov !== fov) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
     const k = this.snapCam ? 1 : 1 - Math.exp(-dt * speed);
     this.snapCam = false;
     this.camPos.lerp(want, k);
@@ -3565,17 +3633,70 @@ export class SplatView {
       camera.position.y += (Math.random() - 0.5) * this.shake * 0.12;
     }
     camera.lookAt(this.camLook);
+    // your own head is hidden once the camera is behind your eyes (it would fill the view), and
+    // shown again once the camera has left them
+    const leaving = !fp && !!mine && this.fpChar === mine.ch && this.fpEye && this.camPos.distanceTo(this.fpEye) < 0.35;
+    this.setFirstPerson(fp && this.camPos.distanceTo(want) < 0.3 ? mine.ch : leaving ? mine.ch : null);
     // looking round from your seat
     const L = this.look;
     if (Math.abs(L.cy) > 0.001 || Math.abs(L.cp) > 0.001) {
       camera.rotateOnWorldAxis(_yAxis, L.cy);
       camera.rotateX(L.cp);
     }
+    // the sign over the table (what's loaded): sized for the views from afar, smaller from your seat
+    if (this.label.visible) {
+      const b = this.label.userData.base;
+      const k = Math.max(0.38, Math.min(1, camera.position.distanceTo(this.label.position) / 3.6));
+      this.label.scale.set(b.x * k, b.y * k, 1);
+    }
     // in close (aiming, the replay): the background falls out of focus
     if (this.post && (this.aimCam || this.replay)) this.post.focus(camera.position.distanceTo(this.camLook), 0.5);
     // the ears are where the camera is
     camera.getWorldDirection(_dir);
     this.sfx.listen?.(camera.position, _dir);
+  }
+
+  // Through your own eyes: across the table and a little down, so you see its top and the faces
+  // opposite. The view turns towards the action: down the barrel at whoever you aim at, at whoever
+  // aims at you, and (on a narrow phone screen, where less of the table fits) at whoever's turn it is.
+  fpView(mine, want, look, tall) {
+    const head = mine.ch.head.getWorldPosition(_eye);
+    const p = mine.root.position;
+    const inward = _fpIn.set(-p.x, 0, -p.z).normalize();
+    want.copy(head).addScaledVector(inward, 0.07).setY(head.y + 0.035);
+    (this.fpEye ||= new THREE.Vector3()).copy(want);
+    look.set(0, TOP + 0.32, 0);
+    let at = null;
+    let w = 0.35 + tall * 0.3;
+    const a = this.aim;
+    if (this.aimCam) {
+      // down the barrel: their head, with your own hands and the revolver just below it
+      at = this.headPoint(this.aimCam.at).lerp(this.gun.position, 0.08);
+      w = 1;
+    } else if (a && a.at === this.me && a.by !== this.me) {
+      at = this.headPoint(a.by);
+      w = 0.75;
+    } else if (this.focus && this.focus.distanceToSquared(want) > 0.8) at = this.focus;
+    else if (tall > 0.3 && this.s?.turn && this.s.turn !== this.me && !this.s.draft) {
+      at = this.headPoint(this.s.turn);
+      w = 0.45 * tall;
+    }
+    if (at) look.lerp(at, w);
+  }
+
+  // Hide one character's head (yours, seen from inside it), showing the last one's again. It also
+  // keeps their hands from wandering up in front of your eyes.
+  setFirstPerson(ch) {
+    if (this.fpChar === ch) return;
+    if (this.fpChar) {
+      this.fpChar.head.visible = true;
+      this.fpChar.firstPerson = false;
+    }
+    this.fpChar = ch;
+    if (ch) {
+      ch.head.visible = false;
+      ch.firstPerson = true;
+    }
   }
 
   // You're pulling the trigger: in close over your shoulder, down the barrel at them (or, with the
@@ -3701,6 +3822,7 @@ export class SplatView {
       // (the winner can still gloat while the results are up)
       const tag = (e.target && e.target.tagName) || '';
       if (this.room?.phase === 'results' && EMOTE_KEY[e.code] && tag !== 'INPUT' && tag !== 'TEXTAREA') this.emote(EMOTE_KEY[e.code]);
+      else if (e.code === 'KeyZ' && tag !== 'INPUT' && tag !== 'TEXTAREA') this.toggleZoom();
       return;
     }
     const tag = (e.target && e.target.tagName) || '';
@@ -3716,6 +3838,7 @@ export class SplatView {
       e.preventDefault();
       this.emote(EMOTE_KEY[e.code]);
     } else if (e.code === 'KeyS') this.fire(this.me);
+    else if (e.code === 'KeyZ') this.toggleZoom();
     else if (e.code === 'KeyH') this.haunt();
     else if (e.code === 'Escape' && this.targeting) {
       this.targeting = null;
@@ -4037,6 +4160,20 @@ export class SplatView {
       if (b) this.emote(b.dataset.emote);
     });
     $('splatHud').appendChild(this.emoteEl);
+    // zoom in and out with one tap (a pinch or the mouse wheel works too)
+    this.zoomEl = document.createElement('button');
+    this.zoomEl.id = 'splatZoom';
+    this.zoomEl.innerHTML = '<i>🔍</i><b>+</b><kbd>Z</kbd>';
+    this.zoomEl.addEventListener('click', () => this.toggleZoom());
+    $('splatHud').appendChild(this.zoomEl);
+    this.syncZoomBtn();
+    // on a phone the list of players is folded down to faces and candles: tap it for the names and items
+    $('splatSeats').addEventListener('click', () => {
+      const el = $('splatSeats');
+      el.classList.toggle('open');
+      clearTimeout(this.seatsOpenT);
+      if (el.classList.contains('open')) this.seatsOpenT = setTimeout(() => el.classList.remove('open'), 6000);
+    });
     $('splatTray').addEventListener('click', (e) => {
       const b = e.target.closest('[data-slot]');
       if (b) this.useSlot(Number(b.dataset.slot));

@@ -252,6 +252,7 @@ export class Character {
     this.emoting = null; // { kind, t, dur }: taunt, pray, laugh or shrug
     this.talking = null; // { t, dur, amt, wob }: the mouth moving with a sound they make
     this.gaze = null; // { yaw, pitch }: where a player is looking round from this seat
+    this.firstPerson = false; // seen through their own eyes: no fidgets that bring a hand up to the face
     this.gust = 0; // 0..1: a cold gust through the crypt (capes and hoods fly)
     this.wounds = 0; // 0..1, set by the table: how many of their candles have gone out
     this.marks = 0; // wounds drawn on them this round
@@ -656,7 +657,7 @@ export class Character {
     if (fid) {
       fid.t += dt;
       if (fid.t >= fid.dur || !free) fid = this.fidget = null;
-    } else if (free) {
+    } else if (free && !this.firstPerson) {
       this.fidgetAt -= dt * (0.5 + nv * 1.8);
       if (this.fidgetAt <= 0) {
         this.fidgetAt = 3 + Math.random() * 6;

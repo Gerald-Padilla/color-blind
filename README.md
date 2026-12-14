@@ -178,7 +178,7 @@ After you use an item, your buttons come back about a second later, so you can u
 
 **At the table:** the characters get nervous as the cylinder empties and the odds of a live round grow. They breathe faster, drum their fingers, wipe their brow, wring their hands, shift on their stools and steal looks at the revolver. Whoever the gun points at shrinks back with their hands up and gasps. They groan when hit, cry out when slain, sigh with relief at a blank, and the winner gives a low laugh; each character has their own voice pitch.
 
-**Your shot:** when you pull the trigger the camera comes in over your shoulder and down the barrel (or round in front of your face, with the gun to your own head). If it's the last round in the cylinder and it's live, time slows to a crawl for a moment. On a phone, the gunfire buzzes (harder when it's you), and so does the start of your turn.
+**Your shot:** when you pull the trigger at someone you look straight at them down the barrel, with your own hands and the revolver held out towards them. With the gun to your own head, the camera cuts round in front of your face. If it's the last round in the cylinder and it's live, time slows to a crawl for a moment. On a phone, the gunfire buzzes (harder when it's you), and so does the start of your turn.
 
 **The final shot:** the shot that ends a round is replayed in slow motion from low beside the table, between black bars, before the results. If someone else fired it, the camera rides the bullet out of the barrel and across the table, with time all but stopped, until it hits.
 
@@ -202,9 +202,13 @@ After you use an item, your buttons come back about a second later, so you can u
 
 **Faces and cloth:** the characters blink and glance about; their eyes widen and their brows knit as the danger grows; their mouths open when they gasp, cry out, laugh or mutter a prayer. Capes, hoods, hats, hair, plumes and tails sway as they move, jump at the bang of a shot, and fly about in a ghost's gust.
 
-**Looking round:** at the table, drag the screen (or move the mouse with the pointer locked) to look round from your seat; the view drifts back after a moment. Your character turns their head with you, and the others see it.
+**First person:** at the table you see through your own character's eyes, on computers and phones alike: across the table at the others, with your candles in front of you and your neighbours' hands at the edges. The view turns to the action: to whoever you aim at, to whoever aims at you, and on a phone held upright (where less of the table fits) to whoever's turn it is. Name tags close to you are drawn smaller, and the one you're aiming at fades. The start of a round, your death, your ghost, the gun to your own head and the replay of the final shot keep their own camera shots.
 
-**Zoom:** at the table, scroll the mouse wheel (or pinch with two fingers) to move the camera in over the table or back out. It works from your seat, as a ghost and while watching; the close-ups while you aim and the replays stay as they are.
+**Looking round:** drag the screen (or move the mouse with the pointer locked) to look round from your seat, far enough to see the players beside you; the view drifts back after a few seconds. Your character turns their head with you, and the others see it.
+
+**Zoom:** tap the **🔍** button (or press **Z**) for a close-up and again to zoom back out. You can also scroll the mouse wheel or pinch with two fingers. From your seat it narrows the lens; as a ghost or while watching it moves the camera in over the table.
+
+**On a phone:** the list of players at the top left folds down to a slim column of faces and candles, so it doesn't cover the table. Tap it to see names and items; it folds back after a few seconds. On a phone held sideways, the zoom and emote buttons sit in the bottom corners.
 
 **Emotes:** taunt 😈, pray 🙏, laugh 😂 or shrug 🤷 with **7**, **8**, **9** and **0**, or tap the buttons on the right. Your character acts it out with a voice to match, and its sign floats up over their head. Living players can emote during the round and on the results; bots gloat over a hit, laugh off a blank at their own head and sometimes pray on their last candle.
 
@@ -254,6 +258,7 @@ On a computer, every button shows its keyboard shortcut.
 | Make the torches gutter, as a ghost (Black Roulette) | H | Tap **Make the torches gutter** |
 | Emote: taunt / pray / laugh / shrug (Black Roulette) | 7 / 8 / 9 / 0 | Tap 😈 🙏 😂 🤷 |
 | Look round from your seat (Black Roulette) | Drag (or move the locked mouse) | Drag the screen |
+| Zoom (Black Roulette) | Z, or the mouse wheel | 🔍 button, or pinch |
 | Zoom in or out at the table (Black Roulette) | Mouse wheel | Pinch |
 | Chat | Enter, type, Enter to send (Esc closes) | 💬 button |
 | Scores | Hold Tab | Menu |

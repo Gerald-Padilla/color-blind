@@ -409,11 +409,25 @@ body.painting #actions, body.painting #poseBar, body.painting #stick, body.paint
 body.touch #splatBar kbd { display: none; }
 /* no walking at the table */
 body.at-table #stick, body.at-table #poseBar, body.at-table #actions, body.at-table #crosshair, body.at-table #hint { display: none !important; }
-@media (max-width: 720px) {
-  .char-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-  #splatSeats { top: calc(100px + var(--safe-t)); max-width: 52vw; }
+/* Phones (upright or on their side): the players are folded down to a slim column of faces and
+   candles at the edge, out of the way of the table. Tap it to see names and items for a moment. */
+@media (max-width: 720px), (max-height: 520px) {
+  #splatSeats { top: calc(100px + var(--safe-t)); left: 8px; max-width: 70vw; gap: 4px; pointer-events: auto; cursor: pointer; }
   #splatSeats li { font-size: 0.72rem; padding: 4px 8px 4px 6px; }
   #splatSeats .em { font-size: 1.2rem; }
+  #splatSeats:not(.open) li { grid-template-columns: auto auto auto; grid-template-areas: "em st fx"; column-gap: 3px; padding: 2px 6px 2px 4px; border-radius: 9px; background: rgba(16, 9, 8, 0.55); }
+  #splatSeats:not(.open) .nm, #splatSeats:not(.open) .its { display: none; }
+  #splatSeats:not(.open) .em { font-size: 1rem; }
+  #splatSeats:not(.open) .fx { font-size: 0.7rem; }
+  body.roulette #splatSeats:not(.open) .st { padding-top: 5px; }
+  body.roulette #splatSeats:not(.open) .st i { width: 4px; height: 9px; margin: 0 1.5px; }
+  body.roulette #splatSeats:not(.open) .st i.on::before { top: -6px; width: 4px; height: 6px; }
+  #splatSeats::after { content: "▸ names"; align-self: flex-start; font-size: 0.6rem; font-weight: 800; letter-spacing: 0.5px; padding: 2px 7px; border-radius: 999px; background: rgba(16, 9, 8, 0.55); color: var(--muted); }
+  #splatSeats.open::after { content: "◂ fold"; }
+  #splatZoom { left: 8px; bottom: calc(176px + var(--safe-b)); width: 40px; height: 40px; }
+}
+@media (max-width: 720px) {
+  .char-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   #splatPods { top: calc(56px + var(--safe-t)); font-size: 0.8rem; gap: 6px; padding: 5px 10px; }
   #splatPods .pl { display: none; }
   body.at-table #roleBadge { display: none; }
@@ -496,7 +510,13 @@ body.roulette.postfx #splatHud::before { display: none; } /* (the picture has it
 #splatEmotes i { font-style: normal; font-size: 1.35rem; line-height: 1; }
 #splatEmotes kbd { position: absolute; right: -3px; bottom: -3px; font-size: 0.6rem; padding: 0 4px; border-radius: 6px; background: rgba(0, 0, 0, 0.75); color: var(--muted); }
 body.touch #splatEmotes kbd { display: none; }
-body.replay #splatEmotes { opacity: 0; pointer-events: none; }
+body.replay #splatEmotes, body.replay #splatZoom { opacity: 0; pointer-events: none; }
+#splatZoom { position: absolute; left: 12px; bottom: calc(190px + var(--safe-b)); width: 46px; height: 46px; border-radius: 50%; background: var(--panel); border: 1px solid rgba(165, 130, 61, 0.35); color: var(--text); cursor: pointer; display: grid; place-items: center; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45); }
+#splatZoom i { font-style: normal; font-size: 1.2rem; line-height: 1; }
+#splatZoom b { position: absolute; right: 5px; top: 3px; font-size: 0.85rem; line-height: 1; color: var(--accent); }
+#splatZoom.on { border-color: var(--accent); background: rgba(200, 40, 30, 0.35); }
+#splatZoom kbd { position: absolute; right: -3px; bottom: -3px; font-size: 0.6rem; padding: 0 4px; border-radius: 6px; background: rgba(0, 0, 0, 0.75); color: var(--muted); }
+body.touch #splatZoom kbd { display: none; }
 @media (max-width: 640px) {
   #splatEmotes { bottom: calc(176px + var(--safe-b)); right: 8px; gap: 5px; }
   #splatEmotes button { width: 40px; height: 40px; }
@@ -588,4 +608,15 @@ body.roulette #splatBar .tgt.pick { --c: #3a2412; }
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   #splatBar .tgt.pick { width: 76px; padding: 6px 4px; }
   #splatBar .tgt.pick small { display: none; }
+}
+
+/* Black Roulette on a phone held sideways: little height to spare, so the bar is a bit narrower and
+   the zoom and emote buttons sit in the bottom corners beside it, clear of the top buttons. */
+@media (max-height: 520px) {
+  body.at-table #roleBadge { display: none; }
+  #splatSeats { top: calc(12px + var(--safe-t)); }
+  #splatBar { width: min(700px, calc(100vw - 112px)); bottom: calc(8px + var(--safe-b)); padding: 8px 10px; gap: 6px; }
+  #splatZoom { left: 10px; bottom: calc(10px + var(--safe-b)); width: 38px; height: 38px; }
+  #splatEmotes { right: 10px; bottom: calc(10px + var(--safe-b)); gap: 4px; }
+  #splatEmotes button { width: 38px; height: 38px; }
 }
