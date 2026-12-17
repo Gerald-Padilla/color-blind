@@ -328,38 +328,65 @@ const POOL_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 const POOL_MAT = new THREE.MeshStandardMaterial({ map: POOL_TEX, transparent: true, depthWrite: false, roughness: 0.15, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
 const BEAM_GEO = new THREE.CylinderGeometry(0.005, 0.005, 1, 6).translate(0, 0.5, 0).rotateX(Math.PI / 2);
 // ---- the scars a round leaves: bullet holes in the stone, blood on the walls, spent shells ----
-const HOLE_MAX = 48;
+const HOLE_MAX = 120;
 const HOLE_TEX = spriteTex((g, w) => {
   const c = w / 2;
-  const grd = g.createRadialGradient(c, c, 0, c, c, c);
-  grd.addColorStop(0, 'rgba(0,0,0,1)');
-  grd.addColorStop(0.1, 'rgba(6,4,3,1)');
-  grd.addColorStop(0.15, 'rgba(120,108,96,0.55)'); // stone knocked pale round the hole
-  grd.addColorStop(0.24, 'rgba(36,26,20,0.7)'); // then the scorch
-  grd.addColorStop(0.6, 'rgba(18,12,8,0.28)');
+  // the scorch and grit round it
+  const grd = g.createRadialGradient(c, c, c * 0.15, c, c, c);
+  grd.addColorStop(0, 'rgba(14,9,6,0.85)');
+  grd.addColorStop(0.45, 'rgba(14,9,6,0.4)');
   grd.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = grd;
   g.fillRect(0, 0, w, w);
-  g.strokeStyle = 'rgba(0,0,0,0.75)';
+  // cracks running out from it
+  g.strokeStyle = 'rgba(0,0,0,0.9)';
   g.lineCap = 'round';
-  for (let i = 0; i < 7; i++) {
-    let a = (i / 7) * TAU + Math.random() * 0.6;
-    let x = c + Math.cos(a) * c * 0.1;
-    let y = c + Math.sin(a) * c * 0.1;
-    g.lineWidth = 2.2;
-    g.beginPath();
-    g.moveTo(x, y);
-    const len = c * (0.3 + Math.random() * 0.45);
+  for (let i = 0; i < 9; i++) {
+    let a = (i / 9) * TAU + Math.random() * 0.6;
+    let x = c + Math.cos(a) * c * 0.2;
+    let y = c + Math.sin(a) * c * 0.2;
+    const len = c * (0.25 + Math.random() * 0.5);
+    let lw = w * 0.02;
     for (let k = 0; k < 4; k++) {
-      a += (Math.random() - 0.5) * 0.7;
+      g.lineWidth = lw;
+      g.beginPath();
+      g.moveTo(x, y);
+      a += (Math.random() - 0.5) * 0.9;
       x += (Math.cos(a) * len) / 4;
       y += (Math.sin(a) * len) / 4;
       g.lineTo(x, y);
-      g.lineWidth *= 0.7;
+      g.stroke();
+      lw *= 0.65;
     }
-    g.stroke();
   }
-}, 128);
+  // the crater: fresh, pale stone in broken facets, then the hole
+  const n = 13;
+  const rim = Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * TAU + Math.random() * 0.3;
+    const r = c * (0.24 + Math.random() * 0.2);
+    return [c + Math.cos(a) * r, c + Math.sin(a) * r];
+  });
+  rim.forEach(([x, y], i) => {
+    const [x2, y2] = rim[(i + 1) % n];
+    const v = Math.round(118 + Math.random() * 90);
+    g.fillStyle = `rgb(${v},${Math.round(v * 0.93)},${Math.round(v * 0.83)})`;
+    g.beginPath();
+    g.moveTo(c, c);
+    g.lineTo(x, y);
+    g.lineTo(x2, y2);
+    g.closePath();
+    g.fill();
+  });
+  for (const [r0, col] of [[0.21, '#2c241d'], [0.16, '#000000']]) {
+    g.fillStyle = col;
+    g.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const r = c * r0 * (0.86 + Math.random() * 0.28);
+      g.lineTo(c + Math.cos((i / 16) * TAU) * r, c + Math.sin((i / 16) * TAU) * r);
+    }
+    g.fill();
+  }
+}, 256);
 const DECAL_GEO = new THREE.PlaneGeometry(1, 1);
 const HOLE_MAT = new THREE.MeshStandardMaterial({ map: HOLE_TEX, transparent: true, depthWrite: false, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
 const SPLASH_MAT = new THREE.MeshStandardMaterial({ map: POOL_TEX, transparent: true, depthWrite: false, roughness: 0.12, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
@@ -1180,11 +1207,15 @@ export class SplatView {
       seat.root.position.set(Math.cos(a) * SEAT_R, 0, Math.sin(a) * SEAT_R);
       seat.root.rotation.y = Math.atan2(-seat.root.position.x, -seat.root.position.z);
       const out = !(s.hp[id] > 0);
-      if (!this.pending.has(id)) seat.ch.setOut(out);
+      const lost = out && !!s.beheaded?.includes(id);
+      if (!this.pending.has(id)) {
+        seat.ch.setOut(out);
+        if (lost && !seat.ch.headOff) this.takeHead(seat, true); // (you joined after it happened)
+      }
       seat.umbrella.visible = s.umbrella.includes(id) && !out && id !== me; // yours would block your view
       seat.glue.visible = s.glued.includes(id) && !out;
       this.drawTag(seat, id);
-      this.syncTokens(seat, s.items[id] || []);
+      this.syncTokens(seat, lost ? [] : s.items[id] || []); // (their head lies where their items stood)
       this.syncLife(seat, id);
     });
     this.draftSent = null; // (the server has had its say)
@@ -1385,7 +1416,6 @@ export class SplatView {
         return this.showLoad(d);
       case 'splat:fire': return this.startAim(d);
       case 'splat:result':
-        this.lastBy = d.by; // (their wound faces the shot)
         return this.showResult(d);
       case 'splat:item': return this.showItem(d);
       case 'splat:haunt': return this.showHaunt(d);
@@ -1633,7 +1663,7 @@ export class SplatView {
     let msg;
     if (!d.paint) msg = d.self ? `💨 ${shooter} shot ${victim}: <i>click</i>, a blank! ${d.by === this.me ? 'You go' : 'They go'} again` : `💨 ${shooter} shot ${victim}: <i>click</i>, a blank`;
     else if (d.blocked) msg = `🛡️ ${shooter} shot ${victim}, but the Ward turned the bullet`;
-    else msg = `🩸 ${shooter} shot ${victim}${d.big ? ' with the hellfire shotgun' : ''}${d.dmg > 1 ? ` (−${d.dmg} 🕯️)` : ''}${d.out ? ': ☠️ slain!' : ''}`;
+    else msg = `🩸 ${shooter} shot ${victim}${d.big ? ' with the hellfire shotgun' : ''}${d.dmg > 1 ? ` (−${d.dmg} 🕯️)` : ''}${d.out ? (d.big ? `: ☠️ it took ${d.at === this.me ? 'your' : 'their'} head clean off!` : ': ☠️ slain!') : ''}`;
     setTimeout(() => this.ui.feed(msg), 200);
     // put the revolver back down (and watch someone who was slain fall)
     if (d.out && !d.blocked && d.paint) this.focus = at.root.position.clone().setY(0.7);
@@ -1690,14 +1720,17 @@ export class SplatView {
           this.tween(0.01, null, () => this.voice(d.at, 'sigh', 0.8), 0.4);
         } else {
           this.bleed(to, dir, at, d.dmg, d.out, hell);
+          at.ch.wound(d.self ? null : by.root.position, hell);
           if (!replay) {
-            this.passThrough(to, dir);
+            this.passThrough(to, dir, hell);
             if (hell) for (let i = 0; i < 2; i++) this.passThrough(to, dir.clone().add(_p.set((Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.3)).normalize());
           }
           at.ch.flinch('hit');
-          this.tween(0.01, null, () => this.voice(d.at, d.out ? 'cry' : 'groan', 0.95), 0.08);
+          // (no cry from someone whose head has just come off)
+          if (!(d.out && hell)) this.tween(0.01, null, () => this.voice(d.at, d.out ? 'cry' : 'groan', 0.95), 0.08);
           if (d.out) {
             at.ch.die((d.death ??= this.deathFor(d))); // (the replay falls the same way)
+            if (hell) this.takeHead(at);
             this.tween(0.01, null, () => this.sfx.toll(), 0.4);
             this.tween(0.01, null, () => this.landed(at), DIE_LAND);
           }
@@ -1719,8 +1752,31 @@ export class SplatView {
   // How a killing shot takes them: Hellfire throws them straight back; otherwise one of the four,
   // the same on every screen.
   deathFor(d) {
-    if (d.dmg >= 2) return 'back';
+    if (d.big) return 'back';
     return DEATHS[hashStr(`${d.at}:${this.room?.round || 0}:${this.s?.spent?.paint || 0}`) % DEATHS.length];
+  }
+
+  // A killing Hellfire shot takes the head off: it spins up into the air and comes down on the
+  // table in front of where they sat, while blood pumps from the neck as the body goes over.
+  // `quiet`: it happened before you came in, so it's simply lying there.
+  takeHead(seat, quiet = false) {
+    const ch = seat.ch;
+    const seed = (hashStr(`${seat.id}:${this.room?.round || 0}`) % 997) / 997;
+    const F = ch.behead({ x: (seed - 0.5) * 0.16, y: TOP, z: SEAT_R - 0.99 }, seed);
+    if (quiet) return;
+    this.spewers.push({ seat, neck: true, t: 0, dur: 3.6, next: 0, until: F.again, trail: 0 });
+    const knock = (at, vol, n, size) => this.tween(0.01, null, () => {
+      if (this.seats.get(seat.id) !== seat || ch.headOff !== F) return;
+      const p = ch.head.getWorldPosition(new THREE.Vector3());
+      this.sfx.thud(vol, this.panOf(p));
+      this.shake = Math.max(this.shake, vol * 0.25);
+      this.lifeGust = Math.max(this.lifeGust || 0, vol);
+      for (let i = 0; i < n; i++) this.drop(p.clone().setY(TOP + 0.05), _p.set((Math.random() - 0.5) * 1.5, 0.3 + Math.random() * 0.9, (Math.random() - 0.5) * 1.5), 0.005 + Math.random() * 0.01);
+      if (size) this.spread(_p.set(p.x, TOP + 0.005, p.z), size, 3.2);
+    }, at);
+    knock(F.land, 0.55, 18, 0);
+    knock(F.again, 0.25, 6, 0);
+    knock(F.still, 0.1, 0, 0.42); // (what's left in it runs out where it stops)
   }
 
   // A character's voice, from where they sit (pitched to suit them); their mouth moves with it.
@@ -1866,8 +1922,18 @@ export class SplatView {
   }
 
   // A bullet biting into stone: a hole with a scorch round it, sparks and a puff of grit.
-  chip(p, n, blood = false) {
-    this.decal(this.holeMesh, 'holeN', HOLE_MAX, p, n, 0.16 + Math.random() * 0.06);
+  // (`pellets`: the hellfire shotgun peppers the stone round it too)
+  chip(p, n, blood = false, pellets = 0) {
+    this.decal(this.holeMesh, 'holeN', HOLE_MAX, p, n, 0.34 + Math.random() * 0.1);
+    if (pellets) {
+      const a1 = new THREE.Vector3(n.y, n.z, n.x); // (n lies along an axis: so do these two, square to it)
+      const a2 = new THREE.Vector3().crossVectors(n, a1);
+      for (let i = 0; i < pellets; i++) {
+        const a = Math.random() * TAU;
+        const d = 0.12 + Math.sqrt(Math.random()) * 0.36;
+        this.decal(this.holeMesh, 'holeN', HOLE_MAX, p.clone().addScaledVector(a1, Math.cos(a) * d).addScaledVector(a2, Math.sin(a) * d), n, 0.1 + Math.random() * 0.08);
+      }
+    }
     if (blood) this.decal(this.splashMesh, 'splashN', 24, p, n, 0.5 + Math.random() * 0.35);
     this.sparks(p.clone().addScaledVector(n, 0.02), '#ffc27a', 9, 1.1);
     this.puff(p.clone().addScaledVector(n, 0.03), n.clone(), 4, 0.6);
@@ -1875,9 +1941,9 @@ export class SplatView {
   }
 
   // The bullet went through them: on into the wall (or the floor) behind, with some of their blood.
-  passThrough(from, dir) {
+  passThrough(from, dir, hell = false) {
     const h = this.hitRoom(from.clone().addScaledVector(dir, 0.2), dir, 20);
-    if (h) this.tween(0.01, null, () => this.chip(h.p, h.n, h.p.distanceTo(from) < 6), Math.min(0.15, h.p.distanceTo(from) / 300));
+    if (h) this.tween(0.01, null, () => this.chip(h.p, h.n, h.p.distanceTo(from) < 6, hell ? 12 : 0), Math.min(0.15, h.p.distanceTo(from) / 300));
   }
 
   // The Ward turned the bullet: it whines off somewhere into the room (now and then it rings off
@@ -2134,7 +2200,10 @@ export class SplatView {
     this.timeScale = 1;
     this.focus = null;
     this.aim = null;
-    if (at && at.ch.dieT < 0) at.ch.setOut(true); // (if it was cut short before the shot, they lie where they fell)
+    if (at && at.ch.dieT < 0) {
+      at.ch.setOut(true); // (if it was cut short before the shot, they lie where they fell)
+      if (r.d.big) this.takeHead(at, true);
+    }
     this.snapCam = true;
     this.cinema(false);
     this.cineFade(false);
@@ -2750,8 +2819,8 @@ export class SplatView {
       this.drop(at.clone().addScaledVector(dir, 0.05), v, 0.018 + Math.random() * 0.016);
     }
     this.pool(seat, (out ? 0.8 : 0.45) * (hell ? 1.5 : 1), out ? 2.8 : 1.6);
-    if (hell) {
-      this.spew(seat, out ? 3.4 : 2.6);
+    if (hell && !out) {
+      this.spew(seat, 2.6);
       this.tween(0.01, null, () => this.pool(seat, 0.55, 2.2), 0.7); // (what they cough up spreads too)
     }
     const now = performance.now();
@@ -2770,6 +2839,7 @@ export class SplatView {
       const { seat } = b;
       if (this.seats.get(seat.id) !== seat) return false;
       b.t += dt;
+      if (b.neck) return this.spurt(b, dt);
       const cough = Math.floor(b.t / 0.62);
       const phase = (b.t % 0.62) / 0.62;
       const gout = phase < 0.28 && b.t < b.dur - 0.4;
@@ -2804,6 +2874,30 @@ export class SplatView {
       }
       return b.t < b.dur;
     });
+  }
+
+  // Blood pumping out of the neck with the last beats of the heart, weaker each time, and
+  // flung off the head while it's in the air.
+  spurt(b, dt) {
+    const ch = b.seat.ch;
+    if (!ch.headOff) return false;
+    const p = ch.neckPoint(new THREE.Vector3(), _dir);
+    const left = 1 - b.t / b.dur;
+    const beat = Math.max(0, Math.sin(b.t * 14)) ** 2;
+    b.next -= dt;
+    for (let i = 0; b.next <= 0 && i < 12; i++) {
+      b.next += 0.012;
+      const v = _dir.clone().multiplyScalar((0.35 + 2.3 * beat) * (0.35 + 0.65 * left)).add(_p.set((Math.random() - 0.5) * 0.55, Math.random() * 0.2, (Math.random() - 0.5) * 0.55));
+      this.drop(p, v, (0.005 + Math.random() * 0.012) * (0.6 + 0.4 * left));
+    }
+    if (b.t < b.until) {
+      b.trail -= dt;
+      for (let i = 0; b.trail <= 0 && i < 6; i++) {
+        b.trail += 0.014;
+        this.drop(ch.head.localToWorld(_p2.set(0, -0.12, 0)), _p.set((Math.random() - 0.5) * 1.1, 0.4 + Math.random() * 0.6, (Math.random() - 0.5) * 1.1), 0.005 + Math.random() * 0.009);
+      }
+    }
+    return b.t < b.dur;
   }
 
   // A drop of blood in flight (it leaves a stain where it lands).
@@ -2970,7 +3064,7 @@ export class SplatView {
     for (let i = 0; i < 26; i++) {
       this.drop(p.clone().setY(0.22), _p.set((Math.random() - 0.5) * 2.4, 0.6 + Math.random() * 1.3, (Math.random() - 0.5) * 2.4), 0.007 + Math.random() * 0.014);
     }
-    const head = seat.ch.head.getWorldPosition(new THREE.Vector3());
+    const head = seat.ch.headOff ? seat.ch.neckPoint(new THREE.Vector3()) : seat.ch.head.getWorldPosition(new THREE.Vector3());
     this.spread(head.lerp(p, 0.45).setY(0.004), 1.35, 4.5);
     this.soul(p);
   }
@@ -3591,6 +3685,11 @@ export class SplatView {
       const inward = new THREE.Vector3(-body.x, 0, -body.z).normalize();
       want.copy(body).addScaledVector(inward, 1.6 - k * 0.3).setY(2.1 + k * 1.1);
       look.copy(body).lerp(new THREE.Vector3(0, TOP, 0), 0.18);
+      if (mine.ch.headOff) {
+        // (further back, with your head on the table in the picture too)
+        want.addScaledVector(inward, 1.15);
+        look.lerp(_p.copy(mine.ch.head.position).applyMatrix4(mine.root.matrixWorld), 0.4);
+      }
     } else if (ghost) {
       // a ghost yourself: the view drifts slowly round the table with you, high over everyone
       const a = mine.ghostAng;
@@ -3765,6 +3864,7 @@ export class SplatView {
     const fall = smooth(clamp01((r.t - r.hitT) / 2.2));
     const at = this.seats.get(r.d.at);
     const body = at ? at.ch.bodyPoint(new THREE.Vector3()) : r.head.clone();
+    if (at?.ch.headOff) body.lerp(at.ch.head.getWorldPosition(_p), 0.6); // (follow the head as it flies)
     if (r.d.by !== r.d.at) {
       const line = new THREE.Vector3().subVectors(r.head, r.gun).setY(0).normalize();
       const side = new THREE.Vector3(-line.z, 0, line.x);
@@ -3786,7 +3886,7 @@ export class SplatView {
     if (!r) return null;
     const ndc = new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
     r.setFromCamera(ndc, this.camera);
-    const roots = [...this.seats.values()].map((s) => s.ch.root);
+    const roots = [...this.seats.values()].filter((s) => s.ch.dieT < 0).map((s) => s.ch.root); // (not the dead, or a head on the table)
     const hit = r.intersectObjects(roots, true)[0];
     return hit ? hit.object.userData.seatId || null : null;
   }
@@ -3882,7 +3982,7 @@ export class SplatView {
   // ---------------------------------------------------------------- life candles and wounds
   // A player's candles stand in a row on the table in front of them: a hit snuffs one out (two,
   // with Hellfire) in a curl of smoke, a Blood Vial lights one again. Their character shows it too:
-  // each hit leaves a wound, each relit candle a bandage, and they slump as their candles go out.
+  // each hit leaves a bullet hole (see shotFx), each relit candle a bandage, and they slump as their candles go out.
   syncLife(seat, id) {
     const s = this.s;
     const hp = Math.max(0, Math.min(s.max, s.hp[id] || 0));
@@ -3904,10 +4004,8 @@ export class SplatView {
     L.g.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a));
     if (hp === L.lit) return;
     if (hp < L.lit) {
-      const from = this.lastBy && this.lastBy !== id ? this.seats.get(this.lastBy)?.root.position : null;
       for (let i = L.lit - 1; i >= hp; i--) {
         this.snuffLife(seat, i, (L.lit - 1 - i) * 0.14);
-        if (!out) seat.ch.wound(from);
       }
     } else {
       for (let i = L.lit; i < hp; i++) {

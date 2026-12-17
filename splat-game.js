@@ -125,6 +125,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       swapped: false, // the next pod was flipped by a Color Swap
       turn: null, dir: 1, turnEnd: 0, brush: false,
       glued: {}, umbrella: {},
+      beheaded: {}, // the ones a Hellfire shot killed: it took their heads off
       haunted: {}, // the slain who have already made the torches gutter this round (once each)
       emoted: {}, // when each player may emote again
       prayed: {}, // bots: the shot they last prayed before
@@ -376,6 +377,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       const out = s.hp[target] <= 0;
       if (out) {
         s.out.push(target);
+        if (big) s.beheaded[target] = true;
         const t = seated(room, target);
         if (t) t.alive = false;
         delete s.glued[target];
@@ -612,7 +614,7 @@ module.exports = function createSplat({ io, broadcast, setPhase }) {
       loaded: s.loaded, spent: s.spent, left: s.pods.length, swapped: s.swapped,
       turn: s.turn, dir: s.dir, turnEnd: s.turnEnd, brush: s.brush,
       glued: Object.keys(s.glued), umbrella: Object.keys(s.umbrella),
-      busy: s.busy > now(), loadNo: s.loadNo, who: s.who, haunted: Object.keys(s.haunted),
+      busy: s.busy > now(), loadNo: s.loadNo, who: s.who, haunted: Object.keys(s.haunted), beheaded: Object.keys(s.beheaded),
       draft: s.draft ? { pool: s.draft.pool, who: s.draft.who, taken: s.draft.taken, end: s.draft.end, done: s.draft.done } : null,
     };
   }

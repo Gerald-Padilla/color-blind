@@ -131,6 +131,36 @@ function bloodMat(color, stage, shape) {
 }
 const _helper = new THREE.Object3D();
 const _inv = new THREE.Matrix4();
+// Flat squares lying on a surface, as one geometry: each { p, n, size }.
+function quads(list) {
+  const pos = [];
+  const nor = [];
+  const uv = [];
+  const idx = [];
+  const t1 = new THREE.Vector3();
+  const t2 = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  list.forEach(({ p, n, size }, i) => {
+    t1.set(0, 1, 0).cross(n);
+    if (t1.lengthSq() < 1e-4) t1.set(1, 0, 0);
+    t1.normalize();
+    t2.crossVectors(n, t1);
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      v.copy(p).addScaledVector(n, 0.003 + (i % 4) * 0.0004).addScaledVector(t1, (a * size) / 2).addScaledVector(t2, (b * size) / 2);
+      pos.push(v.x, v.y, v.z);
+      nor.push(n.x, n.y, n.z);
+      uv.push((a + 1) / 2, (b + 1) / 2);
+    }
+    const k = i * 4;
+    idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
 
 // ---------------------------------------------------------------- the rig
 const _ray = new THREE.Raycaster();
@@ -147,7 +177,6 @@ const TALK = { gasp: [0.35, 0.85, 0], sigh: [0.9, 0.3, 0], groan: [0.75, 0.55, 9
 const ease = (x) => x * x * (3 - 2 * x);
 const clamp1 = (x) => Math.max(-1, Math.min(1, x));
 const _zf = new THREE.Vector3(0, 0, 1);
-const _yUp = new THREE.Vector3(0, 1, 0);
 // (for reaching: see Character.reach)
 const _t = new THREE.Vector3();
 const _d = new THREE.Vector3();
@@ -165,13 +194,161 @@ const HIP = -Math.PI / 2; // (legs folded on the stool: thighs forward, shins do
 const KNEE = Math.PI / 2;
 // wounds (see Character.wound and .bandage)
 const WOUND = {
-  gash: new THREE.MeshStandardMaterial({ color: '#1e0103', roughness: 0.15 }),
-  rim: new THREE.MeshStandardMaterial({ color: '#7a1014', roughness: 0.45 }),
-  run: new THREE.MeshStandardMaterial({ color: '#5a0207', roughness: 0.12 }),
-  crack: new THREE.MeshStandardMaterial({ color: '#100806', roughness: 0.9 }),
   cloth: new THREE.MeshStandardMaterial({ color: '#cbbf9f', roughness: 0.95 }),
   soak: new THREE.MeshStandardMaterial({ color: '#6e0a0e', roughness: 0.6 }),
 };
+// Bullet holes, painted: 'flesh' (skin and cloth: a torn, raw rim, blood soaking in round it and
+// running down), 'bone' and 'steel' (chipped bright round the hole, with cracks), and the small,
+// clean 'pellet' of the hellfire shotgun.
+const holeMats = new Map();
+function holeMat(kind) {
+  if (holeMats.has(kind)) return holeMats.get(kind);
+  const S = 256;
+  const c = S / 2;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const g = cv.getContext('2d');
+  let seed = { flesh: 11, bone: 23, steel: 37, pellet: 53 }[kind];
+  const r = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  // a ragged disc
+  const blot = (rad, rough, fill, n = 26) => {
+    g.fillStyle = fill;
+    g.beginPath();
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const d = rad * (1 - rough / 2 + r() * rough);
+      g.lineTo(c + Math.cos(a) * d, c + Math.sin(a) * d);
+    }
+    g.closePath();
+    g.fill();
+  };
+  const run = (x, y, w, len, fill) => {
+    g.strokeStyle = fill;
+    g.lineCap = 'round';
+    g.lineWidth = w;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.quadraticCurveTo(x + (r() - 0.5) * 8, y + len * 0.5, x + (r() - 0.5) * 10, y + len);
+    g.stroke();
+    g.fillStyle = fill;
+    g.beginPath();
+    g.arc(x, y + len, w * 0.72, 0, Math.PI * 2);
+    g.fill();
+  };
+  const hole = kind === 'pellet' ? S * 0.15 : S * 0.11;
+  if (kind === 'bone' || kind === 'steel') {
+    const bright = kind === 'bone' ? '#efe6cf' : '#70757f';
+    g.strokeStyle = 'rgba(8,5,4,0.9)';
+    g.lineJoin = 'round';
+    for (let k = 0; k < 8; k++) {
+      let a = (k / 8) * Math.PI * 2 + r() * 0.6;
+      let x = c + Math.cos(a) * hole;
+      let y = c + Math.sin(a) * hole;
+      g.lineWidth = 5;
+      for (let m = 0; m < 3; m++) {
+        g.beginPath();
+        g.moveTo(x, y);
+        a += (r() - 0.5) * 1.1;
+        x += Math.cos(a) * S * (0.06 + r() * 0.06);
+        y += Math.sin(a) * S * (0.06 + r() * 0.06);
+        g.lineTo(x, y);
+        g.stroke();
+        g.lineWidth *= 0.6;
+      }
+    }
+    blot(hole * 1.65, 0.35, bright, 15);
+    blot(hole * 1.25, 0.25, kind === 'bone' ? '#8d7f66' : '#34373d', 15);
+    run(c - 3, c + hole * 0.8, 8, S * 0.2, 'rgba(74,3,7,0.9)');
+  } else {
+    // blood soaked in round it, in a ragged patch that thins outwards
+    const wide = S * (kind === 'pellet' ? 0.34 : 0.27);
+    for (let k = 0; k < 5; k++) blot(wide * (1.25 - k * 0.12), 0.35, `rgba(104,5,10,${0.22 + k * 0.1})`, 30);
+    if (kind === 'flesh') {
+      run(c - 13, c + hole * 0.7, 12, S * 0.32, 'rgba(120,6,12,0.95)');
+      run(c + 12, c + hole * 0.7, 9, S * 0.22, 'rgba(120,6,12,0.95)');
+      run(c + 1, c + hole * 0.8, 7, S * 0.14, 'rgba(120,6,12,0.95)');
+    }
+    blot(hole * 1.55, 0.26, '#9c1a1c', 40); // the raw rim
+    blot(hole * 1.22, 0.2, '#320406', 40);
+  }
+  blot(hole, 0.16, '#000000', 40); // and the hole itself
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  const base = { map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 };
+  const m = new THREE.MeshLambertMaterial(base); // (no shine, or the candles light up the inside of the hole)
+  holeMats.set(kind, m);
+  return m;
+}
+
+// Where a head came off: a ragged, wet stump (a ring that hangs down in tatters, closed by a
+// hollow), made once and shared. The broken end of the spine stands out of it.
+const GORE = {
+  meat: new THREE.MeshStandardMaterial({ color: '#660a0e', roughness: 0.22, side: THREE.DoubleSide }),
+  bone: new THREE.MeshStandardMaterial({ color: '#d8ccb0', roughness: 0.6, side: THREE.DoubleSide }),
+  dark: new THREE.MeshStandardMaterial({ color: '#1c0204', roughness: 0.3 }),
+};
+let stumpG = null;
+function stumpGeo() {
+  if (stumpG) return stumpG;
+  const N = 22;
+  const pos = [];
+  const idx = [];
+  let seed = 91;
+  const r = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  // (radius 1, the cut at y = 0, the tatters hanging down to y = -1)
+  const ring = (f) => {
+    for (let k = 0; k < N; k++) {
+      const a = (k / N) * Math.PI * 2;
+      const [rad, y] = f(k);
+      pos.push(Math.cos(a) * rad, y, Math.sin(a) * rad);
+    }
+  };
+  ring(() => [1.08 + r() * 0.08, -0.22 - r() ** 2 * 1.3]);
+  ring(() => [1.09, -0.12]);
+  ring(() => [0.98 + r() * 0.08, 0.08 + r() * 0.3]);
+  ring(() => [0.6 + r() * 0.12, -0.02 + r() * 0.16]);
+  pos.push(0, -0.12, 0);
+  for (let j = 0; j < 3; j++) {
+    for (let k = 0; k < N; k++) {
+      const a = j * N + k;
+      const b = j * N + ((k + 1) % N);
+      idx.push(a, a + N, b, b, a + N, b + N);
+    }
+  }
+  for (let k = 0; k < N; k++) idx.push(3 * N + k, 4 * N, 3 * N + ((k + 1) % N));
+  stumpG = new THREE.BufferGeometry();
+  stumpG.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  stumpG.setIndex(idx);
+  stumpG.computeVertexNormals();
+  return stumpG;
+}
+// `bony`: the skeleton has only its spine to lose
+function stump(bony) {
+  const g = new THREE.Group();
+  const add = (geo, m, y, sx, sy, z = 0) => {
+    const o = new THREE.Mesh(geo, m);
+    o.position.set(0, y, z);
+    o.scale.set(sx, sy, sx);
+    g.add(o);
+  };
+  if (!bony) {
+    add(stumpGeo(), GORE.meat, 0, 0.053, 0.032);
+    add(G.lowSphere, GORE.dark, 0.002, 0.011, 0.006, 0.026); // the windpipe
+  }
+  add(stumpGeo(), GORE.bone, bony ? 0.004 : 0.012, bony ? 0.02 : 0.0155, 0.02, bony ? 0 : -0.014);
+  add(G.lowSphere, GORE.dark, bony ? 0.006 : 0.014, 0.007, 0.004, bony ? 0 : -0.014);
+  return g;
+}
+const NECK_Y = 0.662; // how high up the body the neck is cut
+const HEAD_Y = 0.78;
+const FALL_G = 9.8;
 
 // A face photo (an image framed by the camera guide, see facecam.js) made ready to wear: its
 // edges fade out round the oval of the face, so it blends into the head.
@@ -206,7 +383,7 @@ export class Character {
     this.body = new THREE.Group();
     this.body.position.y = SEAT_Y;
     this.head = new THREE.Group();
-    this.head.position.y = 0.78;
+    this.head.position.y = HEAD_Y;
     this.body.add(this.head);
     this.root.add(this.body);
     this.eyes = [];
@@ -256,74 +433,81 @@ export class Character {
     this.gust = 0; // 0..1: a cold gust through the crypt (capes and hoods fly)
     this.wounds = 0; // 0..1, set by the table: how many of their candles have gone out
     this.marks = 0; // wounds drawn on them this round
+    this.headOff = null; // blown off by a Hellfire shot: its flight and where it came to rest (see behead)
     this.bandages = 0;
   }
 
-  // A hit leaves its mark: a gash that bleeds (bone and steel crack instead), on the chest or
-  // shoulders, roughly facing the shot. Cleared with the blood at the next round.
-  wound(from = null) {
+  // A hit leaves a bullet hole: torn, bloody cloth and skin (chipped and cracked bone or steel on
+  // the Skeleton and the Dark Knight) on the chest, where a shot from `from` (world) goes in, and
+  // another where it comes out at the back. The hellfire shotgun (`hell`) leaves a big one with
+  // pellet holes scattered all round it. Cleared with the blood at the next round.
+  wound(from = null, hell = false) {
     // (always on the body, left and right of the chest in turn: the head and face stay clean)
     const side = this.marks % 2 === 0 ? -1 : 1;
     this.marks += 1;
     const group = this.body;
     const meshes = this.surfaces(group);
-    const centre = new THREE.Vector3(0, 0.34, 0);
-    const dir = new THREE.Vector3(side * (0.15 + Math.random() * 0.45), Math.random() * 0.4 - 0.15, 1);
-    if (from) dir.add(this.root.worldToLocal(from.clone()).setY(0).normalize().multiplyScalar(0.4));
-    dir.normalize();
-    group.updateWorldMatrix(true, true);
-    const o = group.localToWorld(centre.clone().addScaledVector(dir, 1.2));
-    const c = group.localToWorld(centre.clone());
-    _ray.set(o, c.sub(o).normalize());
-    const hit = _ray.intersectObjects(meshes, false)[0];
-    if (!hit) return;
-    const p = group.worldToLocal(hit.point.clone());
-    if (p.y > 0.58) return; // (nothing on the neck)
-    _n.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
-    _q.copy(group.getWorldQuaternion(new THREE.Quaternion())).invert();
-    _n.applyQuaternion(_q).normalize();
-    // a frame on the surface: t1 across, t2 roughly up
-    const t1 = new THREE.Vector3().crossVectors(_yUp, _n);
-    if (t1.lengthSq() < 1e-4) t1.set(1, 0, 0);
-    t1.normalize();
-    const t2 = new THREE.Vector3().crossVectors(_n, t1).normalize();
-    const add = (m, at, sx, sy, sz, roll) => {
-      const b = new THREE.Mesh(G.lowSphere, m);
-      b.position.copy(at).addScaledVector(_n, 0.004);
-      b.quaternion.setFromUnitVectors(_zf, _n);
-      b.rotateZ(roll);
-      b.scale.set(sx, sy, sz);
-      b.userData.blood = true;
-      group.add(b);
-      this.blobs.push(b);
+    if (!meshes.length) return;
+    this.root.updateMatrixWorld(true);
+    const bony = this.def.kind === 'Skeleton';
+    // (a hole in the skeleton's cowl is a hole in cloth)
+    const kindOf = (mesh) => (this.def.kind === 'Dark Knight' ? 'steel' : bony && mesh.material.side !== THREE.DoubleSide ? 'bone' : 'flesh');
+    // the way the shot came from, turned towards the front so the hole can be seen
+    const toward = new THREE.Vector3(0, 0, 1);
+    if (from) toward.addScaledVector(this.root.worldToLocal(from.clone()).setY(0).normalize(), 0.5);
+    else toward.x = (Math.random() - 0.5) * 0.5;
+    toward.normalize();
+    const turn = group.getWorldQuaternion(new THREE.Quaternion()).invert();
+    // what a shot along -way at this point of the torso hits first: { mesh, p, n } (in the body's space)
+    const shoot = (aim, way) => {
+      const o = group.localToWorld(aim.clone().addScaledVector(way, 0.9));
+      _ray.set(o, group.localToWorld(aim.clone()).sub(o).normalize());
+      const h = _ray.intersectObjects(meshes, false)[0];
+      if (!h) return null;
+      const n = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+      if (n.dot(_ray.ray.direction) > 0) n.negate(); // (the inside of a robe)
+      const p = group.worldToLocal(h.point.clone());
+      if (p.y > 0.57) return null; // (nothing on the neck)
+      return { mesh: h.object, p, n: n.applyQuaternion(turn).normalize() };
     };
-    const tilt = (Math.random() - 0.5) * 1.2;
-    const hard = this.def.kind === 'Skeleton' || this.def.kind === 'Dark Knight';
-    if (hard) {
-      // a crack: three dark, jagged strokes from the point of impact
-      let at = p.clone();
-      let a = tilt;
-      for (let i = 0; i < 3; i++) {
-        const len = 0.013 + Math.random() * 0.011;
-        const step = t1.clone().multiplyScalar(Math.cos(a)).addScaledVector(t2, Math.sin(a));
-        add(WOUND.crack, at.clone().addScaledVector(step, len * 0.5), len * 0.55, 0.0035, 0.004, a);
-        at = at.addScaledVector(step, len * 0.92);
-        a += (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.5);
-      }
-      add(WOUND.crack, p, 0.006, 0.006, 0.003, 0); // the dent it started from
-    } else {
-      // a gash: dark and wet in the middle, a raw rim, and a trickle running down
-      const w = 0.026;
-      add(WOUND.rim, p, w * 1.25, w * 0.42, 0.006, tilt);
-      add(WOUND.gash, p, w, w * 0.22, 0.008, tilt);
-      const runs = 1 + Math.floor(Math.random() * 2);
-      for (let i = 0; i < runs; i++) {
-        const along = (Math.random() - 0.5) * w * 1.2;
-        const len = 0.016 + Math.random() * 0.02;
-        const at = p.clone().addScaledVector(t1, along * Math.cos(tilt)).addScaledVector(t2, -len * 0.7);
-        add(WOUND.run, at, 0.0035, len * 0.75, 0.003, Math.PI / 2 + (Math.random() - 0.5) * 0.2 - Math.PI / 2);
+    // (high on the chest, above the hands; on the skeleton well to the side, where there's more than
+    // a bare rib to hit, and not the inside of its back, seen through the ribs)
+    let at = null;
+    for (let i = 0; i < 8 && !at; i++) {
+      const x = bony ? 0.1 + Math.random() * 0.05 : 0.025 + Math.random() * (hell ? 0.02 : 0.06);
+      at = shoot(_v.set(side * x, 0.41 + Math.random() * 0.1, 0).clone(), toward);
+      if (at && at.p.z < 0) at = null;
+    }
+    if (!at) return;
+    const kind = kindOf(at.mesh);
+    const keep = (geo, m) => {
+      const o = new THREE.Mesh(geo, m);
+      o.renderOrder = 3; // (over the blood)
+      o.userData = { blood: true, own: true };
+      group.add(o);
+      this.blobs.push(o);
+    };
+    // the hole itself follows the folds of whatever it's in
+    const size = hell ? 0.185 : 0.155;
+    _helper.position.copy(group.localToWorld(at.p.clone()));
+    _helper.lookAt(_v.copy(at.n).transformDirection(group.matrixWorld).add(_helper.position));
+    _helper.rotateZ((Math.random() - 0.5) * 0.4);
+    const geo = new DecalGeometry(at.mesh, _helper.position, _helper.rotation, new THREE.Vector3(size, size, size * 0.6));
+    if (geo.attributes.position.count) keep(geo.applyMatrix4(_inv.copy(group.matrixWorld).invert()), holeMat(kind));
+    else geo.dispose();
+    // the little ones lie flat: the shotgun's pellets round it, and the way out at the back
+    const flat = [];
+    if (hell) {
+      for (let i = 0; i < 11; i++) {
+        const a = (i / 11) * Math.PI * 2 + Math.random() * 0.5;
+        const d = 0.05 + Math.random() * 0.085;
+        const h = shoot(_v.set(at.p.x * 0.6 + Math.cos(a) * d, at.p.y + Math.sin(a) * d, 0).clone(), toward);
+        if (h) flat.push({ ...h, size: 0.034 + Math.random() * 0.014 });
       }
     }
+    if (flat.length) keep(quads(flat), holeMat(kind === 'flesh' ? 'pellet' : kind));
+    const back = shoot(_v.set(-at.p.x * 0.5, at.p.y, 0).clone(), toward.clone().negate());
+    if (back) keep(quads([{ ...back, size: hell ? 0.15 : 0.1 }]), holeMat(kindOf(back.mesh)));
   }
 
   // A relit candle (a Blood Vial): a bandage wound round an arm, one after another.
@@ -424,6 +608,7 @@ export class Character {
       this.talking = null;
       this.body.quaternion.identity();
       this.body.position.set(0, SEAT_Y, 0);
+      this.mendHead();
       this.head.rotation.set(0, 0, 0);
       for (const l of this.legs) {
         l.rotation.x = HIP;
@@ -439,6 +624,131 @@ export class Character {
     this.deathKind = DEATHS.includes(kind) ? kind : 'fall';
     this.setOut(true, true);
     this.kick(kind === 'back' ? 2.8 : 2);
+  }
+
+  // A Hellfire shot that kills takes the head clean off (call it after die, or setOut): it spins up
+  // into the air, comes down at `spot` (in the root's own space: on the table in front of them),
+  // bounces and comes to rest there, staring at the others. `seed` (0..1) varies it; the flight
+  // depends only on the time since the shot, so every screen and the replay see the same one.
+  // Returns when it lands, when it bounces again, and when it lies still (seconds after the shot).
+  behead(spot, seed = 0.5) {
+    if (this.headOff) return this.headOff;
+    const rnd = (k) => {
+      const x = Math.sin(seed * 127.1 + k * 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    const bony = this.def.kind === 'Skeleton';
+    const gore = [];
+    const add = (parent, y, z, flip) => {
+      const g = stump(bony);
+      g.position.set(0, y, z);
+      if (flip) g.rotation.x = Math.PI;
+      parent.add(g);
+      gore.push(g);
+    };
+    // the neck is cut short: whatever of it stood above the cut sinks down into the stump
+    const cut = [];
+    const wide = this.def.kind === 'Plague Doctor' ? 0.12 : 0.068; // (the cape of the hood round it too)
+    for (const m of this.body.children) {
+      if (!m.isMesh || m.userData.blood) continue;
+      const from = m.geometry.attributes.position;
+      let geo = null;
+      for (let i = 0; i < from.count; i++) {
+        const y = from.getY(i);
+        if (y <= NECK_Y || m.position.lengthSq() > 1e-6 || Math.hypot(from.getX(i), from.getZ(i)) > wide) continue;
+        geo ||= m.geometry.clone();
+        geo.attributes.position.setY(i, NECK_Y + (y - NECK_Y) * 0.08);
+      }
+      if (geo) {
+        cut.push({ m, whole: m.geometry });
+        m.geometry = geo;
+      }
+    }
+    this.root.updateMatrixWorld(true);
+    this.root.attach(this.head);
+    this.head.scale.set(1, 1, 1);
+    add(this.body, NECK_Y + 0.008, 0.003, false);
+    add(this.head, bony ? -0.068 : -0.1, bony ? -0.02 : -0.012, true);
+    // how it ends up: upright on the stump of its neck, tipped to one side
+    const s = rnd(1) < 0.5 ? -1 : 1;
+    const restQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.08 - rnd(2) * 0.12, (rnd(3) - 0.5) * 0.7, s * (0.16 + rnd(4) * 0.2), 'YXZ'));
+    this.head.updateMatrixWorld(true);
+    let low = 0;
+    _inv.copy(this.head.matrixWorld).invert();
+    const lowest = (o) => {
+      _m.multiplyMatrices(_inv, o.matrixWorld);
+      const a = o.geometry.attributes.position;
+      for (let i = 0; i < a.count; i++) low = Math.min(low, _v.fromBufferAttribute(a, i).applyMatrix4(_m).applyQuaternion(restQ).y);
+    };
+    for (const o of this.head.children) if (o.isMesh) lowest(o); // (long hair and the like drape past the edge)
+    gore[1].traverse((o) => { if (o.isMesh) lowest(o); });
+    const rest = new THREE.Vector3(spot.x, spot.y - low - 0.004, spot.z);
+    const p0 = this.head.position.clone();
+    const up = 3.1 + rnd(5) * 0.4;
+    const land = (up + Math.sqrt(Math.max(0, up * up + 2 * FALL_G * (p0.y - rest.y)))) / FALL_G;
+    const b1 = 1.25; // (the two bounces: how fast it comes up off the table)
+    const b2 = 0.5;
+    const again = land + (2 * b1) / FALL_G;
+    this.headOff = {
+      gore, cut, p0, rest, restQ, up, b1, b2, land, again,
+      q0: this.head.quaternion.clone(),
+      axis: new THREE.Vector3(1, (rnd(6) - 0.5) * 0.5, (rnd(7) - 0.5) * 0.9).normalize(),
+      turns: rnd(8) < 0.5 ? 2 : 3,
+      still: again + (2 * b2) / FALL_G,
+      side: s,
+    };
+    this.poseHead(this.dieT);
+    return this.headOff;
+  }
+
+  // The severed head, T seconds after the shot.
+  poseHead(T) {
+    const F = this.headOff;
+    const h = this.head;
+    let k; // how far along it is, and how much of the spin is done
+    let y = F.rest.y;
+    if (T < F.land) {
+      k = (T / F.land) * 0.8;
+      y = F.p0.y + F.up * T - (FALL_G / 2) * T * T;
+    } else if (T < F.again) {
+      const t = T - F.land;
+      k = 0.8 + (t / (F.again - F.land)) * 0.15;
+      y += F.b1 * t - (FALL_G / 2) * t * t;
+    } else if (T < F.still) {
+      const t = T - F.again;
+      k = 0.95 + (t / (F.still - F.again)) * 0.05;
+      y += F.b2 * t - (FALL_G / 2) * t * t;
+    } else k = 1;
+    h.position.set(F.p0.x + (F.rest.x - F.p0.x) * k, Math.max(y, F.rest.y), F.p0.z + (F.rest.z - F.p0.z) * k);
+    h.quaternion.copy(F.q0).slerp(F.restQ, Math.min(1, T / 0.25));
+    if (k < 1) h.quaternion.premultiply(_q.setFromAxisAngle(F.axis, F.turns * Math.PI * 2 * k));
+    else {
+      // rocking to a standstill
+      const t = T - F.still;
+      h.quaternion.multiply(_q.setFromAxisAngle(_zf, F.side * 0.2 * Math.exp(-t * 5) * Math.sin(t * 15)));
+    }
+  }
+
+  // ...and back on again (a new round, or the replay of the shot).
+  mendHead() {
+    const F = this.headOff;
+    if (!F) return;
+    this.headOff = null;
+    for (const g of F.gore) g.removeFromParent();
+    for (const { m, whole } of F.cut) {
+      m.geometry.dispose();
+      m.geometry = whole;
+    }
+    this.body.add(this.head);
+    this.head.position.set(0, HEAD_Y, 0);
+    this.head.scale.set(1, 1, 1);
+  }
+
+  // The stump of the neck (world), and which way it points.
+  neckPoint(v, dir) {
+    this.body.updateWorldMatrix(true, false);
+    dir?.set(0, 1, 0).transformDirection(this.body.matrixWorld);
+    return this.body.localToWorld(v.set(0, NECK_Y + 0.02, 0));
   }
 
   // Where the body is now (world): the middle of the torso.
@@ -875,7 +1185,7 @@ export class Character {
       // jolted back by the shot, then pitching forward, face-down on the table, arms out over it
       this.body.quaternion.setFromAxisAngle(_axis, -kick * 0.3 + fall * 0.9 - bounce * 0.5);
       this.body.position.set(d.x * 0.03 * fall, SEAT_Y - 0.05 * fall + bounce * 0.2, -0.05 * fall);
-      this.head.rotation.set(-kick * 0.5 + fall * 0.12, this.side * 0.95 * fall, this.side * 0.22 * fall);
+      if (!this.headOff) this.head.rotation.set(-kick * 0.5 + fall * 0.12, this.side * 0.95 * fall, this.side * 0.22 * fall);
       this.arms.forEach((a, i) => {
         const s = i === 0 ? -1 : 1;
         a.rotation.set(-1.05 - kick * 0.9 + (-0.4 + kick * 0.9) * fall, 0, s * (-0.18 + 0.42 * fall));
@@ -891,7 +1201,7 @@ export class Character {
       this.body.quaternion.setFromAxisAngle(_axis, Math.min(1.52, kk * 0.38 + fl * 1.5) - bounce * 1.4);
       this.body.position.set(d.x * far * fl, SEAT_Y + (LIE_Y - SEAT_Y) * fl + bounce, d.z * far * fl);
       // the head snaps back, then rolls limply to one side
-      this.head.rotation.set(-kk * 0.55 + fl * 0.15 + (side ? f * 0.3 * (1 - fl) : 0), this.side * (side ? 0.2 : 0.55) * fl, this.side * (side ? 0.6 : 0.3) * fl);
+      if (!this.headOff) this.head.rotation.set(-kk * 0.55 + fl * 0.15 + (side ? f * 0.3 * (1 - fl) : 0), this.side * (side ? 0.2 : 0.55) * fl, this.side * (side ? 0.6 : 0.3) * fl);
       // arms flung up by the shot, then lying along the body (out wide, thrown back)
       this.arms.forEach((a, i) => {
         const s = i === 0 ? -1 : 1;
@@ -904,6 +1214,10 @@ export class Character {
         l.userData.knee.rotation.x = KNEE - (Math.PI / 2 - 0.3) * fl;
       }
     }
+    if (this.headOff) {
+      this.poseHead(T);
+      this.face(0.55, 0, 0, 0.4, dt); // (the jaw hanging open)
+    }
     for (const e of this.eyes) {
       // (eyes half-shut)
       if (e.userData.lid) e.userData.lid.rotation.x += (0.2 - e.userData.lid.rotation.x) * Math.min(1, dt * 30);
@@ -913,6 +1227,7 @@ export class Character {
 
   dispose() {
     this.clearSplats();
+    this.mendHead();
     this.root.removeFromParent();
     for (const g of this.geos || []) g.dispose();
     this.geos = [];
